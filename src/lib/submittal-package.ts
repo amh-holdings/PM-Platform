@@ -108,3 +108,20 @@ export async function buildPackage(cover: CoverInput, documents: Uint8Array[]): 
 export function packageFileName(submittalNo: string, exhibitSName: string): string {
   return `${submittalNo}_${exhibitSName}.pdf`.replace(/[\\/:*?"<>|]+/g, "-");
 }
+
+/**
+ * The month folder a package files under, from the submittal's own date.
+ *
+ * Zarina: "Create subfolder to organize by month." YYYY-MM, so Drive sorts
+ * them in order rather than putting April before January, and so it matches
+ * the [YYYY-MM] convention the posts folders already use.
+ *
+ * The SUBMITTAL's date, not today's: rebuilding November's package in
+ * December must not move it into December, or the folder stops meaning
+ * anything. An unreadable or missing date returns null and the caller files
+ * the package straight into the parent folder rather than inventing a month.
+ */
+export function monthFolderName(submittedOn: string | null | undefined): string | null {
+  const s = (submittedOn ?? "").trim().slice(0, 7);
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(s) ? s : null;
+}
