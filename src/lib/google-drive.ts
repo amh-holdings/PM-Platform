@@ -9,7 +9,7 @@
 // GOOGLE_DRIVE_REFRESH_TOKEN. Without them Drive is off and packages stay in
 // the app for download.
 
-export { fileIdFromLink, folderIdFromLink, isDriveFileLink } from "./drive-links";
+export { fileIdFromLink, folderIdFromLink, isDriveFileLink, isDrivePdfSource } from "./drive-links";
 
 export function driveConfigured(): boolean {
   return Boolean(
@@ -207,4 +207,65 @@ export async function replacePdfInDrive(fileId: string, bytes: Uint8Array): Prom
   const file = (await res.json().catch(() => ({}))) as { id?: string; webViewLink?: string };
   if (!res.ok || !file.id) throw new Error(`Drive wouldn't replace the package (${res.status}).`);
   return { id: file.id, url: file.webViewLink ?? `https://drive.google.com/file/d/${file.id}/view` };
+}
+
+/**
+ * The PDF inside `folderId` that this deliverable is expecting, by name.
+ *
+ * Zarina: "can I paste folder path instead?" Hunting down one file link per
+ * row every week is the tedious part, and the folder is the thing she already
+ * has open. So the link box takes a folder too.
+ *
+ * Matched on the Exhibit S name the grid already shows beside the row - the
+ * one its Copy button puts on the clipboard - so this is an exact lookup, not
+ * a guess. With or without the .pdf, and case-insensitively, because Drive
+ * keeps whatever the browser saved it as.
+ *
+ * Deliberately NOT "the only PDF in there" or "the newest one": a weekly
+ * report folder has fifty, and picking the wrong week silently is worse than
+ * saying so. A miss lists what is actually in the folder, which is usually
+ * enough to spot the typo.
+ */
+export async function findPdfInFolder(
+  folderId: string,
+  wantedName: string,
+): Promise<{ id: string; name: string }> {
+  const token = await accessToken();
+  const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const base = `'${folderId}' in parents and trashed = false`;
+  const names = [wantedName, `${wantedName}.pdf`];
+  const q = `${base} and (${names.map((n) => `name = '${esc(n)}'`).join(" or ")})`;
+  const hit = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType)&pageSize=5` +
+      "&supportsAllDrives=true&includeItemsFromAllDrives=true",
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (hit.ok) {
+    const body = (await hit.json()) as { files?: { id: string; name: string; mimeType: string }[] };
+    const f = body.files?.[0];
+    if (f) return { id: f.id, name: f.name };
+  }
+
+  // Drive's name filter is case-sensitive, so a near miss needs the listing
+  // anyway. One extra call, only when the exact lookup found nothing.
+  const listRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(base)}&fields=files(id,name,mimeType)&pageSize=200` +
+      "&orderBy=name&supportsAllDrives=true&includeItemsFromAllDrives=true",
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!listRes.ok) throw new Error(`Phil's Drive can't read that folder (${listRes.status}).`);
+  const all = ((await listRes.json()) as { files?: { id: string; name: string; mimeType: string }[] }).files ?? [];
+  const pdfs = all.filter((f) => f.mimeType === "application/pdf" || /\.pdf$/i.test(f.name));
+  const lower = wantedName.toLowerCase();
+  const ci = pdfs.find((f) => {
+    const n = f.name.toLowerCase();
+    return n === lower || n === `${lower}.pdf`;
+  });
+  if (ci) return { id: ci.id, name: ci.name };
+
+  if (!pdfs.length) throw new Error(`no PDF in that folder yet. Expected "${wantedName}.pdf".`);
+  const shown = pdfs.slice(0, 6).map((f) => f.name).join(", ");
+  throw new Error(
+    `no file named "${wantedName}.pdf" in that folder. It holds: ${shown}${pdfs.length > 6 ? `, and ${pdfs.length - 6} more` : ""}.`,
+  );
 }

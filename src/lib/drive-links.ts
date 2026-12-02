@@ -29,3 +29,12 @@ export function fileIdFromLink(input: string | null | undefined): string | null 
 export function isDriveFileLink(input: string | null | undefined): boolean {
   return fileIdFromLink(input) !== null;
 }
+
+/**
+ * Whether the merge can get a PDF out of this box: a file link, or a folder
+ * link to look inside. Zarina: "can I paste folder path instead?" - a folder
+ * is the thing she already has open, so it counts as filled in.
+ */
+export function isDrivePdfSource(input: string | null | undefined): boolean {
+  return fileIdFromLink(input) !== null || folderIdFromLink((input ?? "").trim()) !== null;
+}

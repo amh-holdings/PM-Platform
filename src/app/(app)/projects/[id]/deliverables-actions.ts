@@ -9,6 +9,7 @@ import {
   driveFolderName,
   ensureFolder,
   fileIdFromLink,
+  findPdfInFolder,
   folderIdFromLink,
   replacePdfInDrive,
   uploadPdfToDrive,
@@ -629,22 +630,27 @@ export async function buildSubmittalPackageFromDrive(
     const d = byId.get(r.deliverable_id);
     const c = d ? CATALOG.get(d.catalog_key) : undefined;
     const name = c && d ? deliverableFileName({ spv, item: c, versionDate: r.version_date, deviceId: d.device_id || null }) : "Document";
-    return { r, name, fileId: fileIdFromLink(r.file_url) };
+    // Either the file itself, or the folder it sits in. A folder is resolved
+    // below, against the Exhibit S name on this very row.
+    return { r, name, fileId: fileIdFromLink(r.file_url), folderId: folderIdFromLink((r.file_url ?? "").trim()) };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   // Named, not counted: "2 missing links" sends her hunting down the list.
-  const missing = items.filter((i) => !i.fileId).map((i) => i.name);
+  const missing = items.filter((i) => !i.fileId && !i.folderId).map((i) => i.name);
   if (missing.length) {
     return {
       ok: false,
-      error: `Paste the Drive link for ${missing.join(", ")} in the Link box, then merge again.`,
+      error: `Paste the Drive link for ${missing.join(", ")} in the Link box - the PDF, or the folder it is in - then merge again.`,
     };
   }
 
   const files: Uint8Array[] = [];
   for (const it of items) {
     try {
-      const { bytes } = await downloadDrivePdf(it.fileId!);
+      // A folder link means "the file for this row is in here", and the row
+      // already knows what it is called.
+      const fileId = it.fileId ?? (await findPdfInFolder(it.folderId!, it.name)).id;
+      const { bytes } = await downloadDrivePdf(fileId);
       files.push(bytes);
     } catch (e) {
       return { ok: false, error: `${it.name}: ${(e as Error).message}` };

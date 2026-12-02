@@ -32,7 +32,7 @@ import {
   type ReviewDecision,
 } from "@/lib/exhibit-s";
 import { cn } from "@/lib/utils";
-import { isDriveFileLink as driveLinked } from "@/lib/drive-links";
+import { isDrivePdfSource as driveLinked } from "@/lib/drive-links";
 
 import {
   addDeliverableDevice,
