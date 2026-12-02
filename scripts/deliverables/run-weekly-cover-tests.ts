@@ -11,7 +11,8 @@
  *
  * Run: npx tsx scripts/deliverables/run-weekly-cover-tests.ts
  */
-import { WEEK_MATCH_DAYS, pickSubmittalForWeek } from "../../src/lib/submittal-cover-data";
+import { WEEK_MATCH_DAYS, isWeeklyReportKey, pickSubmittalForWeek } from "../../src/lib/submittal-cover-data";
+import { EXHIBIT_S } from "../../src/lib/exhibit-s";
 
 let passed = 0;
 const failures: string[] = [];
@@ -33,6 +34,44 @@ console.log("\n=== a week with nothing filed prints no cover, not the wrong one 
 check("week ending 12/06, nothing filed yet", pick("2026-12-06", SUSSEX) === null, pick("2026-12-06", SUSSEX));
 check("a week before anything existed", pick("2026-10-04", SUSSEX) === null);
 check("no candidates at all", pick("2026-11-22", []) === null);
+
+console.log("\n=== the number series is not consecutive, and nothing assumes it is ===");
+// Zarina: "If I submitted a cut sheet as submittal, it will generate as
+// Sus-003, then the next submittal will be sus-004 regardless what phase or
+// section. So then the next week report will be Sus-005."
+// submittal_no is one running series per project across every kind of
+// submittal, so weekly reports land on whatever numbers are left over. The
+// match is by date; the number is read off whatever submittal that finds.
+const GAPPY: [string, string][] = [
+  ["2026-11-24", "SUS-0001"], // week ending 11/22
+  ["2026-11-30", "SUS-0002"], // week ending 11/29
+  // SUS-0003 and SUS-0004 went out in between as cut sheets - not weekly
+  // reports, so they are not candidates at all.
+  ["2026-12-07", "SUS-0005"], // week ending 12/06
+  ["2026-12-14", "SUS-0009"], // week ending 12/13, four more in between
+];
+check("week 11/22 -> SUS-0001", pick("2026-11-22", GAPPY) === "SUS-0001");
+check("week 11/29 -> SUS-0002", pick("2026-11-29", GAPPY) === "SUS-0002");
+check("week 12/06 -> SUS-0005, not 0003", pick("2026-12-06", GAPPY) === "SUS-0005", pick("2026-12-06", GAPPY));
+check("week 12/13 -> SUS-0009, a gap of four", pick("2026-12-13", GAPPY) === "SUS-0009", pick("2026-12-13", GAPPY));
+check("no week is ever off by the size of the gap",
+  ["2026-11-22","2026-11-29","2026-12-06","2026-12-13"].map((w) => pick(w, GAPPY)).join() === "SUS-0001,SUS-0002,SUS-0005,SUS-0009");
+
+console.log("\n=== only the weekly report itself can lend its number ===");
+const weeklyKey = EXHIBIT_S.find((i) => /^Weekly Progress Report$/i.test(i.item))!.key;
+const minutesKey = EXHIBIT_S.find((i) => /meeting minutes/i.test(i.item))!.key;
+const shopKey = EXHIBIT_S.find((i) => /shop drawings/i.test(i.item))!.key;
+check(`the report counts (${weeklyKey})`, isWeeklyReportKey(weeklyKey));
+check(`meeting minutes do not (${minutesKey})`, !isWeeklyReportKey(minutesKey));
+check(`shop drawings / cut sheets do not (${shopKey})`, !isWeeklyReportKey(shopKey));
+check("no other catalog item matches",
+  EXHIBIT_S.filter((i) => isWeeklyReportKey(i.key)).length === 1,
+  EXHIBIT_S.filter((i) => isWeeklyReportKey(i.key)).map((i) => i.key));
+// A bare item name is not a key - the key is part:section:item, and matching
+// without the colon would let any key ending in those words through.
+for (const bad of [null, undefined, "", "   ", "weekly-progress-report", "something-weekly-progress-report"]) {
+  check(`${JSON.stringify(bad)} is not a catalog key`, !isWeeklyReportKey(bad as string));
+}
 
 console.log("\n=== the window ===");
 check(`same day counts`, pick("2026-11-24", [["2026-11-24", "A"]]) === "A");

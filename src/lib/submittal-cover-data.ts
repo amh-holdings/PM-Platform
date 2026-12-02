@@ -19,8 +19,23 @@ import {
   type ReviewDecision,
 } from "@/lib/exhibit-s";
 
-/** The Exhibit S catalog key for the weekly progress report. */
-export const WEEKLY_REPORT_KEY_MATCH = "weekly-progress-report";
+/**
+ * The Exhibit S catalog item that is the weekly progress report.
+ *
+ * Matched on the ITEM, which is the last segment of the key, not on the key
+ * as a substring. Two catalog items start "weekly-progress": the report
+ * (I:2-2-weekly-progress-reports-based-on-exhibit-x:weekly-progress-report)
+ * and the meeting minutes
+ * (I:2-3-weekly-progress-meeting-minutes:weekly-meeting-minutes). A loose
+ * match risks putting the minutes' submittal number on the report's cover.
+ */
+export const WEEKLY_REPORT_ITEM = "weekly-progress-report";
+
+/** Whether this catalog key is the weekly progress report itself. */
+export function isWeeklyReportKey(catalogKey: string | null | undefined): boolean {
+  const k = (catalogKey ?? "").trim();
+  return k.endsWith(`:${WEEKLY_REPORT_ITEM}`);
+}
 
 const DAY = 86_400_000;
 
@@ -34,6 +49,18 @@ export const WEEK_MATCH_DAYS = 6;
 
 /**
  * Which submittal carries the weekly report for the week ending `weekEnding`.
+ *
+ * Note what this does NOT do: assume anything about the number. Zarina: "it
+ * will not be always consecutive number for all weekly reports. If I
+ * submitted a cut sheet as submittal, it will generate as Sus-003, then the
+ * next submittal will be sus-004 regardless what phase or section. So then
+ * the next week report will be Sus-005. Just how control number works."
+ *
+ * Right, and that is why the match is by DATE against the weekly report's own
+ * revisions, never by stepping a counter. submittal_no is one running series
+ * per project across every kind of submittal, so weekly reports land on
+ * whatever numbers are left over. The cover prints the number the submittal
+ * actually carries.
  *
  * Pure, because the rule is the part worth being sure about. Candidates are
  * the weekly-report revisions that are on a submittal; the one dated on or
@@ -146,12 +173,16 @@ export async function loadWeeklyReportCover(
   projectId: string,
   weekEnding: string,
 ): Promise<CoverSheetData | null> {
-  const { data: delivs, error } = await db
+  const { data: all, error } = await db
     .from("project_deliverables")
     .select("id, catalog_key")
     .eq("project_id", projectId)
-    .ilike("catalog_key", `%${WEEKLY_REPORT_KEY_MATCH}%`);
-  if (error || !delivs?.length) return null;
+    .ilike("catalog_key", `%${WEEKLY_REPORT_ITEM}%`);
+  if (error || !all?.length) return null;
+  // Narrowed exactly, so a cut sheet, shop drawing or meeting minute dated in
+  // the same week can never lend this cover its number.
+  const delivs = all.filter((d: { catalog_key: string }) => isWeeklyReportKey(d.catalog_key));
+  if (!delivs.length) return null;
   const { data: revs } = await db
     .from("project_deliverable_revisions")
     .select("version_date, submittal_id")
