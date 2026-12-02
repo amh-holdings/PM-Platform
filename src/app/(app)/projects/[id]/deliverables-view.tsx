@@ -404,9 +404,13 @@ export function DeliverablesView({
         )}
         {packagesEnabled && (
           <label className="block text-xs sm:col-span-2">
-            <span className="font-medium">Drive folder for submittal packages</span>
+            <span className="font-medium">Fallback Drive folder</span>
             <span className="text-muted-foreground">
-              {" "}- paste the folder link. Packages are saved there as Phil (phil@amh.holdings).{" "}
+              {" "}- optional. A package normally files itself beside the report
+              it was built from, in that report&apos;s own folder under a YYYY-MM
+              subfolder, so each one lands where its documents already live.
+              This is only used when a row&apos;s link does not say which folder
+              that is. Saved as Phil (phil@amh.holdings).{" "}
               {driveConnected ? "" : "Drive isn't connected yet, so packages download instead."}
             </span>
             <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -586,7 +590,7 @@ export function DeliverablesView({
           disabled={busy}
           onBuild={(id, label) => void buildPackage(id, label)}
           onMergeFromDrive={(id, label) => void mergeFromDrive(id, label)}
-          driveFolderSet={Boolean(driveConnected && driveFolderId)}
+          driveFolderSet={driveConnected}
           onDownload={(id) => void download(id)}
           onAttach={async (sid, did, file, label) => {
             setBusy(true);
@@ -762,6 +766,8 @@ export function DeliverablesView({
                           selected={selected.has(r.id)}
                           onToggle={() => toggle(r.id)}
                           subLabel={subLabel}
+                          driveReady={driveConnected}
+                          onMergeFromDrive={(id, label) => void mergeFromDrive(id, label)}
                           onDecide={(revId, d) => run(() => setRevisionDecision(projectId, revId, d))}
                           onRemove={r.device_id ? () => run(() => removeDeliverableDevice(projectId, r.id)) : undefined}
                         />
@@ -809,7 +815,11 @@ function ItemRow({
   selected,
   onToggle,
   subLabel,
+  driveReady,
+  onMergeFromDrive,
 }: {
+  driveReady: boolean;
+  onMergeFromDrive: (submittalId: string, label: string) => void;
   selectable: boolean;
   selected: boolean;
   onToggle: () => void;
@@ -887,6 +897,21 @@ function ItemRow({
             <span className={cn("rounded px-1", DECISION_TONE[latest.decision])}>
               {subLabel(latest.submittal_id) ? `${subLabel(latest.submittal_id)} · ` : ""}Rev {latest.rev_no}: {DECISION_LABEL[latest.decision as ReviewDecision] ?? latest.decision}
             </span>
+          )}
+          {/* Zarina: "it propmpts to save 003 now." Ticking a row that is
+              already on a submittal only ever offered Create submittal, which
+              makes a NEW number for work already sent. The action she wanted
+              was a tab away on the Submittal Log. It belongs here, next to the
+              number it acts on. */}
+          {driveReady && latest?.submittal_id && driveLinked(latest.file_url) && (
+            <button
+              type="button"
+              disabled={disabled}
+              className="font-medium underline-offset-2 hover:underline"
+              onClick={() => onMergeFromDrive(latest.submittal_id!, subLabel(latest.submittal_id) || "")}
+            >
+              merge in Drive
+            </button>
           )}
           {revisionsEnabled && (
             <button type="button" className="underline-offset-2 hover:underline" onClick={() => setShowRevs((v) => !v)}>
@@ -1383,7 +1408,8 @@ function SubmittalLog({
   disabled: boolean;
   onBuild: (submittalId: string, label: string) => void;
   onMergeFromDrive: (submittalId: string, label: string) => void;
-  /** Drive is connected AND this project has a submittal folder. */
+  /** Drive is connected. The destination folder comes from each row's own
+   *  source link, so no project-wide folder is required. */
   driveFolderSet: boolean;
   onDownload: (submittalId: string) => void;
   onAttach: (submittalId: string, deliverableId: string, file: File, label: string) => Promise<void>;

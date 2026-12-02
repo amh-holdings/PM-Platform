@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   downloadDrivePdf,
   driveConfigured,
+  driveFileParent,
   driveFolderName,
   ensureFolder,
   fileIdFromLink,
@@ -611,10 +612,9 @@ export async function buildSubmittalPackageFromDrive(
   const { data: project, error: projErr } = await db.from("projects")
     .select("name, spv_name, submittal_prefix, submittal_drive_folder_id").eq("id", projectId).maybeSingle();
   if (projErr) return { ok: false, error: friendly(projErr.message) };
-  const parentId = project?.submittal_drive_folder_id as string | null;
-  if (!parentId) {
-    return { ok: false, error: "Set the Drive folder for this project's submittals first, on this page." };
-  }
+  // A fallback only. The package normally files itself beside the report it
+  // was built from - see destParent below.
+  const fallbackParent = (project?.submittal_drive_folder_id as string | null) ?? null;
 
   const { data: revs, error: revErr } = await db.from("project_deliverable_revisions")
     .select("deliverable_id, rev_no, version_date, notes, file_url").eq("submittal_id", submittalId);
@@ -645,11 +645,16 @@ export async function buildSubmittalPackageFromDrive(
   }
 
   const files: Uint8Array[] = [];
+  // Where the first document came from, which is where the package goes.
+  let sourceFolder: string | null = null;
   for (const it of items) {
     try {
       // A folder link means "the file for this row is in here", and the row
       // already knows what it is called.
       const fileId = it.fileId ?? (await findPdfInFolder(it.folderId!, it.name)).id;
+      if (sourceFolder === null) {
+        sourceFolder = it.folderId ?? (await driveFileParent(fileId));
+      }
       const { bytes } = await downloadDrivePdf(fileId);
       files.push(bytes);
     } catch (e) {
@@ -685,10 +690,22 @@ export async function buildSubmittalPackageFromDrive(
 
   // The submittal's own month, so rebuilding November's package in December
   // leaves it in November. No readable date means the parent folder.
+  // Beside the report, not in one folder for the whole project. Zarina: "The
+  // drive folder for submittal is different for each package." The source
+  // folder already differs per package and she has already pointed at it, so
+  // nothing more is asked of her. The project-wide folder stays as a fallback
+  // for a source whose parent Drive will not tell us about.
+  const destParent = sourceFolder ?? fallbackParent;
+  if (!destParent) {
+    return {
+      ok: false,
+      error: "Couldn't tell which Drive folder to file this in. Paste the folder link on the row, or set a default folder for the project.",
+    };
+  }
   const month = monthFolderName(sub.submitted_on);
   let drive: { id: string; url: string };
   try {
-    const folderId = month ? await ensureFolder(parentId, month) : parentId;
+    const folderId = month ? await ensureFolder(destParent, month) : destParent;
     drive = sub.drive_file_id
       ? await replacePdfInDrive(sub.drive_file_id, bytes)
       : await uploadPdfToDrive(folderId, fileName, bytes);
