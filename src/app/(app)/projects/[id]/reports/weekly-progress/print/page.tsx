@@ -1,7 +1,12 @@
 import { Fragment } from "react";
 import Link from "next/link";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { SubmittalCoverSheet } from "@/components/submittal-cover-sheet";
 import { guardCapability } from "@/lib/roles-server";
+import { loadWeeklyReportCover } from "@/lib/submittal-cover-data";
+import { createClient } from "@/lib/supabase/server";
 import {
   loadWeeklyReport,
   weeklyDerivedBaseline,
@@ -95,6 +100,24 @@ export default async function WeeklyProgressPrintPage({
   const lookaheadTotal = lookaheadCount(lookahead);
   const lookaheadFullTotal = lookaheadCount(r.lookahead);
 
+  // Zarina: "How about if when we export to pdf the weekly progress report,
+  // the cover will automatically appear to the report with the right
+  // information and Sus number."
+  //
+  // So it does. The cover is page one of this sheet when this week's report
+  // is on a submittal, which means Print then Save as PDF produces the whole
+  // package in one go - no second document to print, no merging afterwards,
+  // and the SUS number comes from the submittal rather than being typed.
+  //
+  // Null when the week has not been put on a submittal yet, and the report
+  // then prints exactly as it did before. Never a blank cover: a cover with
+  // no number on it is worse than no cover.
+  const cover = await loadWeeklyReportCover(
+    createClient() as unknown as SupabaseClient,
+    params.id,
+    weekEnding,
+  );
+
   return (
     <ProvenanceShell manualCount={prov.manualCount}>
     <div className="mx-auto max-w-4xl bg-white p-2 text-black [print-color-adjust:exact] print:p-0">
@@ -107,6 +130,22 @@ export default async function WeeklyProgressPrintPage({
         </Link>
         <PrintButton />
       </div>
+
+      {cover && (
+        <>
+          {/* break-after so the report starts on a fresh sheet of paper, the
+              way it would if the two had been merged. */}
+          <div className="break-after-page">
+            <SubmittalCoverSheet cover={cover} />
+          </div>
+          <p className="mb-3 text-xs text-muted-foreground print:hidden">
+            Cover for {cover.number} is page one. It comes from the submittal,
+            so the number, date and recipient follow whatever is recorded
+            there. Print, then Save as PDF, and the cover and report come out
+            as one file.
+          </p>
+        </>
+      )}
 
       {/* Discipline picker for the look-ahead. On screen only: pick, then
           print. Nothing else on the sheet is filtered - the progress figures,
