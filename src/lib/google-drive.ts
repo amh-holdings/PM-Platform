@@ -269,3 +269,23 @@ export async function findPdfInFolder(
     `no file named "${wantedName}.pdf" in that folder. It holds: ${shown}${pdfs.length > 6 ? `, and ${pdfs.length - 6} more` : ""}.`,
   );
 }
+
+/**
+ * The folder a Drive file sits in.
+ *
+ * Zarina: "The drive folder for submittal is different for each package."
+ * One folder per project was the wrong shape. Each package belongs beside the
+ * report it was built from, so the destination is read off the source rather
+ * than configured anywhere. Returns null for a file at the root of My Drive,
+ * or one whose parent Phil cannot see.
+ */
+export async function driveFileParent(fileId: string): Promise<string | null> {
+  const token = await accessToken();
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=parents&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!res.ok) return null;
+  const body = (await res.json()) as { parents?: string[] };
+  return body.parents?.[0] ?? null;
+}
