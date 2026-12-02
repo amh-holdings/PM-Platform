@@ -60,6 +60,11 @@ export type LookaheadTask = {
   start: string;
   end: string;
   pctComplete: number | null;
+  /**
+   * The schedule's status as of the report. Optional: weekly reports issued
+   * before it was carried print it from % complete instead (statusLabel).
+   */
+  status?: string | null;
   critical: boolean;
   totalFloat: number;
   slipDays: number;
@@ -234,6 +239,7 @@ export function buildLookahead(
         start: c.projectedStart,
         end: c.projectedEnd,
         pctComplete: t.pct_complete,
+        status: t.status,
         critical: c.critical,
         totalFloat: c.totalFloat,
         slipDays: c.slipDays,
@@ -527,4 +533,15 @@ tr{page-break-inside:avoid}
 <table><thead><tr><th rowspan="2" class="w-when">When</th><th rowspan="2" class="w-wbs">WBS</th><th rowspan="2">Activity</th><th rowspan="2" class="w-who">Responsible</th><th rowspan="2" class="w-d">Start</th><th rowspan="2" class="w-d">Finish</th>${head1}</tr><tr>${head2}</tr></thead>
 <tbody>${body}</tbody></table>
 </body></html>`;
+}
+
+/**
+ * What the look-ahead prints in its Status column: the schedule's own status
+ * when it has one, else read from % complete (older frozen reports).
+ */
+export function lookaheadStatus(t: { status?: string | null; pctComplete: number | null }): string {
+  const s = (t.status ?? "").trim();
+  if (s) return s;
+  const p = t.pctComplete ?? 0;
+  return p >= 100 ? "Complete" : p > 0 ? "In Progress" : "Not Started";
 }
