@@ -32,12 +32,14 @@ import {
   type ReviewDecision,
 } from "@/lib/exhibit-s";
 import { cn } from "@/lib/utils";
+import { isDriveFileLink as driveLinked } from "@/lib/drive-links";
 
 import {
   addDeliverableDevice,
   addRevision,
   attachSubmittalFile,
   buildSubmittalPackage,
+  buildSubmittalPackageFromDrive,
   createSubmittal,
   packageDownloadUrl,
   setSubmittalDriveFolder,
@@ -85,6 +87,8 @@ export type RevisionRow = {
   submittal_id?: string | null;
   /** The PDF that went out (0094), a Documents row. */
   document_id?: string | null;
+  /** The data-room or Drive link on the row. The Drive merge reads this. */
+  file_url?: string | null;
 };
 
 export type SubmittalRow = {
@@ -184,6 +188,17 @@ export function DeliverablesView({
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     setCreated({ id: submittalId, label, note: res.note, url: res.url, driveUrl: res.driveUrl });
+    startTransition(() => router.refresh());
+  }
+
+  // Drive in, Drive out: nothing is uploaded here and nothing is kept here.
+  async function mergeFromDrive(submittalId: string, label: string) {
+    setBusy(true);
+    setError(null);
+    const res = await buildSubmittalPackageFromDrive(projectId, submittalId);
+    setBusy(false);
+    if (!res.ok) { setError(res.error); return; }
+    setCreated({ id: submittalId, label, note: res.note, driveUrl: res.driveUrl });
     startTransition(() => router.refresh());
   }
 
@@ -497,7 +512,10 @@ export function DeliverablesView({
           {created.driveUrl && (
             <a href={created.driveUrl} target="_blank" rel="noreferrer" className="font-medium underline">Open in Drive</a>
           )}
-          {!created.url && (
+          {/* The hand-printed cover is the fallback, not the destination.
+              Once there is a package to open - here or in Drive - offering it
+              again just invites merging the thing twice. */}
+          {!created.url && !created.driveUrl && (
             <a href={coverHref(created.id)} target="_blank" rel="noreferrer" className="font-medium underline">
               Open the cover sheet
             </a>
@@ -567,6 +585,8 @@ export function DeliverablesView({
           packagesEnabled={packagesEnabled}
           disabled={busy}
           onBuild={(id, label) => void buildPackage(id, label)}
+          onMergeFromDrive={(id, label) => void mergeFromDrive(id, label)}
+          driveFolderSet={Boolean(driveConnected && driveFolderId)}
           onDownload={(id) => void download(id)}
           onAttach={async (sid, did, file, label) => {
             setBusy(true);
@@ -1349,6 +1369,8 @@ function SubmittalLog({
   packagesEnabled,
   disabled,
   onBuild,
+  onMergeFromDrive,
+  driveFolderSet,
   onDownload,
   onAttach,
 }: {
@@ -1360,6 +1382,9 @@ function SubmittalLog({
   packagesEnabled: boolean;
   disabled: boolean;
   onBuild: (submittalId: string, label: string) => void;
+  onMergeFromDrive: (submittalId: string, label: string) => void;
+  /** Drive is connected AND this project has a submittal folder. */
+  driveFolderSet: boolean;
   onDownload: (submittalId: string) => void;
   onAttach: (submittalId: string, deliverableId: string, file: File, label: string) => Promise<void>;
 }) {
@@ -1478,8 +1503,22 @@ function SubmittalLog({
                       {x.package_document_id ? "Rebuild" : "Build package"}
                     </button>
                   )}
-                  {packagesEnabled && docs.some((d) => !d.rv.document_id) && (
-                    <span className="block text-amber-800">Attach the PDFs</span>
+                  {/* Drive to Drive. Offered whenever every row on the
+                      submittal already has a Drive link, because then there
+                      is nothing left to upload: the reports are in Drive and
+                      the package goes back beside them, under its month. */}
+                  {packagesEnabled && driveFolderSet && docs.length > 0 && docs.every((d) => driveLinked(d.rv.file_url)) && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      className="block font-medium text-muted-foreground underline-offset-2 hover:underline"
+                      onClick={() => onMergeFromDrive(x.id, label)}
+                    >
+                      {x.drive_url ? "Re-merge in Drive" : "Merge in Drive"}
+                    </button>
+                  )}
+                  {packagesEnabled && docs.some((d) => !d.rv.document_id) && !(driveFolderSet && docs.length > 0 && docs.every((d) => driveLinked(d.rv.file_url))) && (
+                    <span className="block text-amber-800">Attach the PDFs, or paste their Drive links</span>
                   )}
                   <a href={coverHref(x.id)} target="_blank" rel="noreferrer" className="block text-muted-foreground underline-offset-2 hover:underline">
                     Cover only

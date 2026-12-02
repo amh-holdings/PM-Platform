@@ -3,9 +3,18 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { driveConfigured, driveFolderName, folderIdFromLink, uploadPdfToDrive } from "@/lib/google-drive";
+import {
+  downloadDrivePdf,
+  driveConfigured,
+  driveFolderName,
+  ensureFolder,
+  fileIdFromLink,
+  folderIdFromLink,
+  replacePdfInDrive,
+  uploadPdfToDrive,
+} from "@/lib/google-drive";
 import { createClient } from "@/lib/supabase/server";
-import { buildPackage, packageFileName } from "@/lib/submittal-package";
+import { buildPackage, monthFolderName, packageFileName } from "@/lib/submittal-package";
 import {
   CATALOG_BY_KEY,
   DELIVERABLE_STATES,
@@ -562,6 +571,139 @@ export async function buildSubmittalPackage(projectId: string, submittalId: stri
   const { data: signed } = await auth.supabase.storage.from(DOCUMENT_BUCKET).createSignedUrl(storagePath, 3600, { download: fileName });
   done(projectId);
   return { ok: true, note, url: signed?.signedUrl, driveUrl: drive?.url };
+}
+
+/**
+ * The same package, but Drive to Drive: nothing is uploaded to the app.
+ *
+ * Zarina: "instead of opening the submittal cover, it will go through drive
+ * and merged the report without uploading and saving. I'll just give the
+ * drive link. Create subfolder to organize by month."
+ *
+ * She already saves each report to Drive. Asking her to upload the same PDF
+ * a second time so the app can merge it was the app's convenience, not hers.
+ * So this reads the PDF she has already filed, using the Drive link in the
+ * revision's own link box, puts the filled cover in front, and writes the
+ * merged package back to Drive under a YYYY-MM folder. The app keeps the two
+ * links and no copy of either file.
+ *
+ * buildSubmittalPackage (above) is the other way round - PDFs uploaded here,
+ * package kept here, Drive optional. Both are wanted: this one needs Drive
+ * connected and a folder set, and falls back to nothing if they are not.
+ */
+export async function buildSubmittalPackageFromDrive(
+  projectId: string,
+  submittalId: string,
+): Promise<DeliverableResult & { driveUrl?: string; folderName?: string }> {
+  const auth = await signedIn();
+  if (!auth) return { ok: false, error: "Not signed in" };
+  if (!driveConfigured()) {
+    return { ok: false, error: "Drive isn't connected yet, so there is nothing to merge from." };
+  }
+  const db = untyped(auth.supabase);
+
+  const { data: sub, error: subErr } = await db.from("project_submittals").select("*")
+    .eq("id", submittalId).eq("project_id", projectId).maybeSingle();
+  if (subErr) return { ok: false, error: friendly(subErr.message) };
+  if (!sub) return { ok: false, error: "Submittal not found" };
+
+  const { data: project, error: projErr } = await db.from("projects")
+    .select("name, spv_name, submittal_prefix, submittal_drive_folder_id").eq("id", projectId).maybeSingle();
+  if (projErr) return { ok: false, error: friendly(projErr.message) };
+  const parentId = project?.submittal_drive_folder_id as string | null;
+  if (!parentId) {
+    return { ok: false, error: "Set the Drive folder for this project's submittals first, on this page." };
+  }
+
+  const { data: revs, error: revErr } = await db.from("project_deliverable_revisions")
+    .select("deliverable_id, rev_no, version_date, notes, file_url").eq("submittal_id", submittalId);
+  if (revErr) return { ok: false, error: friendly(revErr.message) };
+  if (!revs?.length) return { ok: false, error: "No documents on this submittal." };
+
+  const { data: delivs } = await auth.supabase.from("project_deliverables")
+    .select("id, catalog_key, device_id").in("id", revs.map((r: { deliverable_id: string }) => r.deliverable_id));
+  const byId = new Map((delivs ?? []).map((d) => [d.id, d]));
+  const spv = project?.spv_name || project?.name || "";
+  type Rev = { deliverable_id: string; rev_no: number; version_date: string; notes: string | null; file_url: string | null };
+  const items = (revs as Rev[]).map((r) => {
+    const d = byId.get(r.deliverable_id);
+    const c = d ? CATALOG.get(d.catalog_key) : undefined;
+    const name = c && d ? deliverableFileName({ spv, item: c, versionDate: r.version_date, deviceId: d.device_id || null }) : "Document";
+    return { r, name, fileId: fileIdFromLink(r.file_url) };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+
+  // Named, not counted: "2 missing links" sends her hunting down the list.
+  const missing = items.filter((i) => !i.fileId).map((i) => i.name);
+  if (missing.length) {
+    return {
+      ok: false,
+      error: `Paste the Drive link for ${missing.join(", ")} in the Link box, then merge again.`,
+    };
+  }
+
+  const files: Uint8Array[] = [];
+  for (const it of items) {
+    try {
+      const { bytes } = await downloadDrivePdf(it.fileId!);
+      files.push(bytes);
+    } catch (e) {
+      return { ok: false, error: `${it.name}: ${(e as Error).message}` };
+    }
+  }
+
+  const number = submittalNumber(project?.submittal_prefix, sub.submittal_no);
+  let bytes: Uint8Array;
+  try {
+    bytes = await buildPackage({
+      project: sub.project_label || project?.name || "",
+      date: mdY(sub.submitted_on),
+      submittalNo: number,
+      to: sub.to_name ?? "",
+      from: sub.from_name ?? "",
+      subject: sub.subject ?? "",
+      cc: sub.cc ?? "",
+      transmittedFor: sub.transmitted_for,
+      transmittedOther: sub.transmitted_other,
+      items: items.map((i) => (i.r.rev_no > 0 ? `${i.name} (Rev ${i.r.rev_no}${i.r.notes ? `: ${i.r.notes}` : ""})` : i.name)),
+      notes: sub.notes ?? "",
+      requestedResponseDate: mdY(sub.requested_response_date),
+    }, files);
+  } catch (e) {
+    return { ok: false, error: `Couldn't merge the PDFs: ${(e as Error).message}` };
+  }
+
+  const exhibitName = items.length === 1
+    ? items[0].name
+    : `${spv}_${(sub.subject || "Submittal").replace(/[\\/:*?"<>|]+/g, "-")}_v${sub.submitted_on}`;
+  const fileName = packageFileName(number, exhibitName);
+
+  // The submittal's own month, so rebuilding November's package in December
+  // leaves it in November. No readable date means the parent folder.
+  const month = monthFolderName(sub.submitted_on);
+  let drive: { id: string; url: string };
+  try {
+    const folderId = month ? await ensureFolder(parentId, month) : parentId;
+    drive = sub.drive_file_id
+      ? await replacePdfInDrive(sub.drive_file_id, bytes)
+      : await uploadPdfToDrive(folderId, fileName, bytes);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+
+  const { error: upErr } = await db.from("project_submittals").update({
+    drive_file_id: drive.id,
+    drive_url: drive.url,
+    package_built_at: new Date().toISOString(),
+  }).eq("id", submittalId);
+  if (upErr) return { ok: false, error: friendly(upErr.message) };
+
+  done(projectId);
+  return {
+    ok: true,
+    note: `${fileName} merged into Drive${month ? `, under ${month}` : ""}.`,
+    driveUrl: drive.url,
+    folderName: month ?? undefined,
+  };
 }
 
 /** A short-lived download link for a submittal's package. */

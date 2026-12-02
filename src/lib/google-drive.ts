@@ -1,23 +1,20 @@
 // Saving files to Google Drive as Phil (phil@amh.holdings), server side.
 //
+// The link parsers live in drive-links.ts so the browser can share them; they
+// are re-exported here so existing imports keep working.
+//
 // The app holds Phil's Drive sign-in: the OAuth client and refresh token his
 // post-upload script already uses (scripts/gdrive_token.json), set in Vercel
 // as GOOGLE_DRIVE_CLIENT_ID, GOOGLE_DRIVE_CLIENT_SECRET and
 // GOOGLE_DRIVE_REFRESH_TOKEN. Without them Drive is off and packages stay in
 // the app for download.
 
+export { fileIdFromLink, folderIdFromLink, isDriveFileLink } from "./drive-links";
+
 export function driveConfigured(): boolean {
   return Boolean(
     process.env.GOOGLE_DRIVE_CLIENT_ID && process.env.GOOGLE_DRIVE_CLIENT_SECRET && process.env.GOOGLE_DRIVE_REFRESH_TOKEN,
   );
-}
-
-/** The folder id from a Drive folder link, or the id itself. */
-export function folderIdFromLink(input: string): string | null {
-  const s = input.trim();
-  const m = s.match(/\/folders\/([A-Za-z0-9_-]{10,})/) ?? s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
-  if (m) return m[1];
-  return /^[A-Za-z0-9_-]{10,}$/.test(s) ? s : null;
 }
 
 async function accessToken(): Promise<string> {
@@ -95,4 +92,119 @@ export async function driveFolderName(folderId: string): Promise<string | null> 
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Reading from Drive, and filing into it.
+//
+// Zarina: "instead of opening the submittal cover, it will go through drive
+// and merged the report without uploading and saving. I'll just give the
+// drive link. Create subfolder to organize by month."
+//
+// So the report never comes into the app. She pastes the Drive link of the
+// PDF she already saved, Drive hands us the bytes, the cover goes in front,
+// and the merged package goes back to Drive under a YYYY-MM folder. Nothing
+// is kept in the app's own storage - only the two links.
+// ---------------------------------------------------------------------------
+
+/**
+ * A PDF's bytes and name, straight from Drive.
+ *
+ * Google's own formats (a Doc, a Sheet) have no bytes to fetch - alt=media
+ * returns a 403 that reads like a permission problem and is not one. They are
+ * named explicitly so the message says what to do instead.
+ */
+export async function downloadDrivePdf(fileId: string): Promise<{ bytes: Uint8Array; name: string }> {
+  const token = await accessToken();
+  const metaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=name,mimeType,size&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!metaRes.ok) {
+    throw new Error(
+      metaRes.status === 404
+        ? "Phil's Drive can't open that link. Check it, and that the file is shared with him."
+        : `Drive refused the file (${metaRes.status}).`,
+    );
+  }
+  const meta = (await metaRes.json()) as { name?: string; mimeType?: string };
+  const name = meta.name ?? "Document.pdf";
+  if (meta.mimeType?.startsWith("application/vnd.google-apps.")) {
+    throw new Error(
+      meta.mimeType === "application/vnd.google-apps.folder"
+        ? `"${name}" is a folder, not a report. Paste the link to the PDF itself.`
+        : `"${name}" is a Google ${meta.mimeType.split(".").pop()}, not a PDF. Use File, Download, PDF in Drive, then link that.`,
+    );
+  }
+  if (meta.mimeType !== "application/pdf" && !/\.pdf$/i.test(name)) {
+    throw new Error(`"${name}" is not a PDF. Only PDFs can go behind the cover.`);
+  }
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!res.ok) throw new Error(`Couldn't read "${name}" from Drive (${res.status}).`);
+  return { bytes: new Uint8Array(await res.arrayBuffer()), name };
+}
+
+/**
+ * The id of `name` directly under `parentId`, creating it if it is not there.
+ *
+ * Find-first, so running the merge twice in a month reuses December rather
+ * than making a second one beside it. Drive is happy to hold two folders with
+ * the same name in the same parent, which is exactly how a tidy folder turns
+ * into four Decembers.
+ */
+export async function ensureFolder(parentId: string, name: string): Promise<string> {
+  const token = await accessToken();
+  const escaped = name.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const q = [
+    `'${parentId}' in parents`,
+    `name = '${escaped}'`,
+    "mimeType = 'application/vnd.google-apps.folder'",
+    "trashed = false",
+  ].join(" and ");
+  const find = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id)&pageSize=1` +
+      "&supportsAllDrives=true&includeItemsFromAllDrives=true",
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (find.ok) {
+    const body = (await find.json()) as { files?: { id: string }[] };
+    const hit = body.files?.[0]?.id;
+    if (hit) return hit;
+  }
+  const make = await fetch(
+    "https://www.googleapis.com/drive/v3/files?fields=id&supportsAllDrives=true",
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ name, parents: [parentId], mimeType: "application/vnd.google-apps.folder" }),
+    },
+  );
+  const made = (await make.json().catch(() => ({}))) as { id?: string };
+  if (!make.ok || !made.id) throw new Error(`Drive wouldn't create the "${name}" folder (${make.status}).`);
+  return made.id;
+}
+
+/**
+ * Overwrite a Drive file's contents, keeping its id and its link.
+ *
+ * Rebuilding a package should not change the link she has already pasted into
+ * an email, so a rebuild replaces the bytes rather than adding "(1)" beside
+ * the old one.
+ */
+export async function replacePdfInDrive(fileId: string, bytes: Uint8Array): Promise<{ id: string; url: string }> {
+  const token = await accessToken();
+  const res = await fetch(
+    `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&supportsAllDrives=true&fields=id,webViewLink`,
+    {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/pdf" },
+      body: Buffer.from(bytes),
+    },
+  );
+  const file = (await res.json().catch(() => ({}))) as { id?: string; webViewLink?: string };
+  if (!res.ok || !file.id) throw new Error(`Drive wouldn't replace the package (${res.status}).`);
+  return { id: file.id, url: file.webViewLink ?? `https://drive.google.com/file/d/${file.id}/view` };
 }

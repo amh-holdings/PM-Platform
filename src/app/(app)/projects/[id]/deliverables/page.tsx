@@ -31,7 +31,9 @@ export default async function ProjectDeliverablesPage({ params }: { params: Para
   // Revisions arrive with 0087, their submittal with 0093. Without either the
   // checklist still works, minus that history.
   const ids = (res.data ?? []).map((r) => r.id);
-  const revCols = "id, deliverable_id, rev_no, version_date, submitted_on, decision, decided_on, notes";
+  // file_url is the link box on each revision - the Drive link Zarina pastes,
+  // and what the Drive-to-Drive merge reads. It predates all of these tiers.
+  const revCols = "id, deliverable_id, rev_no, version_date, submitted_on, decision, decided_on, notes, file_url";
   let revRes: { data: unknown[] | null; error: { message: string } | null } = ids.length
     ? await db.from("project_deliverable_revisions").select(`${revCols}, submittal_id, document_id`)
         .in("deliverable_id", ids).order("rev_no", { ascending: true })
