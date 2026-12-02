@@ -11,6 +11,7 @@ import {
 import {
   filterLookahead,
   lookaheadCount,
+  lookaheadStatus,
 } from "@/lib/schedule-lookahead";
 import { SCOPE_ORDER, type TaskScope } from "@/lib/schedule-scope";
 import { describeBasisShort } from "@/lib/weekly-schedule-basis";
@@ -401,6 +402,7 @@ export default async function WeeklyProgressPrintPage({
                     <Th className="w-40">Responsible</Th>
                     <Th className="w-20">Start</Th>
                     <Th className="w-20">Finish</Th>
+                    <Th className="w-20">Status</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -408,7 +410,7 @@ export default async function WeeklyProgressPrintPage({
                     <Fragment key={w.weekStart}>
                       <tr className="bg-[#bdd7ee] [print-color-adjust:exact]">
                         <td
-                          colSpan={5}
+                          colSpan={6}
                           className="border border-neutral-500 px-1 py-0.5 font-bold uppercase tracking-wide"
                         >
                           {w.label}
@@ -417,7 +419,7 @@ export default async function WeeklyProgressPrintPage({
                       {w.tasks.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={5}
+                            colSpan={6}
                             className="border border-neutral-500 px-1 py-0.5 italic"
                           >
                             No scheduled work.
@@ -434,7 +436,7 @@ export default async function WeeklyProgressPrintPage({
                               <tr className="bg-neutral-100 [print-color-adjust:exact]">
                                 <Td className="font-bold">{g.parentWbs}</Td>
                                 <td
-                                  colSpan={4}
+                                  colSpan={5}
                                   className="border border-neutral-500 px-1 py-0.5 text-left font-bold"
                                 >
                                   {g.parentName}
@@ -448,6 +450,7 @@ export default async function WeeklyProgressPrintPage({
                                 <Td className="text-left">{t.assignedTo ?? "-"}</Td>
                                 <Td>{dimensionDate(t.start)}</Td>
                                 <Td>{dimensionDate(t.end)}</Td>
+                                <Td className={statusTone(lookaheadStatus(t))}>{lookaheadStatus(t)}</Td>
                               </tr>
                             ))}
                           </Fragment>
@@ -715,4 +718,12 @@ function Edits({ base, text }: { base: string; text: string }) {
       )}
     </>
   );
+}
+
+/** Complete in green, In Progress in blue, so the column reads at a glance. */
+function statusTone(status: string): string {
+  if (/^(complete|approved)/i.test(status)) return "font-semibold text-green-700 [print-color-adjust:exact]";
+  if (/progress/i.test(status)) return "font-semibold text-blue-800 [print-color-adjust:exact]";
+  if (/reject|hold|delay/i.test(status)) return "font-semibold text-red-700 [print-color-adjust:exact]";
+  return "";
 }
