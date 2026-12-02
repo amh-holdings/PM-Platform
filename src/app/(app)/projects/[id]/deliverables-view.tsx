@@ -32,7 +32,7 @@ import {
   type ReviewDecision,
 } from "@/lib/exhibit-s";
 import { cn } from "@/lib/utils";
-import { isDrivePdfSource as driveLinked } from "@/lib/drive-links";
+import { isDrivePdfSource as driveLinked, pdfSourceLink } from "@/lib/drive-links";
 
 import {
   addDeliverableDevice,
@@ -903,7 +903,7 @@ function ItemRow({
               makes a NEW number for work already sent. The action she wanted
               was a tab away on the Submittal Log. It belongs here, next to the
               number it acts on. */}
-          {driveReady && latest?.submittal_id && driveLinked(latest.file_url) && (
+          {driveReady && latest?.submittal_id && driveLinked(pdfSourceLink(latest.file_url, row.file_url)) && (
             <button
               type="button"
               disabled={disabled}
@@ -1533,7 +1533,7 @@ function SubmittalLog({
                       submittal already has a Drive link, because then there
                       is nothing left to upload: the reports are in Drive and
                       the package goes back beside them, under its month. */}
-                  {packagesEnabled && driveFolderSet && docs.length > 0 && docs.every((d) => driveLinked(d.rv.file_url)) && (
+                  {packagesEnabled && driveFolderSet && docs.length > 0 && docs.every((d) => driveLinked(pdfSourceLink(d.rv.file_url, rows.get(d.rv.deliverable_id)?.file_url))) && (
                     <button
                       type="button"
                       disabled={disabled}
@@ -1543,7 +1543,7 @@ function SubmittalLog({
                       {x.drive_url ? "Re-merge in Drive" : "Merge in Drive"}
                     </button>
                   )}
-                  {packagesEnabled && docs.some((d) => !d.rv.document_id) && !(driveFolderSet && docs.length > 0 && docs.every((d) => driveLinked(d.rv.file_url))) && (
+                  {packagesEnabled && docs.some((d) => !d.rv.document_id) && !(driveFolderSet && docs.length > 0 && docs.every((d) => driveLinked(pdfSourceLink(d.rv.file_url, rows.get(d.rv.deliverable_id)?.file_url)))) && (
                     <span className="block text-amber-800">Attach the PDFs, or paste their Drive links</span>
                   )}
                   <a href={coverHref(x.id)} target="_blank" rel="noreferrer" className="block text-muted-foreground underline-offset-2 hover:underline">

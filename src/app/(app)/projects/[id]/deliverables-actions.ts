@@ -12,6 +12,7 @@ import {
   fileIdFromLink,
   findPdfInFolder,
   folderIdFromLink,
+  pdfSourceLink,
   replacePdfInDrive,
   uploadPdfToDrive,
 } from "@/lib/google-drive";
@@ -621,8 +622,14 @@ export async function buildSubmittalPackageFromDrive(
   if (revErr) return { ok: false, error: friendly(revErr.message) };
   if (!revs?.length) return { ok: false, error: "No documents on this submittal." };
 
+  // file_url on the DELIVERABLE as well, because that is where the Link box
+  // on the grid writes. Both tables carry the column and only the deliverable
+  // one is ever filled in by hand: reading the revision alone meant a link
+  // Zarina had pasted and could see on screen read as "no link" here, and the
+  // merge button never appeared. The revision's copy still wins when it is
+  // set, since that is the link as it was when that revision went out.
   const { data: delivs } = await auth.supabase.from("project_deliverables")
-    .select("id, catalog_key, device_id").in("id", revs.map((r: { deliverable_id: string }) => r.deliverable_id));
+    .select("id, catalog_key, device_id, file_url").in("id", revs.map((r: { deliverable_id: string }) => r.deliverable_id));
   const byId = new Map((delivs ?? []).map((d) => [d.id, d]));
   const spv = project?.spv_name || project?.name || "";
   type Rev = { deliverable_id: string; rev_no: number; version_date: string; notes: string | null; file_url: string | null };
@@ -630,9 +637,10 @@ export async function buildSubmittalPackageFromDrive(
     const d = byId.get(r.deliverable_id);
     const c = d ? CATALOG.get(d.catalog_key) : undefined;
     const name = c && d ? deliverableFileName({ spv, item: c, versionDate: r.version_date, deviceId: d.device_id || null }) : "Document";
+    const link = pdfSourceLink(r.file_url, (d as { file_url?: string | null } | undefined)?.file_url);
     // Either the file itself, or the folder it sits in. A folder is resolved
     // below, against the Exhibit S name on this very row.
-    return { r, name, fileId: fileIdFromLink(r.file_url), folderId: folderIdFromLink((r.file_url ?? "").trim()) };
+    return { r, name, fileId: fileIdFromLink(link), folderId: folderIdFromLink(link) };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   // Named, not counted: "2 missing links" sends her hunting down the list.

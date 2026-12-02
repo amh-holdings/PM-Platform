@@ -9,7 +9,7 @@
 // GOOGLE_DRIVE_REFRESH_TOKEN. Without them Drive is off and packages stay in
 // the app for download.
 
-export { fileIdFromLink, folderIdFromLink, isDriveFileLink, isDrivePdfSource } from "./drive-links";
+export { fileIdFromLink, folderIdFromLink, isDriveFileLink, isDrivePdfSource, pdfSourceLink } from "./drive-links";
 
 export function driveConfigured(): boolean {
   return Boolean(
