@@ -15,7 +15,7 @@
  */
 import { PDFDocument } from "pdf-lib";
 
-import { fileIdFromLink, folderIdFromLink } from "../../src/lib/google-drive";
+import { fileIdFromLink, folderIdFromLink, isDrivePdfSource } from "../../src/lib/drive-links";
 import { buildPackage, fillCover, monthFolderName, packageFileName } from "../../src/lib/submittal-package";
 
 let passed = 0;
@@ -39,6 +39,17 @@ eq("whitespace is trimmed", fileIdFromLink(`  https://drive.google.com/file/d/${
 console.log("\n=== a folder link is never read as a file ===");
 check("a /folders/ link gives null", fileIdFromLink(`https://drive.google.com/drive/folders/${ID}`) === null);
 check("...and folderIdFromLink still takes it", folderIdFromLink(`https://drive.google.com/drive/folders/${ID}`) === ID);
+
+console.log("\n=== the link box takes a folder too ===");
+// Zarina: "can I paste folder path instead?" A folder is a valid source; the
+// merge looks inside it for the row's own Exhibit S name.
+check("a folder link is a usable source", isDrivePdfSource(`https://drive.google.com/drive/folders/${ID}`));
+check("a file link is still a usable source", isDrivePdfSource(`https://drive.google.com/file/d/${ID}/view`));
+check("...but a folder is never mistaken for the file", fileIdFromLink(`https://drive.google.com/drive/folders/${ID}`) === null);
+check("a bare id counts", isDrivePdfSource(ID));
+for (const bad of ["", "   ", null, undefined, "not a link", "SUS-0002"]) {
+  check(`${JSON.stringify(bad)} is not a source`, !isDrivePdfSource(bad as string));
+}
 
 console.log("\n=== nothing useful gives nothing ===");
 for (const bad of ["", "   ", null, undefined, "not a link", "https://example.com/report.pdf", "SUS-0002"]) {
