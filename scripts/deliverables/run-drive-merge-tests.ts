@@ -15,7 +15,7 @@
  */
 import { PDFDocument } from "pdf-lib";
 
-import { fileIdFromLink, folderIdFromLink, isDrivePdfSource } from "../../src/lib/drive-links";
+import { fileIdFromLink, folderIdFromLink, isDrivePdfSource, pdfSourceLink } from "../../src/lib/drive-links";
 import { buildPackage, fillCover, monthFolderName, packageFileName } from "../../src/lib/submittal-package";
 
 let passed = 0;
@@ -55,6 +55,18 @@ console.log("\n=== nothing useful gives nothing ===");
 for (const bad of ["", "   ", null, undefined, "not a link", "https://example.com/report.pdf", "SUS-0002"]) {
   check(`${JSON.stringify(bad)} gives null`, fileIdFromLink(bad as string) === null);
 }
+
+console.log("\n=== the link is found wherever it was pasted ===");
+// The Link box on the grid writes to the DELIVERABLE. Reading only the
+// revision made a link Zarina could see on screen read as "no link".
+const DL = `https://drive.google.com/file/d/${ID}/view`;
+eq("pasted on the deliverable", pdfSourceLink(null, DL), DL);
+eq("set on the revision", pdfSourceLink(DL, null), DL);
+eq("the revision wins when both are set", pdfSourceLink(DL, "https://drive.google.com/file/d/other/view"), DL);
+eq("neither gives empty", pdfSourceLink(null, null), "");
+eq("blank revision falls through to the deliverable", pdfSourceLink("   ", DL), DL);
+eq("whitespace both ways gives empty", pdfSourceLink("  ", "  "), "");
+check("and a deliverable-only link makes the row mergeable", isDrivePdfSource(pdfSourceLink(null, DL)));
 
 console.log("\n=== the month folder comes from the submittal, not from today ===");
 eq("a December submittal", monthFolderName("2026-12-02"), "2026-12");

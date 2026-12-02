@@ -38,3 +38,22 @@ export function isDriveFileLink(input: string | null | undefined): boolean {
 export function isDrivePdfSource(input: string | null | undefined): boolean {
   return fileIdFromLink(input) !== null || folderIdFromLink((input ?? "").trim()) !== null;
 }
+
+/**
+ * Which link a submittal row actually has, across the two places it can live.
+ *
+ * Both project_deliverables and project_deliverable_revisions carry file_url,
+ * and only the deliverable's is filled in by the Link box on the grid. Reading
+ * the revision alone meant a link Zarina had pasted, and could see on screen,
+ * read as "no link" to the merge - so the button never appeared and the error
+ * asked her to paste what was already there.
+ *
+ * The revision's copy wins when set, because that is the link as it was when
+ * that revision went out; the deliverable's is the live one.
+ */
+export function pdfSourceLink(
+  revisionUrl: string | null | undefined,
+  deliverableUrl: string | null | undefined,
+): string {
+  return ((revisionUrl ?? "").trim() || (deliverableUrl ?? "").trim());
+}
