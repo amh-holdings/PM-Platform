@@ -165,35 +165,63 @@ export async function loadSubmittalCover(
 }
 
 /**
+ * Why there is no cover, when there is no cover.
+ *
+ * Zarina: "I dont see the cover page to weekly progress report generated."
+ * She was right that nothing appeared and right to ask, because the page gave
+ * her no way to tell a missing cover from a broken one. The reason is the
+ * difference between "file this week's report" and "put it on a submittal",
+ * which are different next steps, so the page says which.
+ */
+export type NoCoverReason =
+  /** No weekly progress report is filed for this week at all. */
+  | "not-filed"
+  /** One is filed, but it has not been put on a submittal, so it has no number. */
+  | "not-submitted";
+
+export type WeeklyCoverResult =
+  | { cover: CoverSheetData; reason: null }
+  | { cover: null; reason: NoCoverReason };
+
+/**
  * The cover for the weekly progress report of the week ending `weekEnding`,
- * or null when that week's report has not been put on a submittal yet.
+ * and when there is none, which of the two reasons it is.
  */
 export async function loadWeeklyReportCover(
   db: SupabaseClient,
   projectId: string,
   weekEnding: string,
-): Promise<CoverSheetData | null> {
+): Promise<WeeklyCoverResult> {
   const { data: all, error } = await db
     .from("project_deliverables")
     .select("id, catalog_key")
     .eq("project_id", projectId)
     .ilike("catalog_key", `%${WEEKLY_REPORT_ITEM}%`);
-  if (error || !all?.length) return null;
+  if (error || !all?.length) return { cover: null, reason: "not-filed" };
   // Narrowed exactly, so a cut sheet, shop drawing or meeting minute dated in
   // the same week can never lend this cover its number.
   const delivs = all.filter((d: { catalog_key: string }) => isWeeklyReportKey(d.catalog_key));
-  if (!delivs.length) return null;
+  if (!delivs.length) return { cover: null, reason: "not-filed" };
+
+  // Every revision for this week, submitted or not, so the two reasons can be
+  // told apart: nothing filed, versus filed and not yet on a submittal.
   const { data: revs } = await db
     .from("project_deliverable_revisions")
     .select("version_date, submittal_id")
-    .in("deliverable_id", delivs.map((d: { id: string }) => d.id))
-    .not("submittal_id", "is", null);
-  const hit = pickSubmittalForWeek(
+    .in("deliverable_id", delivs.map((d: { id: string }) => d.id));
+  const all_ = (revs ?? []) as { version_date: string; submittal_id: string | null }[];
+
+  const submitted = pickSubmittalForWeek(
     weekEnding,
-    (revs ?? []).map((r: { version_date: string; submittal_id: string }) => ({
-      versionDate: r.version_date,
-      submittalId: r.submittal_id,
-    })),
+    all_.filter((r) => r.submittal_id).map((r) => ({ versionDate: r.version_date, submittalId: r.submittal_id! })),
   );
-  return hit ? loadSubmittalCover(db, hit.submittalId) : null;
+  if (submitted) {
+    const cover = await loadSubmittalCover(db, submitted.submittalId);
+    if (cover) return { cover, reason: null };
+  }
+  const filed = pickSubmittalForWeek(
+    weekEnding,
+    all_.map((r) => ({ versionDate: r.version_date, submittalId: r.submittal_id ?? "" })),
+  );
+  return { cover: null, reason: filed ? "not-submitted" : "not-filed" };
 }
