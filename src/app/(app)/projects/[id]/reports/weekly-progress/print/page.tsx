@@ -156,19 +156,28 @@ export default async function WeeklyProgressPrintPage({
           <span className="font-medium">No cover sheet on this one.</span>{" "}
           {noCover === "not-submitted" ? (
             <>
-              This week&apos;s report is filed on the Exhibit S list but is not
-              on a submittal yet, so it has no SUS number to print. Tick it on
-              the Progress Reporting tab and choose Create submittal, then come
-              back and print.
+              This week&apos;s report is filed on{" "}
+              <Link href={`/projects/${params.id}/deliverables`} className="font-medium underline">
+                Exhibit S
+              </Link>{" "}
+              but is not on a submittal yet, so it has no SUS number to print.
+              Open the Progress Reporting tab, tick the row, and the Create
+              submittal button appears at the top of the list.
             </>
           ) : (
             <>
               No weekly progress report is filed for the week ending{" "}
-              {dimensionDate(weekEnding)}. Log it on the Progress Reporting tab
-              and put it on a submittal, and the cover appears here as page one.
+              {dimensionDate(weekEnding)}. On{" "}
+              <Link href={`/projects/${params.id}/deliverables`} className="font-medium underline">
+                Exhibit S
+              </Link>
+              , Progress Reporting tab: press &ldquo;Log this week&apos;s
+              report&rdquo;, then tick the new row and press Create submittal.
             </>
           )}{" "}
-          The report below prints on its own in the meantime.
+          Then come back here and print - the cover is picked up live, so an
+          already-issued report does not need re-issuing for it. The report
+          below prints on its own in the meantime.
         </p>
       )}
 
