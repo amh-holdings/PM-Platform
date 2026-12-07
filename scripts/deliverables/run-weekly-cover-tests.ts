@@ -30,6 +30,19 @@ console.log("\n=== the real Sussex weeks land on the right submittal ===");
 check("week ending 11/22 -> SUS-0001 (filed 11/24)", pick("2026-11-22", SUSSEX) === "SUS-0001", pick("2026-11-22", SUSSEX));
 check("week ending 11/29 -> SUS-0002 (filed 11/30)", pick("2026-11-29", SUSSEX) === "SUS-0002", pick("2026-11-29", SUSSEX));
 
+console.log("\n=== the live Sussex weeks, including the one with no cover ===");
+// Zarina, 2026-12-07, printing week ending 12/06: "I dont see the cover page
+// to weekly progress report generated." Correct, and these are the rows that
+// say why: only 11/24 and 11/30 are filed, so 12/06 has nothing in its window.
+const LIVE: [string, string][] = [["2026-11-24", "SUS-0001"], ["2026-11-30", "SUS-0002"]];
+check("week ending 12/06 has no cover, and that is right", pick("2026-12-06", LIVE) === null, pick("2026-12-06", LIVE));
+check("the two weeks that DO have one still do",
+  pick("2026-11-22", LIVE) === "SUS-0001" && pick("2026-11-29", LIVE) === "SUS-0002");
+check("filing a 12/07 report fixes 12/06",
+  pick("2026-12-06", [...LIVE, ["2026-12-07", "SUS-0003"]]) === "SUS-0003");
+check("...without disturbing the earlier weeks",
+  pick("2026-11-29", [...LIVE, ["2026-12-07", "SUS-0003"]]) === "SUS-0002");
+
 console.log("\n=== a week with nothing filed prints no cover, not the wrong one ===");
 check("week ending 12/06, nothing filed yet", pick("2026-12-06", SUSSEX) === null, pick("2026-12-06", SUSSEX));
 check("a week before anything existed", pick("2026-10-04", SUSSEX) === null);

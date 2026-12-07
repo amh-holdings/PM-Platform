@@ -112,7 +112,7 @@ export default async function WeeklyProgressPrintPage({
   // Null when the week has not been put on a submittal yet, and the report
   // then prints exactly as it did before. Never a blank cover: a cover with
   // no number on it is worse than no cover.
-  const cover = await loadWeeklyReportCover(
+  const { cover, reason: noCover } = await loadWeeklyReportCover(
     createClient() as unknown as SupabaseClient,
     params.id,
     weekEnding,
@@ -145,6 +145,31 @@ export default async function WeeklyProgressPrintPage({
             as one file.
           </p>
         </>
+      )}
+
+      {/* Say WHY there is no cover. Zarina: "I dont see the cover page to
+          weekly progress report generated." Nothing appeared and nothing
+          explained it, so a working page and a broken one looked the same.
+          On screen only - it must never reach Dimension's copy. */}
+      {!cover && (
+        <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 print:hidden">
+          <span className="font-medium">No cover sheet on this one.</span>{" "}
+          {noCover === "not-submitted" ? (
+            <>
+              This week&apos;s report is filed on the Exhibit S list but is not
+              on a submittal yet, so it has no SUS number to print. Tick it on
+              the Progress Reporting tab and choose Create submittal, then come
+              back and print.
+            </>
+          ) : (
+            <>
+              No weekly progress report is filed for the week ending{" "}
+              {dimensionDate(weekEnding)}. Log it on the Progress Reporting tab
+              and put it on a submittal, and the cover appears here as page one.
+            </>
+          )}{" "}
+          The report below prints on its own in the meantime.
+        </p>
       )}
 
       {/* Discipline picker for the look-ahead. On screen only: pick, then
