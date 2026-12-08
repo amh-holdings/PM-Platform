@@ -181,12 +181,19 @@ export function DeliverablesView({
     return true;
   }
 
-  async function buildPackage(submittalId: string, label: string) {
+  /**
+   * printTab: a tab opened at the click, so the finished package can open
+   * in it for printing. Opening one after the upload and merge finish would
+   * be blocked as a pop-up.
+   */
+  async function buildPackage(submittalId: string, label: string, printTab?: Window | null) {
     setBusy(true);
     setError(null);
     const res = await buildSubmittalPackage(projectId, submittalId);
     setBusy(false);
-    if (!res.ok) { setError(res.error); return; }
+    if (!res.ok) { printTab?.close(); setError(res.error); return; }
+    if (printTab && res.url) printTab.location.href = res.url;
+    else printTab?.close();
     setCreated({ id: submittalId, label, note: res.note, url: res.url, driveUrl: res.driveUrl });
     startTransition(() => router.refresh());
   }
@@ -544,11 +551,11 @@ export function DeliverablesView({
           disabled={busy}
           onCancel={() => setDraft(null)}
           packagesEnabled={packagesEnabled}
-          onSubmit={async (input, files) => {
+          onSubmit={async (input, files, printTab) => {
             setBusy(true);
             setError(null);
             const res = await createSubmittal(projectId, input);
-            if (!res.ok || !res.id) { setBusy(false); setError(res.ok ? "No submittal id" : res.error); return; }
+            if (!res.ok || !res.id) { printTab?.close(); setBusy(false); setError(res.ok ? "No submittal id" : res.error); return; }
             const sid = res.id;
             const label = res.note ?? "";
             setDraft(null);
@@ -561,8 +568,8 @@ export function DeliverablesView({
               if (await attachFile(sid, deliverableId, file, label)) attached++;
             }
             setBusy(false);
-            if (attached > 0 && attached === input.items.length) await buildPackage(sid, label);
-            else startTransition(() => router.refresh());
+            if (attached > 0 && attached === input.items.length) await buildPackage(sid, label, printTab);
+            else { printTab?.close(); startTransition(() => router.refresh()); }
           }}
         />
       )}
@@ -1201,7 +1208,7 @@ function SubmittalForm({
   today: string;
   disabled: boolean;
   onCancel: () => void;
-  onSubmit: (input: Parameters<typeof createSubmittal>[1], files: Map<string, File>) => Promise<void>;
+  onSubmit: (input: Parameters<typeof createSubmittal>[1], files: Map<string, File>, printTab?: Window | null) => Promise<void>;
 }) {
   const [items, setItems] = useState(draft.items);
   const [files, setFiles] = useState<Map<string, File>>(new Map());
@@ -1233,6 +1240,39 @@ function SubmittalForm({
         </span>
       </div>
 
+      {packagesEnabled && (
+        <div className="space-y-2 rounded-md border border-dashed border-foreground/30 bg-muted/30 p-3">
+          <div className="text-sm font-medium">
+            1. Upload the submittal document{items.length > 1 ? "s" : ""}{" "}
+            <span className="font-normal text-muted-foreground">
+              - PDF. It goes to Documents and prints behind the {nextLabel} cover.
+            </span>
+          </div>
+          {items.map((it) => {
+            const r = rows.get(it.deliverableId);
+            const c = catalogOf(it.deliverableId);
+            const file = files.get(it.deliverableId);
+            const name = c && r ? deliverableFileName({ spv, item: c, versionDate: it.versionDate || today, deviceId: r.device_id || null }) : "Document";
+            return (
+              <UploadSlot
+                key={it.deliverableId}
+                label={name}
+                file={file ?? null}
+                onFile={(f) =>
+                  setFiles((cur) => {
+                    const next = new Map(cur);
+                    if (f) next.set(it.deliverableId, f);
+                    else next.delete(it.deliverableId);
+                    return next;
+                  })
+                }
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {packagesEnabled && <div className="text-sm font-medium">2. Check the cover details</div>}
       <table className="w-full text-xs">
         <thead className="text-left text-muted-foreground">
           <tr>
@@ -1240,7 +1280,6 @@ function SubmittalForm({
             <th className="py-1">Document (file name)</th>
             <th className="py-1">Doc date</th>
             <th className="py-1">Note on the cover (e.g. why it was revised)</th>
-            {packagesEnabled && <th className="py-1">PDF</th>}
             <th />
           </tr>
         </thead>
@@ -1271,24 +1310,6 @@ function SubmittalForm({
                     className="h-7 w-full rounded-md border bg-background px-2"
                   />
                 </td>
-                {packagesEnabled && (
-                  <td className="py-1 pr-2">
-                    <input
-                      type="file"
-                      accept="application/pdf,.pdf"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        setFiles((cur) => {
-                          const next = new Map(cur);
-                          if (file) next.set(it.deliverableId, file);
-                          else next.delete(it.deliverableId);
-                          return next;
-                        });
-                      }}
-                      className="w-48 text-[11px]"
-                    />
-                  </td>
-                )}
                 <td className="py-1">
                   {items.length > 1 && (
                     <button
@@ -1347,38 +1368,65 @@ function SubmittalForm({
         </label>
       </div>
 
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          disabled={disabled || items.length === 0 || items.some((i) => !i.versionDate) || !submittedOn}
-          onClick={() =>
-            void onSubmit({
-              items,
-              submittedOn,
-              transmittedFor,
-              transmittedOther: other,
-              projectLabel,
-              toName,
-              fromName,
-              cc,
-              subject,
-              notes,
-              requestedResponseDate: respond || null,
-            }, new Map(Array.from(files).filter(([id]) => items.some((i) => i.deliverableId === id))))
+      <div className="flex flex-wrap items-center gap-2">
+        {(() => {
+          const input = {
+            items,
+            submittedOn,
+            transmittedFor,
+            transmittedOther: other,
+            projectLabel,
+            toName,
+            fromName,
+            cc,
+            subject,
+            notes,
+            requestedResponseDate: respond || null,
+          };
+          const chosen = new Map(Array.from(files).filter(([id]) => items.some((i) => i.deliverableId === id)));
+          const allFiles = items.length > 0 && items.every((i) => chosen.has(i.deliverableId));
+          const ready = !disabled && items.length > 0 && !items.some((i) => !i.versionDate) && Boolean(submittedOn);
+          if (!packagesEnabled) {
+            return (
+              <Button size="sm" disabled={!ready} onClick={() => void onSubmit(input, chosen)}>
+                Create {nextLabel}
+              </Button>
+            );
           }
-        >
-          Create {nextLabel}
-        </Button>
+          return (
+            <>
+              <Button
+                size="sm"
+                disabled={!ready || !allFiles}
+                title={allFiles ? undefined : "Upload the document first"}
+                onClick={() => {
+                  // Opened now, at the click, so the browser lets it through;
+                  // the package loads into it once it is built.
+                  const tab = window.open("about:blank", "_blank");
+                  void onSubmit(input, chosen, tab);
+                }}
+              >
+                Create {nextLabel} and print
+              </Button>
+              <button
+                type="button"
+                disabled={!ready}
+                className="text-xs text-muted-foreground underline-offset-2 hover:underline disabled:opacity-50"
+                onClick={() => void onSubmit(input, chosen)}
+              >
+                Create without the file (add it later)
+              </button>
+            </>
+          );
+        })()}
         <Button size="sm" variant="outline" disabled={disabled} onClick={onCancel}>
           Cancel
         </Button>
-        <span className="text-xs text-muted-foreground">
-          {packagesEnabled
-            ? files.size > 0 && files.size === items.length
-              ? "With every PDF attached, the cover is filled in, merged in front, and saved."
-              : "Attach each document's PDF to get the merged package. You can also attach them later from the Submittal Log."
-            : "Each document goes to Uploaded with its next revision. The cover sheet opens once it's created."}
-        </span>
+        {packagesEnabled && (
+          <span className="w-full text-xs text-muted-foreground">
+            Creates {nextLabel}, saves the document to Documents, fills in the cover and opens the merged PDF ready to print.
+          </span>
+        )}
       </div>
     </section>
   );
@@ -1559,5 +1607,43 @@ function SubmittalLog({
         Record the owner&apos;s answer on the document&apos;s row (its revisions). A revise and resubmit goes back out on a new submittal number.
       </p>
     </div>
+  );
+}
+
+/** One document's upload: drop a PDF on it or click to pick one. */
+function UploadSlot({ label, file, onFile }: { label: string; file: File | null; onFile: (f: File | null) => void }) {
+  const [over, setOver] = useState(false);
+  const [bad, setBad] = useState<string | null>(null);
+  const take = (f: File | undefined | null) => {
+    if (!f) return;
+    if (!/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) { setBad(`${f.name} is not a PDF.`); return; }
+    setBad(null);
+    onFile(f);
+  };
+  return (
+    <label
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files?.[0]); }}
+      className={cn(
+        "flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-background px-3 py-2 text-xs",
+        over && "border-foreground ring-1 ring-foreground",
+        file && "border-emerald-400 bg-emerald-50",
+      )}
+    >
+      <input type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => take(e.target.files?.[0])} />
+      <code className="break-all font-medium">{label}</code>
+      {file ? (
+        <span className="text-emerald-800">
+          {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB){" "}
+          <button type="button" className="ml-1 underline" onClick={(e) => { e.preventDefault(); onFile(null); }}>
+            remove
+          </button>
+        </span>
+      ) : (
+        <span className="text-muted-foreground">Drop the PDF here, or click to choose it</span>
+      )}
+      {bad && <span className="text-destructive">{bad}</span>}
+    </label>
   );
 }
