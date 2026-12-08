@@ -139,7 +139,7 @@ for (const s of SPECS) {
   if (!t) {
     const anchor = byWbs.get(s.after ?? "");
     const sample = tasks.find((x) => x.wbs_code.startsWith(s.wbs.split(".").slice(0, 3).join(".") + "."));
-    inserts.push({ ...s, sort: Number(anchor?.sort_order ?? 0) + 0.5, phase: sample?.phase ?? null, type: sample?.task_type ?? "construction" });
+    inserts.push({ ...s, sort: -1, phase: sample?.phase ?? null, type: sample?.task_type ?? "construction" });
     continue;
   }
   const patch: Record<string, unknown> = {};
@@ -194,6 +194,27 @@ for (const u of updates) {
   if (error) throw error;
 }
 if (inserts.length) {
+  // sort_order is an integer. Civil's rows are numbered back to back, so
+  // each new row takes the slot after its anchor and the rows between it and
+  // the next free number move down one. Sections are spaced, so the shift
+  // stays inside civil.
+  const sortOf = new Map(tasks.map((t) => [t.id, Number(t.sort_order ?? 0)]));
+  const shifted = new Set<string>();
+  for (const s of inserts) {
+    const newAnchor = inserts.find((x) => x.wbs === s.after && x !== s);
+    const anchorTask = byWbs.get(s.after ?? "");
+    const a = newAnchor ? newAnchor.sort : (anchorTask ? sortOf.get(anchorTask.id)! : Math.max(...sortOf.values()));
+    const taken = new Set([...sortOf.values(), ...inserts.filter((x) => x !== s && x.sort > 0).map((x) => x.sort)]);
+    let free = a + 1;
+    while (taken.has(free)) free++;
+    for (const [id, v] of sortOf) if (v > a && v < free) { sortOf.set(id, v + 1); shifted.add(id); }
+    for (const x of inserts) if (x !== s && x.sort > a && x.sort < free) x.sort += 1;
+    s.sort = a + 1;
+  }
+  for (const id of shifted) {
+    const { error } = await sb.from("schedule_tasks").update({ sort_order: sortOf.get(id) } as never).eq("id", id);
+    if (error) throw error;
+  }
   const { error } = await sb.from("schedule_tasks").insert(inserts.map((s) => ({
     project_id: PID, wbs_code: s.wbs, task_name: s.name, parent_wbs_code: s.wbs.slice(0, s.wbs.lastIndexOf(".")),
     level_code: s.wbs.split(".").length, sort_order: s.sort, predecessors: s.pred, duration_days: s.milestone ? 0 : s.days,
