@@ -4,6 +4,8 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { createClient } from "@/lib/supabase/client";
+import { TAKEOFF_BUCKET, takeoffStoragePath } from "@/lib/takeoff";
 import { uploadTakeoffFile } from "./actions";
 
 export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
@@ -16,14 +18,43 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
   const [warnings, setWarnings] = useState<string[]>([]);
   const [isShapefile, setIsShapefile] = useState(false);
 
+  // Files go straight from the browser into the private bucket; the server action gets
+  // only their paths. Vercel refuses request bodies over 4.5 MB and a civil DXF is often
+  // bigger, so the file must never ride along in the action itself.
+  async function store(file: File): Promise<string> {
+    const path = takeoffStoragePath(opportunityId, crypto.randomUUID(), file.name);
+    const { error } = await createClient()
+      .storage.from(TAKEOFF_BUCKET)
+      .upload(path, file, { contentType: file.type || "application/octet-stream", upsert: false });
+    if (error) throw new Error(`Could not upload ${file.name}: ${error.message}`);
+    return path;
+  }
+
   async function onSubmit(formData: FormData) {
     setBusy(true);
     setError(null);
     setNotice(null);
     setWarnings([]);
-    formData.set("opportunity_id", opportunityId);
 
-    const result = await uploadTakeoffFile(formData);
+    const file = formData.get("file");
+    const prj = formData.get("prj");
+    const dbf = formData.get("dbf");
+    const payload = new FormData();
+    payload.set("opportunity_id", opportunityId);
+    try {
+      if (!(file instanceof File) || file.size === 0) throw new Error("Choose a file.");
+      payload.set("storage_path", await store(file));
+      payload.set("file_name", file.name);
+      payload.set("file_size", String(file.size));
+      if (prj instanceof File && prj.size > 0) payload.set("prj_path", await store(prj));
+      if (dbf instanceof File && dbf.size > 0) payload.set("dbf_path", await store(dbf));
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : "Upload failed.");
+      return;
+    }
+
+    const result = await uploadTakeoffFile(payload);
     setBusy(false);
 
     if (!result.ok) {
@@ -43,8 +74,8 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
   return (
     <form ref={formRef} action={onSubmit} className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        KML, KMZ, GeoJSON or shapefile, as they come with the RFP. Nothing is scaled by hand. Upload a
-        revised file the same way: matching lines update and your overrides stay.
+        KML, KMZ, GeoJSON, shapefile or CAD (DXF; in AutoCAD, Save As DXF for a DWG). Nothing is scaled by
+        hand. Upload a revised file the same way: matching lines update and your overrides stay.
       </p>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -53,7 +84,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
           name="file"
           type="file"
           required
-          accept=".kml,.kmz,.geojson,.json,.shp"
+          accept=".kml,.kmz,.geojson,.json,.shp,.dxf"
           onChange={(e) => setIsShapefile(e.target.files?.[0]?.name.toLowerCase().endsWith(".shp") ?? false)}
           className="block text-sm text-muted-foreground file:mr-3 file:h-9 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:text-sm file:font-medium hover:file:bg-accent"
         />

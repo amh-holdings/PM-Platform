@@ -14,7 +14,7 @@ export type TakeoffSource = {
   id: string;
   company_id: string;
   opportunity_id: string;
-  kind: "kml" | "kmz" | "geojson" | "shapefile";
+  kind: "kml" | "kmz" | "geojson" | "shapefile" | "dxf" | "pdf" | "spreadsheet" | "size";
   file_name: string;
   storage_path: string | null;
   size_bytes: number | null;

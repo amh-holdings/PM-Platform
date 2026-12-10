@@ -2,19 +2,21 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { prettyLayerName } from "@/lib/geo/parse";
+import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate } from "@/lib/format";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { Card, Empty } from "../../../_components/fields";
 import { TakeoffTable, type TakeoffRow } from "./takeoff-table";
 import { TakeoffUploader } from "./takeoff-uploader";
+import { SizeEstimateForm } from "./size-estimate-form";
 
 export const metadata = { title: "Takeoff - Business Development" };
 
 export default async function TakeoffPage({ params }: { params: { id: string } }) {
   const db = takeoffClient(createClient());
 
-  const { data: opp } = await db.from("bd_opportunities").select("id, name").eq("id", params.id).maybeSingle();
+  const { data: opp } = await db.from("bd_opportunities").select("id, name, size_mw_dc").eq("id", params.id).maybeSingle();
   if (!opp) notFound();
 
   const [items, sources] = await Promise.all([
@@ -50,6 +52,8 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
       quantity: i.quantity,
       is_pay_item: i.is_pay_item,
       computation: i.computation,
+      bidCode: SCOPE_BY_CODE.get(i.scope_code)?.bidCode ?? null,
+      bidUnit: SCOPE_BY_CODE.get(i.scope_code)?.bidUnit ?? null,
       layerName: layer?.name ?? null,
       cadLayer: layer?.cad_layer ?? null,
     };
@@ -79,6 +83,13 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
         <>
           <Card title="Add site files">
             <TakeoffUploader opportunityId={opp.id} />
+          </Card>
+
+          <Card title="Estimate from size">
+            <SizeEstimateForm
+              opportunityId={opp.id}
+              mwDc={opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)}
+            />
           </Card>
 
           <Card title="Bid quantities">

@@ -49,7 +49,10 @@ export type ValidationIssue =
   | { kind: 'empty_geometry'; featureIndex: number; detail: string }
   | { kind: 'exact_duplicate'; featureIndex: number; duplicateOf: number; detail: string }
   | { kind: 'near_duplicate'; featureIndex: number; duplicateOf: number; detail: string }
-  | { kind: 'degenerate'; featureIndex: number; detail: string };
+  | { kind: 'degenerate'; featureIndex: number; detail: string }
+  // CAD (dxf.ts): geometry set aside as off-site, and plain notes on how a number was made.
+  | { kind: 'outside_site'; featureIndex: number; detail: string }
+  | { kind: 'note'; featureIndex: number; detail: string };
 
 export type DedupeResult = {
   kept: Feature[];

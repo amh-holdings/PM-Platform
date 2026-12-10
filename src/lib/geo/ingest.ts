@@ -9,6 +9,7 @@ import {
   type SourceKind,
 } from './parse';
 import { parseShapefile } from './shapefile';
+import { parseDxfTakeoff } from './dxf';
 import { dedupeFeatures, type ValidationIssue } from './dedupe';
 import { measureFeature } from './measure';
 import { classifyLayer, quantityFor, type Scope } from './scopes';
@@ -53,7 +54,7 @@ function extOf(name: string): string {
 }
 
 export function isSupportedGeoFile(name: string): boolean {
-  return ['kml', 'kmz', 'geojson', 'json', 'shp', 'zip'].includes(extOf(name));
+  return ['kml', 'kmz', 'geojson', 'json', 'shp', 'zip', 'dxf'].includes(extOf(name));
 }
 
 async function parseByKind(
@@ -90,8 +91,23 @@ export async function ingestGeoFile(
   bytes: Uint8Array,
   sidecars?: { dbf?: ArrayBuffer; prj?: string },
 ): Promise<IngestResult> {
-  const parsed = await parseByKind(fileName, bytes, sidecars);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
+
+  // CAD is measured in drawing feet with its own site and legend handling (dxf.ts),
+  // so it skips the WGS84 parse -> dedupe -> geodesic path below.
+  if (extOf(fileName) === 'dxf') {
+    const dxf = parseDxfTakeoff(new TextDecoder().decode(bytes));
+    return {
+      kind: 'dxf',
+      fileName,
+      sha256,
+      sourceCrs: `Drawing units: ${dxf.unitsLabel}`,
+      warnings: dxf.warnings,
+      rows: dxf.rows,
+    };
+  }
+
+  const parsed = await parseByKind(fileName, bytes, sidecars);
 
   const rows: ReviewRow[] = parsed.layers.map((layer) => {
     const geometryType = layer.features.find((f) => f.geometry)?.geometry?.type ?? null;

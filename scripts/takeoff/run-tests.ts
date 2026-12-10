@@ -11,6 +11,9 @@ async function main() {
   await import("./shapefile.test");
   await import("./sweet-springs.test");
   await import("./reimport.test");
+  await import("./bid-sheet.test");
+  await import("./dxf.test");
+  await import("./size.test");
   process.exit((await run()) ? 0 : 1);
 }
 

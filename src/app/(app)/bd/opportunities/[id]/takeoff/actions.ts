@@ -6,8 +6,10 @@ import { ingestGeoFile, isSupportedGeoFile, PARSER_VERSION } from "@/lib/geo/ing
 import { can, toEffectiveRole } from "@/lib/roles";
 import { readDbRole } from "@/lib/roles-server";
 import { createClient } from "@/lib/supabase/server";
-import { TAKEOFF_BUCKET, itemMatchKey, planItems, takeoffStoragePath } from "@/lib/takeoff";
-import { takeoffClient } from "@/lib/takeoff-db";
+import { TAKEOFF_BUCKET, itemMatchKey, planItems } from "@/lib/takeoff";
+import { takeoffClient, type TakeoffClient } from "@/lib/takeoff-db";
+import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
+import { DEFAULT_SIZE_RULES, SIZE_LAYER, estimateFromSize } from "@/lib/takeoff-size";
 
 export type TakeoffResult =
   | { ok: true; layers: number; added: number; updated: number; warnings: string[] }
@@ -26,53 +28,72 @@ function paths(opportunityId: string) {
 }
 
 /**
- * Parse -> classify -> dedupe -> measure (src/lib/geo), keep the original file,
- * then write the quantities. A revised file updates the line it matches and
- * leaves any override standing; it never adds a second copy of a quantity.
+ * Parse -> classify -> dedupe -> measure (src/lib/geo), then write the quantities.
+ *
+ * The browser puts the file straight into the private takeoff-files bucket first and
+ * sends only its path. Vercel refuses any request body over 4.5 MB, and a civil DXF is
+ * routinely bigger than that, so the file never passes through this action.
+ *
+ * A revised file updates the line it matches and leaves any override standing; it
+ * never adds a second copy of a quantity.
  */
 export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResult> {
   const denied = await requireBd();
   if (denied) return { ok: false, error: denied };
 
   const opportunityId = String(formData.get("opportunity_id") ?? "");
-  const file = formData.get("file");
-  if (!opportunityId) return { ok: false, error: "Missing bid." };
-  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose a file." };
-  if (!isSupportedGeoFile(file.name)) {
-    return { ok: false, error: "Use a KML, KMZ, GeoJSON or shapefile (.shp with its .prj)." };
-  }
-
-  // Shapefile sidecars. A .shp without its .prj lands in the wrong place
-  // silently, so the form collects the set together.
-  const dbfFile = formData.get("dbf");
-  const prjFile = formData.get("prj");
-  const dbf = dbfFile instanceof File && dbfFile.size > 0 ? await dbfFile.arrayBuffer() : undefined;
-  const prj = prjFile instanceof File && prjFile.size > 0 ? await prjFile.text() : undefined;
-
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const result = await ingestGeoFile(file.name, bytes, { dbf, prj });
-  if (result.rows.length === 0) {
-    return {
-      ok: false,
-      error: result.warnings[0] ?? "No geometry found in that file. Check it is a KML, KMZ, GeoJSON or shapefile.",
-    };
+  const storagePath = String(formData.get("storage_path") ?? "");
+  const fileName = String(formData.get("file_name") ?? "");
+  const fileSize = Number(formData.get("file_size") ?? 0);
+  if (!opportunityId || !storagePath || !fileName) return { ok: false, error: "Missing file." };
+  // Only files stored under this bid, so a crafted path cannot read another bid's file.
+  const own = (p: string) => p.startsWith(`${opportunityId}/`) && !p.includes("..");
+  if (!own(storagePath)) return { ok: false, error: "That file is not on this bid." };
+  if (!isSupportedGeoFile(fileName)) {
+    return { ok: false, error: "Use a KML, KMZ, GeoJSON, DXF or shapefile (.shp with its .prj)." };
   }
 
   const supabase = createClient();
+  const read = async (path: string) => {
+    const { data, error } = await supabase.storage.from(TAKEOFF_BUCKET).download(path);
+    if (error || !data) throw new Error(`Could not read the stored file: ${error?.message ?? "missing"}`);
+    return data;
+  };
+  const discard = () => supabase.storage.from(TAKEOFF_BUCKET).remove([storagePath]);
+
+  // Shapefile sidecars, stored beside the .shp. A .shp without its .prj lands in the
+  // wrong place silently, so the form collects the set together.
+  const prjPath = String(formData.get("prj_path") ?? "");
+  const dbfPath = String(formData.get("dbf_path") ?? "");
+  let result: Awaited<ReturnType<typeof ingestGeoFile>>;
+  let prj: string | undefined;
+  try {
+    prj = prjPath && own(prjPath) ? await (await read(prjPath)).text() : undefined;
+    const dbf = dbfPath && own(dbfPath) ? await (await read(dbfPath)).arrayBuffer() : undefined;
+    const bytes = new Uint8Array(await (await read(storagePath)).arrayBuffer());
+    result = await ingestGeoFile(fileName, bytes, { dbf, prj });
+  } catch (err) {
+    await discard();
+    return { ok: false, error: err instanceof Error ? err.message : "Could not read that file." };
+  }
+  if (result.rows.length === 0) {
+    await discard();
+    return {
+      ok: false,
+      error: result.warnings[0] ?? "No geometry found in that file. Check it is a KML, KMZ, GeoJSON, DXF or shapefile.",
+    };
+  }
+
   const db = takeoffClient(supabase);
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   const { data: opp } = await db.from("bd_opportunities").select("id").eq("id", opportunityId).maybeSingle();
-  if (!opp) return { ok: false, error: "That bid no longer exists." };
-
-  // Keep the original. A quantity is only as defensible as the file it came from.
-  const storagePath = takeoffStoragePath(opportunityId, crypto.randomUUID(), file.name);
-  const { error: uploadError } = await supabase.storage
-    .from(TAKEOFF_BUCKET)
-    .upload(storagePath, bytes, { contentType: file.type || "application/octet-stream", upsert: false });
-  if (uploadError) return { ok: false, error: `Could not store the file: ${uploadError.message}` };
+  if (!opp) {
+    await discard();
+    return { ok: false, error: "That bid no longer exists." };
+  }
 
   const { data: source, error: sourceError } = await db
     .from("takeoff_sources")
@@ -81,7 +102,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
       kind: result.kind,
       file_name: result.fileName,
       storage_path: storagePath,
-      size_bytes: file.size,
+      size_bytes: fileSize || null,
       source_crs_wkt: prj ?? null,
       source_crs_label: result.sourceCrs,
       content_sha256: result.sha256,
@@ -92,7 +113,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     .select("id")
     .single();
   if (sourceError || !source) {
-    await supabase.storage.from(TAKEOFF_BUCKET).remove([storagePath]);
+    await discard();
     return { ok: false, error: sourceError?.message ?? "Could not record the file." };
   }
 
@@ -184,6 +205,8 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     }
   }
 
+  await retireSizeLines(db, opportunityId, incoming.filter((r) => r.scope.isPayItem).map((r) => r.scope.code));
+
   paths(opportunityId);
   return { ok: true, layers: result.rows.length, added, updated, warnings: result.warnings };
 }
@@ -223,4 +246,142 @@ export async function deleteTakeoffItem(formData: FormData): Promise<{ ok: true 
 
   paths(opportunityId);
   return { ok: true };
+}
+
+/**
+ * A measured quantity always beats one estimated from size. When a file brings in a
+ * scope, the size line for it leaves the bid and stays visible, marked as replaced.
+ */
+async function retireSizeLines(db: TakeoffClient, opportunityId: string, scopeCodes: string[]) {
+  if (!scopeCodes.length) return;
+  const { data } = await db
+    .from("takeoff_items")
+    .select("id, computation")
+    .eq("opportunity_id", opportunityId)
+    .eq("is_pay_item", true)
+    .in("scope_code", Array.from(new Set(scopeCodes)))
+    .like("match_key", `%|${SIZE_LAYER.toLowerCase()}`);
+  for (const item of data ?? []) {
+    await db
+      .from("takeoff_items")
+      .update({
+        is_pay_item: false,
+        computation: { ...(item.computation as object), replaced_by_measured: true } as never,
+      })
+      .eq("id", item.id);
+  }
+}
+
+export type SizeResult = { ok: true; added: number; updated: number; skipped: string[] } | { ok: false; error: string };
+
+/**
+ * Civil quantities from system size (src/lib/takeoff-size.ts). Scopes a site file has
+ * already measured are left alone: the measured number stands.
+ */
+export async function estimateTakeoffFromSize(formData: FormData): Promise<SizeResult> {
+  const denied = await requireBd();
+  if (denied) return { ok: false, error: denied };
+
+  const opportunityId = String(formData.get("opportunity_id") ?? "");
+  const num = (k: string) => {
+    const v = Number(String(formData.get(k) ?? "").replace(/,/g, "").trim());
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+  const input = {
+    mwDc: num("mw_dc") ?? 0,
+    mwAc: num("mw_ac"),
+    racking: (formData.get("racking") === "fixed" ? "fixed" : "tracker") as "fixed" | "tracker",
+    fencedAcres: num("fenced_acres"),
+    disturbedAcres: num("disturbed_acres"),
+  };
+
+  let lines;
+  try {
+    lines = estimateFromSize(input, DEFAULT_SIZE_RULES);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Could not estimate." };
+  }
+
+  const supabase = createClient();
+  const db = takeoffClient(supabase);
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const { data: existing } = await db
+    .from("takeoff_items")
+    .select("id, match_key, scope_code, derived_quantity, is_pay_item")
+    .eq("opportunity_id", opportunityId);
+  const sizeKey = (code: string) => itemMatchKey(code, SIZE_LAYER);
+  const measured = new Set(
+    (existing ?? []).filter((i) => i.is_pay_item && i.match_key !== sizeKey(i.scope_code)).map((i) => i.scope_code),
+  );
+
+  const { error: sourceError } = await db.from("takeoff_sources").insert({
+    opportunity_id: opportunityId,
+    kind: "size",
+    file_name: `From size: ${input.mwDc} MW DC${input.mwAc ? ` / ${input.mwAc} MW AC` : ""}, ${input.racking}`,
+    parser_version: PARSER_VERSION,
+    warnings: [],
+    uploaded_by: user?.id ?? null,
+  });
+  if (sourceError) return { ok: false, error: sourceError.message };
+
+  const skipped: string[] = [];
+  const incoming = lines.flatMap((l) => {
+    const scope = SCOPE_BY_CODE.get(l.scopeCode)!;
+    if (measured.has(l.scopeCode)) {
+      skipped.push(scope.label);
+      return [];
+    }
+    return [
+      {
+        matchKey: sizeKey(l.scopeCode),
+        derivedQuantity: l.quantity,
+        scope,
+        computation: {
+          method: "from_size",
+          formula: l.formula,
+          inputs: input,
+          rules: Object.fromEntries(l.rules.map((k) => [k, DEFAULT_SIZE_RULES[k]])),
+          confidence: "estimate",
+        },
+      },
+    ];
+  });
+
+  let added = 0;
+  let updated = 0;
+  for (const step of planItems(existing ?? [], incoming)) {
+    const r = step.row;
+    if (step.kind === "update") {
+      const { error } = await db
+        .from("takeoff_items")
+        .update({
+          derived_quantity: r.derivedQuantity,
+          previous_derived_quantity: step.previousDerived,
+          is_pay_item: true,
+          computation: r.computation as never,
+        })
+        .eq("id", step.id);
+      if (error) return { ok: false, error: error.message };
+      updated++;
+    } else {
+      const { error } = await db.from("takeoff_items").insert({
+        opportunity_id: opportunityId,
+        match_key: r.matchKey,
+        scope_code: r.scope.code,
+        label: r.scope.label,
+        unit: r.scope.unit,
+        derived_quantity: r.derivedQuantity,
+        is_pay_item: true,
+        computation: r.computation as never,
+      });
+      if (error) return { ok: false, error: error.message };
+      added++;
+    }
+  }
+
+  paths(opportunityId);
+  return { ok: true, added, updated, skipped };
 }

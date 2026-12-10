@@ -17,11 +17,18 @@ export type TakeoffRow = {
   quantity: number | string | null;
   is_pay_item: boolean;
   computation: unknown;
+  /** The AHC bid sheet line this quantity fills, e.g. C-13. */
+  bidCode: string | null;
+  /** When the sheet prices the line LS, the measured quantity is its basis. */
+  bidUnit: string | null;
   layerName: string | null;
   cadLayer: string | null;
 };
 
 type Computation = {
+  method?: string;
+  formula?: string;
+  replaced_by_measured?: boolean;
   confidence?: string;
   source_file?: string;
   duplicates_removed?: number;
@@ -60,6 +67,17 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
 
   function source(item: TakeoffRow) {
     const comp = (item.computation ?? {}) as Computation;
+    if (comp.method === "from_size") {
+      return (
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          <span className="mr-1.5 inline-block rounded bg-violet-100 px-1.5 py-0.5 font-medium text-violet-900 dark:bg-violet-950 dark:text-violet-200">
+            From size
+          </span>
+          {comp.formula}
+          {comp.replaced_by_measured && <> &middot; replaced by a measured quantity</>}
+        </div>
+      );
+    }
     return (
       <div className="mt-0.5 text-xs text-muted-foreground">
         {item.cadLayer ? (
@@ -70,7 +88,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
           item.layerName
         )}
         {comp.source_file && <> &middot; {comp.source_file}</>}
-        {comp.confidence && comp.confidence !== "high" && (
+        {comp.confidence && comp.confidence !== "high" && comp.confidence !== "estimate" && (
           <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             {comp.confidence} confidence
           </span>
@@ -100,7 +118,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
           </p>
         )}
         {comp.issues
-          ?.filter((i) => i.kind === "near_duplicate" || i.kind === "empty_geometry")
+          ?.filter((i) => ["near_duplicate", "empty_geometry", "outside_site", "note"].includes(i.kind))
           .map((i, idx) => (
             <p
               key={idx}
@@ -118,7 +136,13 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
     return (
       <tr key={item.id} className="border-t align-top">
         <td className="px-3 py-2">
-          <div className="font-medium">{item.label}</div>
+          <div className="font-medium">
+            {item.bidCode && <span className="mr-2 font-mono text-xs text-muted-foreground">{item.bidCode}</span>}
+            {item.label}
+            {item.bidUnit === "LS" && (
+              <span className="ml-2 text-xs font-normal text-muted-foreground">priced LS, quantity is the basis</span>
+            )}
+          </div>
           {source(item)}
           {catches(item)}
         </td>
