@@ -113,6 +113,11 @@ export function quantitiesFromText(text: string): PrintedResult {
   }
 
   const warnings: string[] = [];
+  if (dimensions) {
+    warnings.push(
+      `Skipped ${dimensions} detail dimension${dimensions === 1 ? '' : 's'} (gate widths, buffers, typical sections); they are sizes, not quantities.`,
+    );
+  }
   if (unmatched.length) {
     const sample = unmatched.slice(0, 3).map((u) => `"${u}"`).join(', ');
     warnings.push(
