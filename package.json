@@ -75,7 +75,9 @@
     "test:status-dot": "tsx scripts/ui/run-status-dot-tests.ts",
     "test:progress-hint": "tsx scripts/ui/run-progress-hint-tests.ts",
     "test:drive-merge": "tsx scripts/deliverables/run-drive-merge-tests.ts",
-    "test:weekly-cover": "tsx scripts/deliverables/run-weekly-cover-tests.ts"
+    "test:weekly-cover": "tsx scripts/deliverables/run-weekly-cover-tests.ts",
+    "test:drive-sync": "tsx scripts/documents/run-drive-sync-tests.ts",
+    "test:doc-extract": "tsx scripts/documents/run-extract-tests.mts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",

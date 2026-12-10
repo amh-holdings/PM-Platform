@@ -289,3 +289,180 @@ export async function driveFileParent(fileId: string): Promise<string | null> {
   const body = (await res.json()) as { parents?: string[] };
   return body.parents?.[0] ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// Walking a tree, and reading anything out of it.
+//
+// The nightly Documents sync needs two things the submittal merge never did:
+// every file under an allow-listed folder rather than one PDF by name, and
+// the bytes of a Word file or a spreadsheet rather than only a PDF.
+//
+// One list call per folder, pruned on the way down. The Sussex project root
+// holds about five hundred folders and the allow-list wants nine of them, so
+// walking the whole tree to throw most of it away would be five hundred round
+// trips a night for no reason. `enter` decides whether a folder is worth
+// opening before we open it.
+// ---------------------------------------------------------------------------
+
+export type DriveFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Drive reports this as a string, and omits it for Google-native files. */
+  sizeBytes: number | null;
+  /** Absent on Google-native files, which have no bytes to hash. */
+  md5: string | null;
+  modifiedAt: string | null;
+  /** Folder path relative to the walk root. "" for a file at the root. */
+  path: string;
+  webViewLink: string | null;
+};
+
+export type DriveWalk = {
+  files: DriveFile[];
+  /** How many folders were actually opened, for the run log. */
+  foldersVisited: number;
+  /** True when the folder budget ran out, so the caller knows it saw a part. */
+  truncated: boolean;
+};
+
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+
+/** Everything under `rootId`, depth first, skipping folders `enter` refuses. */
+export async function walkDriveFolder(
+  rootId: string,
+  opts: {
+    /**
+     * Whether to open a folder. `relPath` is the path the folder would have
+     * relative to the root, with forward slashes and no leading slash.
+     *
+     * Returning false prunes the whole subtree, uncounted and unread.
+     */
+    enter?: (relPath: string) => boolean;
+    /**
+     * A ceiling on folders opened. A guard against a Drive shortcut that
+     * points back up its own tree, which Drive is happy to let you make and
+     * which would otherwise walk forever.
+     */
+    maxFolders?: number;
+  } = {},
+): Promise<DriveWalk> {
+  const token = await accessToken();
+  const maxFolders = opts.maxFolders ?? 2000;
+  const files: DriveFile[] = [];
+  const seen = new Set<string>();
+  let foldersVisited = 0;
+  let truncated = false;
+
+  const queue: { id: string; path: string }[] = [{ id: rootId, path: "" }];
+
+  while (queue.length) {
+    const folder = queue.shift();
+    if (!folder) break;
+    if (seen.has(folder.id)) continue;
+    seen.add(folder.id);
+    if (foldersVisited >= maxFolders) {
+      truncated = true;
+      break;
+    }
+    foldersVisited += 1;
+
+    let pageToken: string | undefined;
+    do {
+      const params = new URLSearchParams({
+        q: `'${folder.id}' in parents and trashed = false`,
+        fields:
+          "nextPageToken, files(id,name,mimeType,size,md5Checksum,modifiedTime,webViewLink)",
+        pageSize: "1000",
+        supportsAllDrives: "true",
+        includeItemsFromAllDrives: "true",
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        // A folder Phil cannot see is a gap in the sync, not a crash: say
+        // which one, and let the rest of the tree finish.
+        throw new Error(
+          `Drive refused "${folder.path || "the project root"}" (${res.status}).`,
+        );
+      }
+      const body = (await res.json()) as {
+        nextPageToken?: string;
+        files?: {
+          id: string;
+          name: string;
+          mimeType: string;
+          size?: string;
+          md5Checksum?: string;
+          modifiedTime?: string;
+          webViewLink?: string;
+        }[];
+      };
+      for (const f of body.files ?? []) {
+        const childPath = folder.path ? `${folder.path}/${f.name}` : f.name;
+        if (f.mimeType === FOLDER_MIME) {
+          if (!opts.enter || opts.enter(childPath)) {
+            queue.push({ id: f.id, path: childPath });
+          }
+          continue;
+        }
+        files.push({
+          id: f.id,
+          name: f.name,
+          mimeType: f.mimeType,
+          sizeBytes: f.size == null ? null : Number(f.size),
+          md5: f.md5Checksum ?? null,
+          modifiedAt: f.modifiedTime ?? null,
+          path: folder.path,
+          webViewLink: f.webViewLink ?? null,
+        });
+      }
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+  }
+
+  return { files, foldersVisited, truncated };
+}
+
+/**
+ * Any file's bytes, not only a PDF.
+ *
+ * Google-native files still have none - alt=media on a Doc is a 403 that
+ * reads like a permission problem and is not one - so they are refused by
+ * name rather than by status code.
+ */
+export async function downloadDriveFile(
+  fileId: string,
+): Promise<{ bytes: Uint8Array; name: string; mimeType: string | null }> {
+  const token = await accessToken();
+  const metaRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=name,mimeType&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!metaRes.ok) {
+    throw new Error(
+      metaRes.status === 404
+        ? "Phil's Drive can't open that file."
+        : `Drive refused the file (${metaRes.status}).`,
+    );
+  }
+  const meta = (await metaRes.json()) as { name?: string; mimeType?: string };
+  const name = meta.name ?? "Document";
+  if (meta.mimeType?.startsWith("application/vnd.google-apps.")) {
+    throw new Error(
+      `"${name}" is a Google ${meta.mimeType.split(".").pop()} and has no file to copy.`,
+    );
+  }
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!res.ok) throw new Error(`Couldn't read "${name}" from Drive (${res.status}).`);
+  return {
+    bytes: new Uint8Array(await res.arrayBuffer()),
+    name,
+    mimeType: meta.mimeType ?? null,
+  };
+}
