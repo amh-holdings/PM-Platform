@@ -1,6 +1,11 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
+import * as XLSX from "xlsx";
+
+import { bidFileText } from "@/lib/bid-file-text";
+import { quantitiesFromTable, quantitiesFromText } from "@/lib/geo/printed";
 
 import { ingestGeoFile, isSupportedGeoFile, PARSER_VERSION } from "@/lib/geo/ingest";
 import { can, toEffectiveRole } from "@/lib/roles";
@@ -20,6 +25,26 @@ export type TakeoffResult =
 async function requireBd(): Promise<string | null> {
   const role = toEffectiveRole(await readDbRole());
   return can(role, "viewBD") ? null : "You do not have access to business development.";
+}
+
+// Plan sets and quantity sheets: quantities someone already wrote down (src/lib/geo/printed.ts).
+const PRINTED_FILE = /\.(pdf|xlsx|xlsm|xls|csv)$/i;
+
+async function readPrinted(fileName: string, bytes: Uint8Array): Promise<Awaited<ReturnType<typeof ingestGeoFile>>> {
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  if (/\.pdf$/i.test(fileName)) {
+    const text = await bidFileText(fileName, bytes);
+    if (!text.ok) throw new Error(text.error);
+    const r = quantitiesFromText(text.text);
+    return { kind: "pdf", fileName, sha256, sourceCrs: null, warnings: r.warnings, rows: r.rows };
+  }
+  const wb = XLSX.read(bytes, { type: "array" });
+  const sheets = wb.SheetNames.map((name) => ({
+    name,
+    rows: XLSX.utils.sheet_to_json<(string | number | null)[]>(wb.Sheets[name], { header: 1, blankrows: false, defval: null }),
+  }));
+  const r = quantitiesFromTable(sheets);
+  return { kind: "spreadsheet", fileName, sha256, sourceCrs: null, warnings: r.warnings, rows: r.rows };
 }
 
 function paths(opportunityId: string) {
@@ -49,8 +74,11 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
   // Only files stored under this bid, so a crafted path cannot read another bid's file.
   const own = (p: string) => p.startsWith(`${opportunityId}/`) && !p.includes("..");
   if (!own(storagePath)) return { ok: false, error: "That file is not on this bid." };
-  if (!isSupportedGeoFile(fileName)) {
-    return { ok: false, error: "Use a KML, KMZ, GeoJSON, DXF or shapefile (.shp with its .prj)." };
+  if (!isSupportedGeoFile(fileName) && !PRINTED_FILE.test(fileName)) {
+    return {
+      ok: false,
+      error: "Use a KML, KMZ, GeoJSON, DXF, shapefile (.shp with its .prj), PDF plan set, or a quantity spreadsheet.",
+    };
   }
 
   const supabase = createClient();
@@ -71,7 +99,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     prj = prjPath && own(prjPath) ? await (await read(prjPath)).text() : undefined;
     const dbf = dbfPath && own(dbfPath) ? await (await read(dbfPath)).arrayBuffer() : undefined;
     const bytes = new Uint8Array(await (await read(storagePath)).arrayBuffer());
-    result = await ingestGeoFile(fileName, bytes, { dbf, prj });
+    result = PRINTED_FILE.test(fileName) ? await readPrinted(fileName, bytes) : await ingestGeoFile(fileName, bytes, { dbf, prj });
   } catch (err) {
     await discard();
     return { ok: false, error: err instanceof Error ? err.message : "Could not read that file." };

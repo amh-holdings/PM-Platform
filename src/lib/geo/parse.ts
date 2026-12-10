@@ -9,7 +9,7 @@ import type { Feature, FeatureCollection } from 'geojson';
  * Everything downstream assumes EPSG:4326, so reprojection happens here and only here.
  */
 
-export type SourceKind = 'kml' | 'kmz' | 'shapefile' | 'geojson' | 'dxf';
+export type SourceKind = 'kml' | 'kmz' | 'shapefile' | 'geojson' | 'dxf' | 'pdf' | 'spreadsheet';
 
 export type ParsedLayer = {
   /** Layer name as found in the file. */

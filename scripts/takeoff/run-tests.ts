@@ -14,6 +14,7 @@ async function main() {
   await import("./bid-sheet.test");
   await import("./dxf.test");
   await import("./size.test");
+  await import("./printed.test");
   process.exit((await run()) ? 0 : 1);
 }
 

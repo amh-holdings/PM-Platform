@@ -18,6 +18,8 @@ const nextConfig = {
       "/projects/**": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
       // The bid analyzer reads PDF proposals the same way.
       "/rfp/**": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
+      // Takeoff reads printed quantities out of PDF plan sets.
+      "/bd/**": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
     },
   },
 };

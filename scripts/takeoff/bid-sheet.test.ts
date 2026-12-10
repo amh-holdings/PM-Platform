@@ -53,3 +53,17 @@ describe("the specific lines win over the general ones", () => {
     expect(SCOPES.find((s) => s.code === scopeOf("Construction Entrance", "LineString"))?.bidCode).toBe("C-7");
   });
 });
+
+describe("fence words that are not the perimeter fence", () => {
+  const scopeOf = (name: string) => classifyLayer(name, name, "LineString").scope?.code ?? null;
+  it("silt fence is E&S, C-10", () => {
+    expect(scopeOf("Silt Fence")).toBe("ES");
+    expect(scopeOf("Super Silt Fence")).toBe("ES");
+  });
+  it("tree protection fence is C-16", () => expect(scopeOf("Tree Protection Fence")).toBe("PROTECT"));
+  it("the perimeter fence is still C-13", () => {
+    expect(scopeOf("Perimeter Fence")).toBe("FENCE");
+    expect(scopeOf("Sweet Spring_Fenceline")).toBe("FENCE");
+    expect(scopeOf("C-FENCE")).toBe("FENCE");
+  });
+});

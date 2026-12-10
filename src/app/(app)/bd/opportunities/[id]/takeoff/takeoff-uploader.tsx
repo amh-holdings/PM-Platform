@@ -74,8 +74,8 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
   return (
     <form ref={formRef} action={onSubmit} className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        KML, KMZ, GeoJSON, shapefile or CAD (DXF; in AutoCAD, Save As DXF for a DWG). Nothing is scaled by
-        hand. Upload a revised file the same way: matching lines update and your overrides stay.
+        Site files (KML, KMZ, GeoJSON, shapefile), CAD (DXF; in AutoCAD, Save As DXF for a DWG), a PDF plan set, or a
+        quantity spreadsheet, including a filled-in AHC bid sheet. Nothing is scaled by hand. Upload a revised file the same way: matching lines update and your overrides stay.
       </p>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -84,7 +84,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
           name="file"
           type="file"
           required
-          accept=".kml,.kmz,.geojson,.json,.shp,.dxf"
+          accept=".kml,.kmz,.geojson,.json,.shp,.dxf,.pdf,.xlsx,.xlsm,.xls,.csv"
           onChange={(e) => setIsShapefile(e.target.files?.[0]?.name.toLowerCase().endsWith(".shp") ?? false)}
           className="block text-sm text-muted-foreground file:mr-3 file:h-9 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:text-sm file:font-medium hover:file:bg-accent"
         />
