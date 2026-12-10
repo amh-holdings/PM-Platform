@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -70,25 +70,31 @@ function Cell({
   placeholder?: string;
   align?: "right" | "left";
 }) {
+  // Saves when the field is left holding something different from what it held when it
+  // was entered. Comparing against the incoming value instead would miss every edit made
+  // with onLive, because onLive feeds the typed value straight back in as that prop.
   const [v, setV] = useState(value);
-  const [was, setWas] = useState(value);
-  if (value !== was) {
-    setWas(value);
-    setV(value);
-  }
+  const focused = useRef(false);
+  const atFocus = useRef(value);
+  if (!focused.current && value !== v) setV(value);
   return (
     <input
       aria-label={label}
       inputMode={align === "right" ? "decimal" : undefined}
       placeholder={placeholder}
       className={cn(inputCls, align === "right" ? "text-right" : "text-left", className)}
-      value={v}
+      value={!focused.current && align === "right" && v !== "" && Number.isFinite(Number(v)) ? Number(v).toLocaleString("en-US", { maximumFractionDigits: 3 }) : v}
+      onFocus={() => {
+        focused.current = true;
+        atFocus.current = v;
+      }}
       onChange={(e) => {
         setV(e.target.value);
         onLive?.(e.target.value);
       }}
       onBlur={() => {
-        if (v !== value) onSave(v);
+        focused.current = false;
+        if (v !== atFocus.current) onSave(v);
       }}
     />
   );
@@ -254,11 +260,11 @@ export function BidSheetEditor(props: {
           <td className="px-2 pt-2">
             <select
               aria-label={`${l.code} carry`}
-              className={cn(inputCls, "w-36")}
+              className={cn(inputCls, "w-40")}
               value={l.carry ?? ""}
               onChange={(e) => lineField(l, "carry", e.target.value)}
             >
-              <option value="">Default ({CARRY_LABEL[sheet.default_carry as Carry].toLowerCase()})</option>
+              <option value="">Sheet default: {CARRY_LABEL[sheet.default_carry as Carry].toLowerCase()}</option>
               {(Object.keys(CARRY_LABEL) as Carry[]).map((c) => (
                 <option key={c} value={c}>
                   {CARRY_LABEL[c]}
@@ -607,7 +613,7 @@ export function BidSheetEditor(props: {
             </label>
           </div>
           <label className="grid gap-1 text-xs text-muted-foreground">Exclusions
-            <textarea name="exclusions" rows={3} defaultValue={excludedNames.join("\n")} className="rounded-md border border-input bg-background px-2 py-1 text-sm" />
+            <textarea name="exclusions" rows={3} defaultValue={excludedNames.join("; ")} className="rounded-md border border-input bg-background px-2 py-1 text-sm" />
           </label>
           {(r.missing > 0 || r.selfPending > 0) && (
             <label className="flex items-center gap-2 text-sm text-amber-800 dark:text-amber-200">
@@ -647,7 +653,7 @@ export function BidSheetEditor(props: {
   // ---------------------------------------------------------------- frame
   return (
     <div className="space-y-4">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-card px-4 py-3 shadow-sm">
+      <div className="sticky top-14 z-10 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-card px-4 py-3 shadow-sm">
         <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">Sell price</div><div className="text-xl font-bold tabular-nums">{fmt$(r.sell)}</div></div>
         <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">$/W DC</div><div className="text-xl font-bold tabular-nums">{w == null ? "-" : `$${w.toFixed(3)}`}</div></div>
         <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">Direct cost</div><div className="text-base font-semibold tabular-nums">{fmt$(r.direct)}</div></div>

@@ -123,7 +123,7 @@ describe("quantities from takeoff", () => {
   it("a line in the scope's unit takes the measured quantity, counted lines only", () => expect(q.get("C-13")?.qty).toBe(3177.35));
   it("an LS line stays 1 and shows what was measured behind it", () => {
     expect(q.get("C-10")?.qty).toBe(1);
-    expect(q.get("C-10")?.note).toMatch(/2038.29 LF/);
+    expect(q.get("C-10")?.note).toBe("Measured: 2,675.47 LF over 2 takeoff lines");
   });
 });
 

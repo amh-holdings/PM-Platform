@@ -372,21 +372,29 @@ export function quantitiesFromTakeoff(
   items: TakeoffLite[],
   bidCodeOf: (scope: string) => { code: string | null; unit: string | null },
 ): Map<string, { qty: number | null; note: string | null }> {
-  const by = new Map<string, { sum: number; unit: string; parts: string[]; lineUnit: string | null }>();
+  const by = new Map<string, { sum: number; count: number; perUnit: Map<string, { sum: number; count: number }>; lineUnit: string | null }>();
   for (const i of items) {
     if (!i.is_pay_item) continue;
     const { code, unit } = bidCodeOf(i.scope_code);
     if (!code) continue;
     const q = n(i.quantity);
-    const e = by.get(code) ?? { sum: 0, unit: i.unit, parts: [], lineUnit: unit };
+    const e = by.get(code) ?? { sum: 0, count: 0, perUnit: new Map(), lineUnit: unit };
     e.sum += q;
-    e.parts.push(`${Math.round(q * 100) / 100} ${i.unit} ${i.label.toLowerCase()}`);
+    e.count += 1;
+    const u = e.perUnit.get(i.unit) ?? { sum: 0, count: 0 };
+    u.sum += q;
+    u.count += 1;
+    e.perUnit.set(i.unit, u);
     by.set(code, e);
   }
+  const fmtQ = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
   const out = new Map<string, { qty: number | null; note: string | null }>();
   for (const [code, e] of Array.from(by.entries())) {
-    if (e.lineUnit === "LS") out.set(code, { qty: 1, note: `Measured: ${e.parts.join(", ")}` });
-    else out.set(code, { qty: Math.round(e.sum * 1000) / 1000, note: null });
+    if (e.lineUnit === "LS") {
+      // "Measured: 4,471.11 LF over 5 takeoff lines": the total behind the lump sum.
+      const parts = Array.from(e.perUnit.entries()).map(([u, x]) => `${fmtQ(x.sum)} ${u}${x.count > 1 ? ` over ${x.count} takeoff lines` : ""}`);
+      out.set(code, { qty: 1, note: `Measured: ${parts.join(", ")}` });
+    } else out.set(code, { qty: Math.round(e.sum * 1000) / 1000, note: null });
   }
   return out;
 }

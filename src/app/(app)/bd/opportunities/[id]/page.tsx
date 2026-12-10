@@ -331,7 +331,7 @@ export default async function OpportunityPage({
       >
         {bidSheet ? (
           <div className="flex flex-wrap gap-6 text-sm">
-            <div><div className="text-xs text-muted-foreground">Sell price</div><div className="text-lg font-semibold tabular-nums">{formatCurrency(Math.round(bidSheet.sell))}</div></div>
+            <div><div className="text-xs text-muted-foreground">Sell price</div><div className="text-lg font-semibold tabular-nums">{Math.round(bidSheet.sell).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}</div></div>
             <div><div className="text-xs text-muted-foreground">$/W DC</div><div className="text-lg font-semibold tabular-nums">{bidSheet.perW == null ? "-" : `$${bidSheet.perW.toFixed(3)}`}</div></div>
             {bidSheet.missing > 0 && <div className="self-end text-xs text-amber-800 dark:text-amber-200">{bidSheet.missing} line{bidSheet.missing === 1 ? "" : "s"} with no price yet</div>}
           </div>
