@@ -30,6 +30,8 @@ import {
 import { bdClient, loadBdOwners, loadBdPeople, ownerLabel } from "@/lib/bd-db";
 import { oppLite } from "@/lib/bd-load";
 import { formatQuantity } from "@/lib/takeoff";
+import { linePrice, perWatt, rollup, type Carry } from "@/lib/bid-sheet";
+import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { can } from "@/lib/roles";
@@ -86,6 +88,15 @@ export default async function OpportunityPage({
     .eq("is_pay_item", true)
     .order("label");
   const takeoffItems = takeoff.data ?? [];
+  // Bid sheet summary (0099). Missing table or no sheet: the card offers to start one.
+  const bs = await loadBidSheet(bidSheetClient(supabase), opp.id);
+  let bidSheet: { sell: number; perW: number | null; missing: number } | null = null;
+  if (bs.sheet) {
+    const byLine = new Map<string, number[]>();
+    for (const b of bs.bids) byLine.set(b.line_id, [...(byLine.get(b.line_id) ?? []), Number(b.amount)]);
+    const r = rollup(bs.sheet, bs.gc, bs.lines.map((l) => ({ section: l.section, price: linePrice(l, byLine.get(l.id) ?? [], bs.sheet!.default_carry as Carry) })));
+    bidSheet = { sell: r.sell, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), missing: r.missing };
+  }
 
   const company = (companies.data ?? []).find((c) => c.id === opp.company_id);
   const companyContacts = (contacts.data ?? []).filter((c) => c.company_id === opp.company_id);
@@ -311,6 +322,22 @@ export default async function OpportunityPage({
             </BidFields>
           </ActionForm>
         </details>
+      </Card>
+
+      <Card
+        id="bid-sheet"
+        title="Bid sheet"
+        action={<TextLink href={`/bd/opportunities/${opp.id}/bid-sheet`}>{bidSheet ? "Open bid sheet" : "Start the bid sheet"}</TextLink>}
+      >
+        {bidSheet ? (
+          <div className="flex flex-wrap gap-6 text-sm">
+            <div><div className="text-xs text-muted-foreground">Sell price</div><div className="text-lg font-semibold tabular-nums">{formatCurrency(Math.round(bidSheet.sell))}</div></div>
+            <div><div className="text-xs text-muted-foreground">$/W DC</div><div className="text-lg font-semibold tabular-nums">{bidSheet.perW == null ? "-" : `$${bidSheet.perW.toFixed(3)}`}</div></div>
+            {bidSheet.missing > 0 && <div className="self-end text-xs text-amber-800 dark:text-amber-200">{bidSheet.missing} line{bidSheet.missing === 1 ? "" : "s"} with no price yet</div>}
+          </div>
+        ) : (
+          <Empty>Price this bid on AHC&apos;s template: sub bids by line, the GC build, markups, sell price and $/W.</Empty>
+        )}
       </Card>
 
       <Card

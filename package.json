@@ -78,7 +78,8 @@
     "test:weekly-cover": "tsx scripts/deliverables/run-weekly-cover-tests.ts",
     "test:drive-sync": "tsx scripts/documents/run-drive-sync-tests.ts",
     "test:doc-extract": "tsx scripts/documents/run-extract-tests.mts",
-    "test:takeoff": "tsx scripts/takeoff/run-tests.ts"
+    "test:takeoff": "tsx scripts/takeoff/run-tests.ts",
+    "test:bid-sheet": "tsx scripts/bid-sheet/run-tests.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",

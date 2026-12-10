@@ -1,0 +1,392 @@
+// The bid sheet: AHC's RFP Bid Leveling template, priced in the platform. Pure: pages,
+// actions and the test script share one definition of every number.
+//
+// Phase 1 (2026-12-10) prices subcontracted work. Each line is carried from its bidders'
+// prices (low / average / high) or AHC's own estimate, exactly as the template's Carry
+// Basis does. Section A is the template's "A GC Build". Self-performed lines are stored
+// (install = 'self') but priced in phase 2; until then they show as unpriced.
+
+export type Section = "A" | "B" | "C" | "D" | "E" | "F" | "G";
+export const SECTIONS: { code: Section; name: string }[] = [
+  { code: "A", name: "General conditions" },
+  { code: "B", name: "Engineering" },
+  { code: "C", name: "Civil" },
+  { code: "D", name: "Equipment" },
+  { code: "E", name: "Mechanical" },
+  { code: "F", name: "Electrical" },
+  { code: "G", name: "Commissioning" },
+];
+export const SECTION_NAME = Object.fromEntries(SECTIONS.map((s) => [s.code, s.name])) as Record<Section, string>;
+
+export type CatalogLine = { section: Exclude<Section, "A">; code: string; name: string; uom: string };
+
+const subGc = (s: "C" | "E" | "F" | "G"): CatalogLine[] => [
+  { section: s, code: `${s}-GC1`, name: "Sub GC - Supervision / Project Management", uom: "LS" },
+  { section: s, code: `${s}-GC2`, name: "Sub GC - Temporary Facilities / Utilities", uom: "LS" },
+  { section: s, code: `${s}-GC3`, name: "Sub GC - Safety", uom: "LS" },
+  { section: s, code: `${s}-GC4`, name: "Sub GC - Waste / Cleanup", uom: "LS" },
+  { section: s, code: `${s}-GC5`, name: "Sub GC - Equipment Receiving / Closeout", uom: "LS" },
+  { section: s, code: `${s}-INS`, name: "Sub Insurance and Payment & Performance Bond", uom: "LS" },
+];
+const L = (section: CatalogLine["section"], code: string, name: string, uom: string): CatalogLine => ({ section, code, name, uom });
+
+/** The template's lines, in its order (RFP Bid Leveling - TEMPLATE.xlsx, 2026-12-10). */
+export const CATALOG: CatalogLine[] = [
+  L("B", "B-1", "Engineering Management / Project Support", "LS"),
+  L("B", "B-2.1", "Civil 30% Design", "LS"),
+  L("B", "B-2.2", "Civil 90% Design", "LS"),
+  L("B", "B-2.3", "Civil Issued for Permit Design", "LS"),
+  L("B", "B-2.4", "Civil Issued for Construction Design", "LS"),
+  L("B", "B-2.5", "Stormwater Management Analysis (Quantity)", "LS"),
+  L("B", "B-2.6", "Stormwater Quality Design / Nutrient Credit Support", "LS"),
+  L("B", "B-2.7", "Stormwater Pollution Prevention Plan Preparation", "LS"),
+  L("B", "B-3.1", "Electrical 30% Design", "LS"),
+  L("B", "B-3.2", "Electrical 90% Design", "LS"),
+  L("B", "B-3.3", "Electrical Issued for Permit Design", "LS"),
+  L("B", "B-3.4", "Electrical Issued for Construction Design", "LS"),
+  L("B", "B-3.5", "Power Studies (Short Circuit, Coordination, Arc Flash)", "LS"),
+  L("B", "B-3.6", "Duct Bank Thermal / Ampacity Study", "LS"),
+  L("B", "B-3.7", "Grounding Study", "LS"),
+  L("B", "B-3.8", "Reactive Power Study", "LS"),
+  L("B", "B-3.9", "AC Loading Study", "LS"),
+  L("B", "B-3.10", "Electrical Pole Line Design (per pole)", "EA"),
+  L("B", "B-4.1", "Equipment Pad Foundation Design", "LS"),
+  L("B", "B-4.2", "Equipment Rack Foundation Design", "LS"),
+  L("B", "B-4.3", "Structural Pole Line Design (per pole)", "EA"),
+  L("B", "B-4.4", "Racking & Pile Foundation Review (vendor calcs vs geotechnical report)", "LS"),
+  L("B", "B-5.1", "Geotechnical Investigation & Report", "LS"),
+  L("B", "B-5.2", "Pile Load Testing", "LS"),
+  L("B", "B-5.3", "Soil Thermal Resistivity Testing", "LS"),
+  L("B", "B-5.4", "Soil Electrical Resistivity Testing", "LS"),
+  L("B", "B-6", "Permitting / Authority Having Jurisdiction Support", "LS"),
+  L("B", "B-8", "Interconnection / Utility Coordination", "LS"),
+  L("B", "B-9", "Construction Support / As-Builts", "LS"),
+  L("B", "B-10", "Decommissioning Plan & Surety / Bond Support", "LS"),
+  ...subGc("C"),
+  L("C", "C-1", "Mobilization / Demobilization (Civil)", "LS"),
+  L("C", "C-2", "Civil Layout / Staking", "LS"),
+  L("C", "C-3", "Clearing / Grubbing", "AC"),
+  L("C", "C-4", "Building & Structure Demolition", "LS"),
+  L("C", "C-5", "Trailer / Debris Removal & Disposal", "LS"),
+  L("C", "C-6", "Earthwork / Grading (mass + fine)", "LS"),
+  L("C", "C-7", "Gravel Access Roads & Construction Entrance", "LF"),
+  L("C", "C-8", "State DOT Commercial Entrance Construction", "LS"),
+  L("C", "C-9", "Drainage / Stormwater Systems", "LS"),
+  L("C", "C-10", "Erosion & Sediment Controls", "LS"),
+  L("C", "C-11", "Concrete Equipment Pads", "LS"),
+  L("C", "C-12", "Concrete Inverter Pads", "LS"),
+  L("C", "C-13", "Fencing / Gates", "LF"),
+  L("C", "C-14", "Vegetative Screening / Buffer Planting", "LS"),
+  L("C", "C-15", "Concrete Washout Station", "LS"),
+  L("C", "C-16", "Sensitive Area / Wetland & Tree Protection", "LS"),
+  L("C", "C-17", "Seeding / Site Restoration / Final Stabilization", "AC"),
+  L("D", "D-1", "PV Modules", "EA"),
+  L("D", "D-2", "Inverters", "EA"),
+  L("D", "D-3", "Racking / Trackers", "LS"),
+  L("D", "D-4", "Tracker Foundation Piles", "LS"),
+  L("D", "D-5", "Spare Modules & Spare Inverters", "LS"),
+  L("D", "D-6", "DC Collection Package", "LS"),
+  L("D", "D-7", "AC Collection Package (LV)", "LS"),
+  L("D", "D-8", "LV Switchboards / Main Breakers", "LS"),
+  L("D", "D-9", "MV Collection Package", "LS"),
+  L("D", "D-10", "Step-Up Transformers", "EA"),
+  L("D", "D-11", "MV Switchgear / Reclosers / GOAB Switches", "EA"),
+  L("D", "D-12", "Utility Poles & Overhead Line Materials", "LS"),
+  L("D", "D-13", "Revenue & MV Metering (CTs / PTs / Meters)", "LS"),
+  L("D", "D-14", "SCADA / Controls / DAS Package", "LS"),
+  L("D", "D-15", "Weather Station / Met Station Package", "LS"),
+  L("D", "D-16", "Freight / Logistics / Warehousing", "LS"),
+  L("D", "D-17", "BOS Spares / Special Tools / Consumables", "LS"),
+  ...subGc("E"),
+  L("E", "E-1", "Mobilization / Demobilization (Mechanical)", "LS"),
+  L("E", "E-2", "Mechanical Layout / Staking", "LS"),
+  L("E", "E-3", "Pile Installation", "EA"),
+  L("E", "E-4", "Racking / Tracker Assembly", "EA"),
+  L("E", "E-5", "Module Installation", "EA"),
+  L("E", "E-6", "Tracker Motor / Drive / Controller Install & Hail-Stow Configuration", "LS"),
+  L("E", "E-7", "Mechanical Quality Control / Completion", "LS"),
+  ...subGc("F"),
+  L("F", "F-1", "Mobilization / Demobilization (Electrical)", "LS"),
+  L("F", "F-2", "Electrical Layout / Staking", "LS"),
+  L("F", "F-3", "DC Installation", "LF"),
+  L("F", "F-4", "AC Collection Installation (LV)", "LF"),
+  L("F", "F-5", "MV Installation - Underground", "LF"),
+  L("F", "F-6", "MV Installation - Overhead / Pole Line", "LF"),
+  L("F", "F-7", "Existing 1-Phase to 3-Phase Line Upgrade", "LS"),
+  L("F", "F-8", "Inverter & Switchboard Equipment Setting", "LS"),
+  L("F", "F-9", "Transformer Setting & Termination", "LS"),
+  L("F", "F-10", "Grounding / Lightning Protection Installation", "LS"),
+  L("F", "F-11", "SCADA / Controls Installation", "LS"),
+  L("F", "F-12", "Revenue / MV Metering Installation", "LS"),
+  L("F", "F-13", "Weather Station Installation", "LS"),
+  ...subGc("G"),
+  L("G", "G-1", "Completion / Pre-Functional Testing", "LS"),
+  L("G", "G-2", "MV Cable Testing (VLF / Tan Delta)", "LS"),
+  L("G", "G-3", "Commissioning / Functional Testing", "LS"),
+  L("G", "G-4", "Performance / Acceptance Testing", "LS"),
+  L("G", "G-5", "Energization Support / Utility Witness Testing", "LS"),
+  L("G", "G-6", "OEM Startup / Vendor Services", "LS"),
+  L("G", "G-7", "Punchlist / Substantial & Final Completion / Turnover", "LS"),
+];
+
+/** Sub GC and sub insurance lines: the sub's own overhead, carried inside a subcontract. */
+export const isSubOverhead = (code: string) => /-(GC\d|INS)$/.test(code);
+
+// ------------------------------------------------------------------ A GC Build (template)
+
+export type GcRowSeed = {
+  kind: "staff" | "facility";
+  code: string;
+  item: string;
+  weekly_rate?: number;
+  pct_precon?: number;
+  pct_construction?: number;
+  pct_closeout?: number;
+  monthly_rate?: number;
+  one_time?: number;
+  notes?: string;
+};
+
+/** The template's starter rows and rates ("Starter rate, confirm"). Percents are 0-100. */
+export const GC_SEED: GcRowSeed[] = [
+  { kind: "staff", code: "A-1", item: "Project Manager", weekly_rate: 4500, pct_precon: 25, pct_construction: 25, pct_closeout: 25, notes: "Starter rate, confirm" },
+  { kind: "staff", code: "A-2", item: "Superintendent", weekly_rate: 4200, pct_precon: 0, pct_construction: 100, pct_closeout: 50, notes: "Starter rate, confirm" },
+  { kind: "staff", code: "A-2", item: "Superintendent per diem and lodging", weekly_rate: 1400, pct_precon: 0, pct_construction: 100, pct_closeout: 50, notes: "Starter rate, confirm" },
+  { kind: "staff", code: "A-2", item: "Superintendent truck and fuel", weekly_rate: 450, pct_precon: 0, pct_construction: 100, pct_closeout: 50, notes: "Starter rate, confirm" },
+  { kind: "staff", code: "A-3", item: "Site Safety Manager", weekly_rate: 2280, pct_precon: 0, pct_construction: 50, pct_closeout: 0, notes: "Part time on site. Starter rate, confirm" },
+  { kind: "staff", code: "A-4", item: "Quality Control Inspector", weekly_rate: 2280, pct_precon: 0, pct_construction: 50, pct_closeout: 25, notes: "Part time on site. Starter rate, confirm" },
+  { kind: "staff", code: "A-5", item: "Scheduler (CPM and updates)", weekly_rate: 1800, pct_precon: 25, pct_construction: 15, pct_closeout: 0, notes: "Baseline in precon, monthly updates. Starter rate, confirm" },
+  { kind: "staff", code: "A-11", item: "Document Control / Closeout Admin", weekly_rate: 1200, pct_precon: 0, pct_construction: 10, pct_closeout: 50, notes: "Starter rate, confirm" },
+  { kind: "facility", code: "A-6", item: "Office trailer rental", monthly_rate: 1200, one_time: 3500, notes: "One-time: delivery, setup, removal" },
+  { kind: "facility", code: "A-6", item: "Office furniture and equipment", monthly_rate: 300, one_time: 0 },
+  { kind: "facility", code: "A-6", item: "Storage container", monthly_rate: 250, one_time: 800 },
+  { kind: "facility", code: "A-7", item: "Temporary power (generator and fuel or temp service)", monthly_rate: 1500, one_time: 2500 },
+  { kind: "facility", code: "A-7", item: "Temporary water", monthly_rate: 300, one_time: 0 },
+  { kind: "facility", code: "A-7", item: "Internet and phones", monthly_rate: 250, one_time: 500 },
+  { kind: "facility", code: "A-8", item: "Site security (cameras and monitoring)", monthly_rate: 2500, one_time: 2500 },
+  { kind: "facility", code: "A-9", item: "AHC trailer cleaning and trash", monthly_rate: 300, one_time: 0, notes: "Subs carry their own dumpsters and toilets" },
+  { kind: "facility", code: "A-10", item: "Owner-furnished equipment receiving", monthly_rate: 0, one_time: 0, notes: "Enter if AHC receives and stores Owner equipment" },
+  { kind: "facility", code: "A-12", item: "Survey control and as-built survey", monthly_rate: 0, one_time: 40000, notes: "Lump sum, surveyor quote needed" },
+];
+
+export const WEEKS_PER_MONTH = 4.333;
+
+export type GcRow = {
+  kind: string;
+  weekly_rate: number | string | null;
+  pct_precon: number | string | null;
+  pct_construction: number | string | null;
+  pct_closeout: number | string | null;
+  monthly_rate: number | string | null;
+  one_time: number | string | null;
+};
+export type Schedule = { precon_weeks: number | string; construction_weeks: number | string; closeout_weeks: number | string };
+
+const n = (v: number | string | null | undefined) => (v == null || v === "" ? 0 : Number(v) || 0);
+
+/** Template: staff = weekly rate x weeks charged (% in each phase x that phase's weeks); facility = monthly x months on site + one-time. */
+export function gcRowCost(r: GcRow, s: Schedule): { weeks: number; months: number; cost: number } {
+  if (r.kind === "staff") {
+    const weeks =
+      (n(r.pct_precon) / 100) * n(s.precon_weeks) +
+      (n(r.pct_construction) / 100) * n(s.construction_weeks) +
+      (n(r.pct_closeout) / 100) * n(s.closeout_weeks);
+    return { weeks, months: 0, cost: n(r.weekly_rate) * weeks };
+  }
+  const months = n(s.construction_weeks) / WEEKS_PER_MONTH;
+  return { weeks: 0, months, cost: n(r.monthly_rate) * months + n(r.one_time) };
+}
+
+// ------------------------------------------------------------------ carrying a line
+
+export type Carry = "low" | "avg" | "high" | "ahc";
+export const CARRY_LABEL: Record<Carry, string> = { low: "Low bid", avg: "Average of bids", high: "High bid", ahc: "AHC estimate" };
+
+export type LineLite = {
+  id: string;
+  section: string;
+  code: string;
+  install: string;
+  material: string;
+  carry: string | null;
+  ahc_estimate: number | string | null;
+  epc_material_amount: number | string | null;
+};
+
+export type LinePrice = {
+  /** null = no price yet: the line is in scope but nothing to carry. */
+  amount: number | null;
+  basis: string;
+  bidCount: number;
+  low: number | null;
+  high: number | null;
+  avg: number | null;
+  status: "priced" | "missing" | "excluded" | "self_pending";
+};
+
+/**
+ * Template Carry Basis, per line. Owner-furnished equipment and lines not in scope carry
+ * $0. A subcontracted line carries its bidders' low / average / high or AHC's estimate;
+ * with no bids it falls back to AHC's estimate, and with neither it is flagged missing.
+ * EPC-furnished material is added on top of the sub's (labor) price.
+ */
+export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry): LinePrice {
+  const bids = bidAmounts.filter((a) => a > 0);
+  const low = bids.length ? Math.min(...bids) : null;
+  const high = bids.length ? Math.max(...bids) : null;
+  const avg = bids.length ? bids.reduce((s, a) => s + a, 0) / bids.length : null;
+  const base = { bidCount: bids.length, low, high, avg };
+  if (l.install === "ns") return { ...base, amount: 0, basis: "Not in scope", status: "excluded" };
+  if (l.material === "owner" && l.section === "D") return { ...base, amount: 0, basis: "Owner furnished", status: "excluded" };
+  if (l.install === "self") return { ...base, amount: null, basis: "Self-perform (priced in phase 2)", status: "self_pending" };
+
+  const carry = (l.carry as Carry | null) ?? defaultCarry;
+  const ahc = l.ahc_estimate == null || l.ahc_estimate === "" ? null : Number(l.ahc_estimate);
+  let amount: number | null;
+  let basis: string;
+  if (carry === "ahc" || !bids.length) {
+    amount = ahc;
+    basis = carry === "ahc" ? "AHC estimate" : ahc != null ? "AHC estimate (no bids yet)" : "No price yet";
+  } else {
+    amount = carry === "low" ? low : carry === "high" ? high : avg;
+    basis = `${CARRY_LABEL[carry]} of ${bids.length} bid${bids.length === 1 ? "" : "s"}`;
+  }
+  if (amount != null && l.material === "epc" && l.section !== "D") {
+    amount += n(l.epc_material_amount);
+    basis += " + EPC material";
+  }
+  return { ...base, amount, basis, status: amount == null ? "missing" : "priced" };
+}
+
+// ------------------------------------------------------------------ the sheet
+
+export type SheetLite = Schedule & {
+  default_carry: string;
+  insurance_pct: number | string;
+  bond_pct: number | string;
+  contingency_pct: number | string;
+  overhead_pct: number | string;
+  profit_pct: number | string;
+  sales_tax_pct: number | string;
+  escalation_pct: number | string;
+  allowances: number | string;
+};
+
+export type Rollup = {
+  sections: Record<Section, number>;
+  missing: number;
+  selfPending: number;
+  direct: number;
+  salesTax: number;
+  escalation: number;
+  allowances: number;
+  insurance: number;
+  contingency: number;
+  overhead: number;
+  bond: number;
+  profit: number;
+  sell: number;
+};
+
+/**
+ * Direct cost = A (GC build) + B..G carried lines. Commercial inputs: sales tax on
+ * equipment (D), escalation on the direct cost, allowances. Insurance, contingency and
+ * overhead are a share of the direct cost; bond and profit are a share of the sell price,
+ * as the template's standards say, so sell = cost / (1 - profit - bond).
+ */
+export function rollup(sheet: SheetLite, gc: GcRow[], prices: { section: string; price: LinePrice }[]): Rollup {
+  const sections = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, G: 0 } as Record<Section, number>;
+  sections.A = gc.reduce((s, r) => s + gcRowCost(r, sheet).cost, 0);
+  let missing = 0;
+  let selfPending = 0;
+  for (const { section, price } of prices) {
+    if (price.status === "missing") missing++;
+    if (price.status === "self_pending") selfPending++;
+    sections[section as Section] += price.amount ?? 0;
+  }
+  const direct = Object.values(sections).reduce((s, v) => s + v, 0);
+  const pct = (v: number | string) => n(v) / 100;
+  const salesTax = sections.D * pct(sheet.sales_tax_pct);
+  const escalation = direct * pct(sheet.escalation_pct);
+  const allowances = n(sheet.allowances);
+  // Template standards: insurance is 1% of direct cost; contingency and overhead are on
+  // the direct cost too. Tax, escalation and allowances sit beside it, not under it.
+  const insurance = direct * pct(sheet.insurance_pct);
+  const contingency = direct * pct(sheet.contingency_pct);
+  const overhead = direct * pct(sheet.overhead_pct);
+  const cost = direct + salesTax + escalation + allowances + insurance + contingency + overhead;
+  const divisor = 1 - pct(sheet.profit_pct) - pct(sheet.bond_pct);
+  const sell = divisor > 0 ? cost / divisor : cost;
+  return {
+    sections, missing, selfPending, direct, salesTax, escalation, allowances, insurance, contingency, overhead,
+    bond: sell * pct(sheet.bond_pct), profit: sell * pct(sheet.profit_pct), sell,
+  };
+}
+
+export const perWatt = (sell: number, mwDc: number | null | undefined) => (mwDc && mwDc > 0 ? sell / (mwDc * 1_000_000) : null);
+
+// ------------------------------------------------------------------ saving as a bid revision
+
+/** BD's six breakdown categories (0081). Equipment splits by what it is. */
+const MECH_EQUIPMENT = new Set(["D-1", "D-3", "D-4", "D-5"]);
+export type BreakdownLine = { category: "gc" | "civil" | "mechanical" | "electrical" | "ohp" | "bonds_insurance"; label: string; amount: number };
+
+/** The rollup as BD price breakdown lines. They add up to the sell price to the cent. */
+export function breakdown(r: Rollup, dLines: { code: string; amount: number }[]): BreakdownLine[] {
+  const dMech = dLines.filter((d) => MECH_EQUIPMENT.has(d.code)).reduce((s, d) => s + d.amount, 0);
+  const dElec = r.sections.D - dMech;
+  const lines: BreakdownLine[] = [
+    { category: "gc", label: "A General conditions", amount: r.sections.A },
+    { category: "gc", label: "B Engineering", amount: r.sections.B },
+    { category: "civil", label: "C Civil", amount: r.sections.C },
+    { category: "mechanical", label: "D Equipment: modules, racking, piles, spares", amount: dMech },
+    { category: "electrical", label: "D Equipment: electrical", amount: dElec },
+    { category: "mechanical", label: "E Mechanical", amount: r.sections.E },
+    { category: "electrical", label: "F Electrical", amount: r.sections.F },
+    { category: "electrical", label: "G Commissioning", amount: r.sections.G },
+    { category: "gc", label: "Sales tax, escalation and allowances", amount: r.salesTax + r.escalation + r.allowances },
+    { category: "ohp", label: "Contingency, overhead and profit", amount: r.contingency + r.overhead + r.profit },
+    { category: "bonds_insurance", label: "Insurance and bond", amount: r.insurance + r.bond },
+  ];
+  const rounded = lines.map((l) => ({ ...l, amount: Math.round(l.amount * 100) / 100 }));
+  // Any rounding cent goes on the computed markup line, never on a priced scope, so the
+  // breakdown ties to the price exactly and every quoted line stays as quoted.
+  const diff = Math.round((Math.round(r.sell * 100) / 100 - rounded.reduce((s, l) => s + l.amount, 0)) * 100) / 100;
+  if (diff) {
+    const ohp = rounded.find((l) => l.category === "ohp")!;
+    ohp.amount = Math.round((ohp.amount + diff) * 100) / 100;
+  }
+  return rounded.filter((l) => l.amount !== 0);
+}
+
+// ------------------------------------------------------------------ quantities from takeoff
+
+export type TakeoffLite = { scope_code: string; quantity: number | string | null; unit: string; is_pay_item: boolean; label: string };
+
+/**
+ * Takeoff -> bid sheet quantities. A line priced in the scope's own unit (C-13 LF, C-3 AC)
+ * takes the measured quantity; an LS line keeps qty 1 and carries what was measured
+ * behind it as its basis note. bidCodeOf maps a takeoff scope to its template code.
+ */
+export function quantitiesFromTakeoff(
+  items: TakeoffLite[],
+  bidCodeOf: (scope: string) => { code: string | null; unit: string | null },
+): Map<string, { qty: number | null; note: string | null }> {
+  const by = new Map<string, { sum: number; unit: string; parts: string[]; lineUnit: string | null }>();
+  for (const i of items) {
+    if (!i.is_pay_item) continue;
+    const { code, unit } = bidCodeOf(i.scope_code);
+    if (!code) continue;
+    const q = n(i.quantity);
+    const e = by.get(code) ?? { sum: 0, unit: i.unit, parts: [], lineUnit: unit };
+    e.sum += q;
+    e.parts.push(`${Math.round(q * 100) / 100} ${i.unit} ${i.label.toLowerCase()}`);
+    by.set(code, e);
+  }
+  const out = new Map<string, { qty: number | null; note: string | null }>();
+  for (const [code, e] of Array.from(by.entries())) {
+    if (e.lineUnit === "LS") out.set(code, { qty: 1, note: `Measured: ${e.parts.join(", ")}` });
+    else out.set(code, { qty: Math.round(e.sum * 1000) / 1000, note: null });
+  }
+  return out;
+}

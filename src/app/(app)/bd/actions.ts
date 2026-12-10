@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { bdClient, loadBdOwners, ownerIdForEmail, type BdClient } from "@/lib/bd-db";
+import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
 import {
   ACCOUNT_STAGES,
   ACCOUNT_TIERS,
@@ -19,19 +20,15 @@ import {
   MANUAL_COST_SOURCE,
   costAdjustments,
   type CostCategory,
-  FIRST_FOLLOW_UP_AFTER_BID_DAYS,
   FOLLOW_UP_DAYS,
   LOSS_REASONS,
-  REVISION_LABEL,
   REVISION_TYPES,
-  accountStageAfterBid,
   addDays,
   isOpenStage,
   isPursued,
   todayIso,
   type BdStage,
 } from "@/lib/bd";
-import { formatCurrency } from "@/lib/format";
 import { can, toEffectiveRole } from "@/lib/roles";
 import { readDbRole } from "@/lib/roles-server";
 import type { BdFormState } from "./form-state";
@@ -462,45 +459,9 @@ export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Prom
   });
   if (error) return { error: error.message };
 
-  // A bid moves the job forward and starts the follow-up clock: first touch
-  // 7 days after it goes in. A BAFO request means we were shortlisted.
-  if (isOpenStage(opp.stage)) {
-    const stage: BdStage =
-      revision === "bafo" ? "shortlist" : opp.stage === "shortlist" ? "shortlist" : "submitted";
-    await db
-      .from("bd_opportunities")
-      .update({
-        stage,
-        next_follow_up_date: addDays(submittedOn, FIRST_FOLLOW_UP_AFTER_BID_DAYS),
-        ...(decision ? { expected_decision_date: decision } : {}),
-      })
-      .eq("id", oppId);
-
-    const { data: company } = await db
-      .from("bd_companies")
-      .select("relationship_stage, next_touch_date")
-      .eq("id", opp.company_id)
-      .single();
-    if (company) {
-      const followUp = addDays(submittedOn, FIRST_FOLLOW_UP_AFTER_BID_DAYS);
-      await db
-        .from("bd_companies")
-        .update({
-          relationship_stage: accountStageAfterBid(company.relationship_stage),
-          next_touch_date: (company.next_touch_date ?? "") < followUp ? followUp : company.next_touch_date,
-        })
-        .eq("id", opp.company_id);
-    }
-  }
-  // Sending a price is a touch with the client.
-  await db.from("bd_activities").insert({
-    company_id: opp.company_id,
-    opportunity_id: oppId,
-    activity_type: "email",
-    occurred_on: submittedOn,
-    notes: `${REVISION_LABEL[revision]} bid submitted: ${formatCurrency(price)}`,
-    logged_by: me,
-  });
+  // A bid moves the job forward, starts the follow-up clock and is logged as a touch.
+  // Shared with the bid sheet's Save as bid revision (src/lib/bd-bid-submitted.ts).
+  await afterBidSubmitted(db, { oppId, opp, submittedOn, revision, decision, price, loggedBy: me });
 
   bump(`/bd/opportunities/${oppId}`, `/bd/clients/${opp.company_id}`);
   return saved();
