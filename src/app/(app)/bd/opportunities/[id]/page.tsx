@@ -29,6 +29,8 @@ import {
 } from "@/lib/bd";
 import { bdClient, loadBdOwners, loadBdPeople, ownerLabel } from "@/lib/bd-db";
 import { oppLite } from "@/lib/bd-load";
+import { formatQuantity } from "@/lib/takeoff";
+import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { can } from "@/lib/roles";
 import { getEffectiveRole } from "@/lib/roles-server";
@@ -76,6 +78,14 @@ export default async function OpportunityPage({
     loadBdOwners(supabase),
     getEffectiveRole(),
   ]);
+  // Errors (e.g. 0096 not applied yet) leave the card showing its empty state.
+  const takeoff = await takeoffClient(supabase)
+    .from("takeoff_items")
+    .select("id, label, unit, quantity, manual_override, is_pay_item")
+    .eq("opportunity_id", opp.id)
+    .eq("is_pay_item", true)
+    .order("label");
+  const takeoffItems = takeoff.data ?? [];
 
   const company = (companies.data ?? []).find((c) => c.id === opp.company_id);
   const companyContacts = (contacts.data ?? []).filter((c) => c.company_id === opp.company_id);
@@ -301,6 +311,30 @@ export default async function OpportunityPage({
             </BidFields>
           </ActionForm>
         </details>
+      </Card>
+
+      <Card
+        id="takeoff"
+        title="Takeoff"
+        action={<TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>{takeoffItems.length ? "Open takeoff" : "Add site files"}</TextLink>}
+      >
+        {takeoffItems.length ? (
+          <table className="w-full text-sm">
+            <tbody>
+              {takeoffItems.map((t) => (
+                <tr key={t.id} className="border-t">
+                  <td className={tdClass}>
+                    {t.label}
+                    {t.manual_override != null && <span className="ml-2 text-xs text-muted-foreground">override</span>}
+                  </td>
+                  <td className={cn(tdClass, "text-right tabular-nums")}>{formatQuantity(t.quantity, t.unit)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <Empty>No quantities yet. Upload the RFP site files (KML, KMZ, GeoJSON or shapefile) to measure them.</Empty>
+        )}
       </Card>
 
       {latest && (
