@@ -29,6 +29,7 @@ type Computation = {
   method?: string;
   formula?: string;
   replaced_by_measured?: boolean;
+  replaced_by?: string;
   confidence?: string;
   source_file?: string;
   duplicates_removed?: number;
@@ -74,7 +75,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
             From size
           </span>
           {comp.formula}
-          {comp.replaced_by_measured && <> &middot; replaced by a measured quantity</>}
+          {(comp.replaced_by_measured || comp.replaced_by) && <> &middot; replaced by the {comp.replaced_by ?? "measured"} quantity</>}
         </div>
       );
     }
@@ -82,12 +83,14 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
       <div className="mt-0.5 text-xs text-muted-foreground">
         {item.cadLayer ? (
           <>
-            CAD layer <span className="font-mono">{item.cadLayer}</span>
+            {/* Layers from a linked drawing carry its name: "xESC-SITE - 113684006$0$C-EROS-SILT". */}
+            CAD layer <span className="font-mono">{item.cadLayer.split(/[$|]/).pop()}</span>
           </>
         ) : (
           item.layerName
         )}
         {comp.source_file && <> &middot; {comp.source_file}</>}
+        {comp.replaced_by && <> &middot; replaced by the {comp.replaced_by} quantity</>}
         {comp.confidence && comp.confidence !== "high" && comp.confidence !== "estimate" && (
           <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             {comp.confidence} confidence
@@ -230,10 +233,10 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
 
       {reference.length > 0 && (
         <div>
-          <h3 className="text-sm font-semibold">Reference geometry</h3>
+          <h3 className="text-sm font-semibold">Not counted in the bid</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Measured for context and left out of the bid on purpose. Property lines, survey limits and easements
-            are not work.
+            Property lines, easements and existing features (not work), phase-plan copies, and quantities replaced
+            by a better source for the same scope. Each says why.
           </p>
           <table className="mt-2 w-full text-sm">
             <tbody>

@@ -413,7 +413,12 @@ export function parseDxfTakeoff(text: string): DxfResult {
       // Blocks on a line or area layer, e.g. the gates on C-FENCE.
       if (scope.unit !== 'EA') {
         const blocks = new Map<string, number>();
-        for (const s of group.site) if (s.kind === 'point' && s.blockName) blocks.set(s.blockName, (blocks.get(s.blockName) ?? 0) + 1);
+        // "*U64" and friends are AutoCAD's anonymous blocks: internal, never a name to show.
+        for (const s of group.site) {
+          if (s.kind !== 'point' || !s.blockName || s.blockName.startsWith('*')) continue;
+          const name = baseLayerName(s.blockName);
+          blocks.set(name, (blocks.get(name) ?? 0) + 1);
+        }
         for (const [name, n] of Array.from(blocks.entries())) {
           issues.push({ kind: 'note', featureIndex: -1, detail: `Also on this layer: ${n} x ${name}.` });
         }

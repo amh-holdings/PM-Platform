@@ -64,3 +64,59 @@ describe("re-import", () => {
     expect(takeoffStoragePath("opp", "f1", "Fence R2 (final)#.kml")).toBe("opp/f1-Fence R2 _final_.kml");
   });
 });
+
+import { settleScopes } from "@/lib/takeoff";
+
+describe("one source per scope", () => {
+  const item = (id: string, scope: string, src: string, kind: string, pay = true) => ({
+    id, scope_code: scope, is_pay_item: pay, source_id: src, source_kind: kind,
+  });
+
+  it("a CAD file replaces the KMZ's fence", () => {
+    const r = settleScopes(
+      [item("k1", "FENCE", "kmz1", "kmz"), item("d1", "FENCE", "dxf1", "dxf")],
+      { id: "dxf1", kind: "dxf" }, ["FENCE"],
+    );
+    expect(r.retire).toEqual([{ id: "k1", by: "CAD" }]);
+  });
+
+  it("a later spreadsheet does not override a measured CAD fence", () => {
+    const r = settleScopes(
+      [item("d1", "FENCE", "dxf1", "dxf"), item("s1", "FENCE", "xls1", "spreadsheet")],
+      { id: "xls1", kind: "spreadsheet" }, ["FENCE"],
+    );
+    expect(r.retire).toEqual([{ id: "s1", by: "CAD" }]);
+  });
+
+  it("between two files of the same kind, the newer one counts", () => {
+    const r = settleScopes(
+      [item("a", "FENCE", "kml-old", "kml"), item("b", "FENCE", "kml-new", "kml")],
+      { id: "kml-new", kind: "kml" }, ["FENCE"],
+    );
+    expect(r.retire).toEqual([{ id: "a", by: "KML" }]);
+  });
+
+  it("lines from the same file add up: silt fence and super silt both stay", () => {
+    const r = settleScopes(
+      [item("s1", "ES", "dxf1", "dxf"), item("s2", "ES", "dxf1", "dxf")],
+      { id: "dxf1", kind: "dxf" }, ["ES"],
+    );
+    expect(r.retire).toEqual([]);
+  });
+
+  it("a measured file retires the size estimate", () => {
+    const r = settleScopes(
+      [item("z", "FENCE", "size1", "size"), item("k", "FENCE", "kmz1", "kmz")],
+      { id: "kmz1", kind: "kmz" }, ["FENCE"],
+    );
+    expect(r.retire).toEqual([{ id: "z", by: "KMZ" }]);
+  });
+
+  it("a scope only one file has is left alone", () => {
+    const r = settleScopes(
+      [item("k", "FENCE", "kmz1", "kmz"), item("d", "GRADE", "dxf1", "dxf")],
+      { id: "dxf1", kind: "dxf" }, ["GRADE"],
+    );
+    expect(r.retire).toEqual([]);
+  });
+});

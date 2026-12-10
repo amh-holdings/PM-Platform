@@ -11,7 +11,7 @@ import { ingestGeoFile, isSupportedGeoFile, PARSER_VERSION } from "@/lib/geo/ing
 import { can, toEffectiveRole } from "@/lib/roles";
 import { readDbRole } from "@/lib/roles-server";
 import { createClient } from "@/lib/supabase/server";
-import { TAKEOFF_BUCKET, itemMatchKey, planItems } from "@/lib/takeoff";
+import { TAKEOFF_BUCKET, itemMatchKey, planItems, settleScopes } from "@/lib/takeoff";
 import { takeoffClient, type TakeoffClient } from "@/lib/takeoff-db";
 import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
 import { DEFAULT_SIZE_RULES, SIZE_LAYER, estimateFromSize } from "@/lib/takeoff-size";
@@ -179,8 +179,11 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
         derivedQuantity: row.quantity,
         layerId: layer.id,
         scope: row.scope,
+        isPayItem: row.isPayItem,
         computation: {
-          method: "geodesic_wgs84",
+          source_id: source.id,
+          source_kind: result.kind,
+          method: result.kind === "dxf" ? "dxf_planar_feet" : result.kind === "pdf" || result.kind === "spreadsheet" ? "printed" : "geodesic_wgs84",
           engine: "geographiclib",
           parser_version: PARSER_VERSION,
           source_file: result.fileName,
@@ -211,6 +214,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
           layer_id: r.layerId,
           derived_quantity: r.derivedQuantity,
           previous_derived_quantity: step.previousDerived,
+          is_pay_item: r.isPayItem,
           computation: r.computation as never,
         })
         .eq("id", step.id);
@@ -225,7 +229,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
         label: r.scope.label,
         unit: r.scope.unit,
         derived_quantity: r.derivedQuantity,
-        is_pay_item: r.scope.isPayItem,
+        is_pay_item: r.isPayItem,
         computation: r.computation as never,
       });
       if (error) return { ok: false, error: error.message };
@@ -233,7 +237,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     }
   }
 
-  await retireSizeLines(db, opportunityId, incoming.filter((r) => r.scope.isPayItem).map((r) => r.scope.code));
+  await settle(db, opportunityId, { id: source.id, kind: result.kind }, incoming.filter((r) => r.isPayItem).map((r) => r.scope.code));
 
   paths(opportunityId);
   return { ok: true, layers: result.rows.length, added, updated, warnings: result.warnings };
@@ -277,26 +281,36 @@ export async function deleteTakeoffItem(formData: FormData): Promise<{ ok: true 
 }
 
 /**
- * A measured quantity always beats one estimated from size. When a file brings in a
- * scope, the size line for it leaves the bid and stays visible, marked as replaced.
+ * One source counts per scope (settleScopes in src/lib/takeoff.ts): CAD over map files
+ * over PDF over spreadsheet over size, and the newer of two of the same kind. Lines that
+ * stop counting stay on the page, marked with what replaced them.
  */
-async function retireSizeLines(db: TakeoffClient, opportunityId: string, scopeCodes: string[]) {
-  if (!scopeCodes.length) return;
+async function settle(db: TakeoffClient, opportunityId: string, fresh: { id: string; kind: string }, scopes: string[]) {
+  if (!scopes.length) return;
   const { data } = await db
     .from("takeoff_items")
-    .select("id, computation")
+    .select("id, scope_code, is_pay_item, computation")
     .eq("opportunity_id", opportunityId)
     .eq("is_pay_item", true)
-    .in("scope_code", Array.from(new Set(scopeCodes)))
-    .like("match_key", `%|${SIZE_LAYER.toLowerCase()}`);
-  for (const item of data ?? []) {
+    .in("scope_code", Array.from(new Set(scopes)));
+  const items = (data ?? []).map((i) => {
+    const c = (i.computation ?? {}) as { source_id?: string; source_kind?: string; method?: string };
+    return {
+      id: i.id,
+      scope_code: i.scope_code,
+      is_pay_item: i.is_pay_item,
+      source_id: c.source_id ?? null,
+      source_kind: c.source_kind ?? (c.method === "from_size" ? "size" : null),
+      computation: c,
+    };
+  });
+  const { retire } = settleScopes(items, fresh, scopes);
+  for (const r of retire) {
+    const item = items.find((i) => i.id === r.id)!;
     await db
       .from("takeoff_items")
-      .update({
-        is_pay_item: false,
-        computation: { ...(item.computation as object), replaced_by_measured: true } as never,
-      })
-      .eq("id", item.id);
+      .update({ is_pay_item: false, computation: { ...item.computation, replaced_by: r.by } as never })
+      .eq("id", r.id);
   }
 }
 
@@ -345,15 +359,15 @@ export async function estimateTakeoffFromSize(formData: FormData): Promise<SizeR
     (existing ?? []).filter((i) => i.is_pay_item && i.match_key !== sizeKey(i.scope_code)).map((i) => i.scope_code),
   );
 
-  const { error: sourceError } = await db.from("takeoff_sources").insert({
+  const { data: sizeSource, error: sourceError } = await db.from("takeoff_sources").insert({
     opportunity_id: opportunityId,
     kind: "size",
     file_name: `From size: ${input.mwDc} MW DC${input.mwAc ? ` / ${input.mwAc} MW AC` : ""}, ${input.racking}`,
     parser_version: PARSER_VERSION,
     warnings: [],
     uploaded_by: user?.id ?? null,
-  });
-  if (sourceError) return { ok: false, error: sourceError.message };
+  }).select("id").single();
+  if (sourceError || !sizeSource) return { ok: false, error: sourceError?.message ?? "Could not record the estimate." };
 
   const skipped: string[] = [];
   const incoming = lines.flatMap((l) => {
@@ -368,6 +382,8 @@ export async function estimateTakeoffFromSize(formData: FormData): Promise<SizeR
         derivedQuantity: l.quantity,
         scope,
         computation: {
+          source_id: sizeSource.id,
+          source_kind: "size",
           method: "from_size",
           formula: l.formula,
           inputs: input,

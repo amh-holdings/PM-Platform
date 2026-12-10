@@ -38,8 +38,19 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
   // Before 0096 is applied the tables do not exist; say so instead of showing an empty page.
   const notReady = !!items.error && /takeoff_items|does not exist|schema cache/i.test(items.error.message);
 
+  // Bid sheet order: C-3, C-6, C-7 ... C-17, then anything without a code.
+  const codeOrder = (code: string | null | undefined) => {
+    const m = /^([A-Z])-(\d+)/.exec(code ?? "");
+    return m ? m[1].charCodeAt(0) * 1000 + Number(m[2]) : 1_000_000;
+  };
   const layerById = new Map((layers.data ?? []).map((l) => [l.id, l]));
-  const rows: TakeoffRow[] = (items.data ?? []).map((i) => {
+  const rows: TakeoffRow[] = [...(items.data ?? [])]
+    .sort(
+      (a, b) =>
+        codeOrder(SCOPE_BY_CODE.get(a.scope_code)?.bidCode) - codeOrder(SCOPE_BY_CODE.get(b.scope_code)?.bidCode) ||
+        Number(b.derived_quantity ?? 0) - Number(a.derived_quantity ?? 0),
+    )
+    .map((i) => {
     const layer = i.layer_id ? layerById.get(i.layer_id) : undefined;
     return {
       id: i.id,
@@ -70,8 +81,8 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
         </Link>
         <h1 className="mt-2 text-xl font-semibold">Takeoff</h1>
         <p className="mt-0.5 text-sm text-muted-foreground">
-          Quantities measured from the site files on the WGS84 ellipsoid, with duplicates and reference lines
-          caught before they reach the bid.
+          Civil quantities from site files, CAD, plan sets and quantity sheets, or estimated from size, each on its
+          AHC bid sheet line. Duplicates, drawing legends and reference lines are caught before they reach the bid.
         </p>
       </div>
 
@@ -102,7 +113,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
                 {sources.data!.map((s) => (
                   <li key={s.id} className="text-sm">
                     <span className="font-mono text-xs text-muted-foreground">{s.kind.toUpperCase()}</span>{" "}
-                    {prettyLayerName(s.file_name)}
+                    {["kml", "kmz", "geojson", "shapefile"].includes(s.kind) ? prettyLayerName(s.file_name) : s.file_name}
                     <span className="text-muted-foreground">
                       {" "}
                       &middot; {formatDate(s.created_at)}
