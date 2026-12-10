@@ -175,5 +175,30 @@ export function estimateFromSize(input: SizeInputs, rules: SizeRules = DEFAULT_S
   return lines.filter((l) => l.quantity > 0);
 }
 
+/**
+ * The rules in force: the approved defaults with any saved changes laid over them
+ * (takeoff_size_rules, 0098). Anything saved that is not a known rule or not a
+ * non-negative number is ignored, so a bad row can never break an estimate.
+ */
+export function mergeRules(stored: unknown): SizeRules {
+  const out = { ...DEFAULT_SIZE_RULES };
+  if (!stored || typeof stored !== "object") return out;
+  for (const [k, v] of Object.entries(stored as Record<string, unknown>)) {
+    if (!(k in out)) continue;
+    const n = typeof v === "number" ? v : Number(v);
+    if (Number.isFinite(n) && n >= 0) out[k as keyof SizeRules] = n;
+  }
+  return out;
+}
+
+/** Only the rules that differ from the defaults: what gets saved. */
+export function changedRules(rules: SizeRules): Partial<SizeRules> {
+  const out: Partial<SizeRules> = {};
+  for (const k of Object.keys(DEFAULT_SIZE_RULES) as (keyof SizeRules)[]) {
+    if (rules[k] !== DEFAULT_SIZE_RULES[k]) out[k] = rules[k];
+  }
+  return out;
+}
+
 /** The match key a size line uses, so a re-estimate updates it in place. */
 export const SIZE_LAYER = "From size";

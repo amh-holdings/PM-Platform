@@ -6,6 +6,9 @@ import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
 import { createClient } from "@/lib/supabase/server";
 import { formatDate } from "@/lib/format";
 import { takeoffClient } from "@/lib/takeoff-db";
+import { loadSizeRules } from "@/lib/takeoff-rules";
+import { can } from "@/lib/roles";
+import { getEffectiveRole } from "@/lib/roles-server";
 import { Card, Empty } from "../../../_components/fields";
 import { TakeoffTable, type TakeoffRow } from "./takeoff-table";
 import { TakeoffUploader } from "./takeoff-uploader";
@@ -19,7 +22,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
   const { data: opp } = await db.from("bd_opportunities").select("id, name, size_mw_dc").eq("id", params.id).maybeSingle();
   if (!opp) notFound();
 
-  const [items, sources] = await Promise.all([
+  const [items, sources, sizeRules, { effective }] = await Promise.all([
     db
       .from("takeoff_items")
       .select("*")
@@ -27,6 +30,8 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
       .order("is_pay_item", { ascending: false })
       .order("label"),
     db.from("takeoff_sources").select("*").eq("opportunity_id", opp.id).order("created_at", { ascending: false }),
+    loadSizeRules(db),
+    getEffectiveRole(),
   ]);
   const layerIds = Array.from(
     new Set((items.data ?? []).map((i) => i.layer_id).filter((id): id is string => !!id)),
@@ -100,6 +105,9 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
             <SizeEstimateForm
               opportunityId={opp.id}
               mwDc={opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)}
+              rules={sizeRules.rules}
+              edits={sizeRules.edits}
+              canEditRules={can(effective, "editTakeoffRules")}
             />
           </Card>
 

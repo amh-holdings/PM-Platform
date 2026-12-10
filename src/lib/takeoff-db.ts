@@ -68,6 +68,14 @@ export type TakeoffItem = {
   updated_at: string;
 };
 
+export type TakeoffSizeRulesRow = {
+  company_id: string;
+  rules: Json;
+  edits: Json;
+  updated_by: string | null;
+  updated_at: string;
+};
+
 type Optional<E> = { [K in keyof E]?: E[K] };
 type Table<Row, Required extends keyof Row, ReadOnly extends keyof Row = never> = {
   Row: Row;
@@ -84,6 +92,7 @@ export type DatabaseWithTakeoff = Omit<DatabaseWithBd, "public"> & {
       takeoff_sources: Table<TakeoffSource, "opportunity_id" | "kind" | "file_name">;
       takeoff_layers: Table<TakeoffLayer, "source_id" | "name">;
       takeoff_features: Table<TakeoffFeature, "layer_id" | "geojson">;
+      takeoff_size_rules: Table<TakeoffSizeRulesRow, never>;
       takeoff_items: Table<
         TakeoffItem,
         "opportunity_id" | "match_key" | "scope_code" | "label" | "unit",

@@ -14,7 +14,8 @@ import { createClient } from "@/lib/supabase/server";
 import { TAKEOFF_BUCKET, itemMatchKey, planItems, settleScopes } from "@/lib/takeoff";
 import { takeoffClient, type TakeoffClient } from "@/lib/takeoff-db";
 import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
-import { DEFAULT_SIZE_RULES, SIZE_LAYER, estimateFromSize } from "@/lib/takeoff-size";
+import { DEFAULT_SIZE_RULES, RULE_META, SIZE_LAYER, changedRules, estimateFromSize, type SizeRules } from "@/lib/takeoff-size";
+import { loadSizeRules } from "@/lib/takeoff-rules";
 
 export type TakeoffResult =
   | { ok: true; layers: number; added: number; updated: number; warnings: string[] }
@@ -337,15 +338,17 @@ export async function estimateTakeoffFromSize(formData: FormData): Promise<SizeR
     disturbedAcres: num("disturbed_acres"),
   };
 
+  const supabase = createClient();
+  const db = takeoffClient(supabase);
+  const { rules } = await loadSizeRules(db);
+
   let lines;
   try {
-    lines = estimateFromSize(input, DEFAULT_SIZE_RULES);
+    lines = estimateFromSize(input, rules);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Could not estimate." };
   }
 
-  const supabase = createClient();
-  const db = takeoffClient(supabase);
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -387,7 +390,7 @@ export async function estimateTakeoffFromSize(formData: FormData): Promise<SizeR
           method: "from_size",
           formula: l.formula,
           inputs: input,
-          rules: Object.fromEntries(l.rules.map((k) => [k, DEFAULT_SIZE_RULES[k]])),
+          rules: Object.fromEntries(l.rules.map((k) => [k, rules[k]])),
           confidence: "estimate",
         },
       },
@@ -428,4 +431,53 @@ export async function estimateTakeoffFromSize(formData: FormData): Promise<SizeR
 
   paths(opportunityId);
   return { ok: true, added, updated, skipped };
+}
+
+/** Change the estimate-from-size rules every bid uses. Full role only. */
+export async function saveSizeRules(formData: FormData): Promise<{ ok: true; changed: number } | { ok: false; error: string }> {
+  const role = toEffectiveRole(await readDbRole());
+  if (!can(role, "editTakeoffRules")) return { ok: false, error: "Only Full Access can change the size rules." };
+
+  const supabase = createClient();
+  const db = takeoffClient(supabase);
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: profile } = await supabase.from("profiles").select("full_name, email").eq("id", user?.id ?? "").maybeSingle();
+  const who = profile?.full_name || profile?.email || user?.email || "Unknown";
+
+  const current = await loadSizeRules(db);
+  const next = { ...current.rules };
+  for (const k of Object.keys(DEFAULT_SIZE_RULES) as (keyof SizeRules)[]) {
+    const raw = String(formData.get(k) ?? "").replace(/,/g, "").trim();
+    if (raw === "") continue;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) return { ok: false, error: `${RULE_META[k].label}: enter a number of 0 or more.` };
+    next[k] = n;
+  }
+
+  const edits = { ...current.edits };
+  let changed = 0;
+  const at = new Date().toISOString();
+  for (const k of Object.keys(next) as (keyof SizeRules)[]) {
+    if (next[k] === current.rules[k]) continue;
+    changed++;
+    if (next[k] === DEFAULT_SIZE_RULES[k]) delete edits[k];
+    else edits[k] = { by: who, at, was: current.rules[k] };
+  }
+  if (!changed) return { ok: true, changed: 0 };
+
+  const { error } = await db
+    .from("takeoff_size_rules")
+    .upsert({ rules: changedRules(next) as never, edits: edits as never, updated_by: user?.id ?? null }, { onConflict: "company_id" });
+  if (error) {
+    return {
+      ok: false,
+      error: /takeoff_size_rules|schema cache|does not exist/i.test(error.message)
+        ? "Saving rules needs migration 0098_takeoff_size_rules.sql run in Supabase first."
+        : error.message,
+    };
+  }
+  revalidatePath("/bd/opportunities/[id]/takeoff", "page");
+  return { ok: true, changed };
 }

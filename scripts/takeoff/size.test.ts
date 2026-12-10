@@ -53,3 +53,27 @@ describe("estimate from size", () => {
     for (const k of Object.keys(DEFAULT_SIZE_RULES)) expect(!!RULE_META[k as keyof typeof RULE_META]?.source).toBe(true);
   });
 });
+
+import { changedRules, mergeRules } from "@/lib/takeoff-size";
+
+describe("saved rule changes", () => {
+  it("lays saved changes over the approved defaults", () => {
+    const r = mergeRules({ fencedAcPerMwDcTracker: 5.5, roadLfPerMwDc: "400" });
+    expect(r.fencedAcPerMwDcTracker).toBe(5.5);
+    expect(r.roadLfPerMwDc).toBe(400);
+    expect(r.fenceShapeFactor).toBe(DEFAULT_SIZE_RULES.fenceShapeFactor);
+  });
+  it("ignores unknown keys, negatives and junk, so a bad row cannot break an estimate", () => {
+    const r = mergeRules({ nonsense: 3, laydownAc: -1, invPadsPerMwAc: "two" });
+    expect(r).toEqual(DEFAULT_SIZE_RULES);
+    expect(mergeRules(null)).toEqual(DEFAULT_SIZE_RULES);
+  });
+  it("saves only what differs from the defaults", () => {
+    expect(changedRules({ ...DEFAULT_SIZE_RULES, laydownAc: 0.5 })).toEqual({ laydownAc: 0.5 });
+  });
+  it("a changed rule changes the estimate", () => {
+    const fewer = estimateFromSize({ mwDc: 5 }, mergeRules({ fencedAcPerMwDcTracker: 5.5 }));
+    const more = estimateFromSize({ mwDc: 5 });
+    expect((q(fewer, "GRADE") ?? 0) < (q(more, "GRADE") ?? 0)).toBe(true);
+  });
+});

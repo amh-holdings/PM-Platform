@@ -76,10 +76,12 @@ export type Capability =
   | "viewBD" // the BD section: clients, pipeline, bids, follow-ups, dashboard
   | "viewProjects" // the portfolio / project side of the app
   | "transferBdToProject" // turn a won opportunity into a PM project (Phil-only)
+  | "editTakeoffRules" // change the estimate-from-size rules every bid uses (full only)
   | "runRfp"; // the RFP workspace: bid rounds, the bid analyzer, state profiles (Phil-only). Outside every project
 
 const MATRIX: Record<EffectiveRole, Set<Capability>> = {
   full: new Set<Capability>([
+    "editTakeoffRules",
     "viewAllReports",
     "submitFieldReport",
     "reviewPins",
