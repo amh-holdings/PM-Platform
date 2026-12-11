@@ -4,7 +4,6 @@ import {
   BID_AGE_STALE_DAYS,
   BID_AGE_WARN_DAYS,
   CONCENTRATION_FLAG,
-  STATE_TILES,
   bidAgeDays,
   gapToWinner,
   normalizeState,
@@ -45,14 +44,16 @@ import { bdClient } from "@/lib/bd-db";
 import { loadPipeline, oppLite } from "@/lib/bd-load";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { buildUsMap } from "@/lib/us-map";
 import { cn } from "@/lib/utils";
 import {
   PerWattScatter,
   Sparkline,
-  StateTileMap,
+  UsMapView,
   WeeklyTrend,
   type PerWattPoint,
-  type StateTile,
+  type MapPinInfo,
+  type MapStateValue,
 } from "../_components/dashboard-charts";
 import { Card, Empty, TextLink, tdClass, thClass } from "../_components/fields";
 
@@ -62,7 +63,7 @@ const MIN_DECIDED = 5;
 
 // The scoreboard. The to-do lists live on Follow-ups and the detail on Weekly;
 // every count here links to the list behind it.
-export default async function BdDashboardPage({ searchParams }: { searchParams: { year?: string; map?: string } }) {
+export default async function BdDashboardPage({ searchParams }: { searchParams: { year?: string; map?: string; zoom?: string } }) {
   const data = await loadPipeline();
   const { data: historyRows } = await bdClient(createClient())
     .from("bd_stage_history")
@@ -238,22 +239,52 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
   const missingState = data.opps.filter(
     (o) => !normalizeState(o.state) && (mapOpen ? isOpenStage(o.stage) : latest.has(o.id) || isOpenStage(o.stage)),
   );
-  const tiles: StateTile[] = mapped.map((r) => {
-    const v = mapOpen ? r.openDollars : r.bidDollars;
+  const mapValues = new Map<string, MapStateValue>(
+    mapped.map((r) => {
+      const v = mapOpen ? r.openDollars : r.bidDollars;
+      return [
+        r.state as string,
+        {
+          value: v,
+          label: formatCompactUsd(v),
+          tooltip: `${r.state}: ${r.jobs} job${r.jobs === 1 ? "" : "s"}, ${formatCompactUsd(r.bidDollars)} bid, ${formatCompactUsd(
+            r.openDollars,
+          )} open, ${formatCompactUsd(r.wonDollars)} won`,
+          href: `/bd/pipeline?view=${mapOpen ? "open" : "all"}&state=${r.state}`,
+        },
+      ];
+    }),
+  );
+  // Pins: the same jobs the shading counts, placed at their county.
+  const mapJobs = data.opps.filter(
+    (o) => normalizeState(o.state) && (mapOpen ? isOpenStage(o.stage) : latest.has(o.id) || isOpenStage(o.stage)),
+  );
+  const wholeUs = searchParams.zoom === "us";
+  const usMap = buildUsMap({
+    focus: wholeUs ? [] : mapped.map((r) => r.state as string),
+    jobs: mapJobs.map((o) => ({ id: o.id, state: normalizeState(o.state), county: o.county })),
+  });
+  const jobById = new Map(data.opps.map((o) => [o.id, o]));
+  const pins: MapPinInfo[] = usMap.pins.map((p) => {
+    const jobs = p.jobIds.map((id) => jobById.get(id)!).filter(Boolean);
+    const status = jobs.some((o) => isOpenStage(o.stage)) ? "open" : jobs.some((o) => o.stage === "won") ? "won" : "closed";
     return {
-      state: r.state as string,
-      value: v,
-      label: formatCompactUsd(v),
-      tooltip: `${r.state}: ${r.jobs} job${r.jobs === 1 ? "" : "s"}, ${formatCompactUsd(r.bidDollars)} bid, ${formatCompactUsd(
-        r.openDollars,
-      )} open, ${formatCompactUsd(r.wonDollars)} won`,
-      href: `/bd/pipeline?view=${mapOpen ? "open" : "all"}&state=${r.state}`,
+      key: p.key,
+      x: p.x,
+      y: p.y,
+      status,
+      count: jobs.length,
+      tooltip: jobs
+        .map((o) => `${o.name} (${o.county} Co., ${o.state}) - ${STAGE_LABEL[o.stage as BdStage] ?? o.stage}`)
+        .join("\n"),
     };
   });
-  const mapHref = (open: boolean) => {
+  const noCounty = usMap.unplaced.map((id) => jobById.get(id)!).filter(Boolean);
+  const mapHref = (open: boolean, us = wholeUs) => {
     const q = new URLSearchParams();
     if (searchParams.year) q.set("year", searchParams.year);
     if (open) q.set("map", "open");
+    if (us) q.set("zoom", "us");
     const qs = q.toString();
     return `/bd/dashboard${qs ? `?${qs}` : ""}#states`;
   };
@@ -787,10 +818,52 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
           }
         />
         <Card>
-          {tiles.length ? (
-            <StateTileMap tiles={tiles} layout={STATE_TILES} formatValue={formatCompactUsd} />
+          {mapped.length ? (
+            <>
+              <div className="mb-3 flex justify-end">
+                <div className="flex rounded-md border p-0.5 text-xs">
+                  {[
+                    { us: false, label: "Where we bid" },
+                    { us: true, label: "Whole US" },
+                  ].map((z) => (
+                    <Link
+                      key={z.label}
+                      href={mapHref(mapOpen, z.us)}
+                      scroll={false}
+                      className={cn(
+                        "rounded px-2.5 py-1",
+                        wholeUs === z.us ? "bg-foreground text-background" : "text-muted-foreground",
+                      )}
+                    >
+                      {z.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+              <UsMapView
+                width={usMap.width}
+                height={usMap.height}
+                states={usMap.states}
+                values={mapValues}
+                pins={pins}
+                formatValue={formatCompactUsd}
+              />
+            </>
           ) : (
             <Empty>No jobs with a state yet.</Empty>
+          )}
+          {noCounty.length > 0 && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              No pin for {noCounty.length} job{noCounty.length === 1 ? "" : "s"} with no county on file (still counted in
+              the state):{" "}
+              {noCounty.map((o, i) => (
+                <span key={o.id}>
+                  {i > 0 && ", "}
+                  <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                </span>
+              ))}
+              .
+            </p>
           )}
           {missingState.length > 0 && (
             <div className="mt-4 rounded-md bg-muted/60 px-3 py-2 text-sm">

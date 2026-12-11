@@ -258,85 +258,150 @@ function placeLabels(pts: { x: number; y: number; text: string }[]): Placed[] {
 
 // Sequential blue, 4 steps, validated as an ordinal ramp in each mode. Light
 // mode darkens with value; dark mode lightens with value.
-const TILE_BINS = [
-  { fill: "fill-[#84b9f3] dark:fill-[#1b64be]", text: "fill-slate-900 dark:fill-white" },
-  { fill: "fill-[#519ced] dark:fill-[#338ced]", text: "fill-slate-900 dark:fill-white" },
-  { fill: "fill-[#2370cd] dark:fill-[#6aabf1]", text: "fill-white dark:fill-slate-900" },
-  { fill: "fill-[#0f4a96] dark:fill-[#b6d5f8]", text: "fill-white dark:fill-slate-900" },
+const MAP_BINS = [
+  "fill-[#84b9f3] dark:fill-[#1b64be]",
+  "fill-[#519ced] dark:fill-[#338ced]",
+  "fill-[#2370cd] dark:fill-[#6aabf1]",
+  "fill-[#0f4a96] dark:fill-[#b6d5f8]",
+];
+const MAP_LABEL_ON = [
+  "fill-slate-900 dark:fill-white",
+  "fill-slate-900 dark:fill-white",
+  "fill-white dark:fill-slate-900",
+  "fill-white dark:fill-slate-900",
 ];
 
-export type StateTile = { state: string; value: number; label: string; tooltip: string; href: string };
+export type MapStateValue = { value: number; label: string; tooltip: string; href: string };
+export type MapPinInfo = { key: string; x: number; y: number; status: "open" | "won" | "closed"; count: number; tooltip: string };
 
-/** Equal-tile US map. Shade = value in four steps of the largest state. */
-export function StateTileMap({
-  tiles,
-  layout,
+// Small East Coast states whose label would sit on a neighbor: nudge it.
+const LABEL_NUDGE: Record<string, [number, number]> = {
+  DE: [14, 4], MD: [-6, -26], NJ: [12, 0], CT: [6, 8], RI: [10, 6], DC: [10, 10], MA: [12, -4], NH: [6, -6], VT: [-6, -10],
+};
+
+/** Real US map: states shaded by value, one pin per county with jobs. */
+export function UsMapView({
+  width,
+  height,
+  states,
+  values,
+  pins,
   formatValue,
 }: {
-  tiles: StateTile[];
-  layout: Record<string, [number, number]>;
+  width: number;
+  height: number;
+  states: { abbr: string; d: string; labelX: number; labelY: number; inFocus: boolean }[];
+  values: Map<string, MapStateValue>;
+  pins: MapPinInfo[];
   formatValue: (v: number) => string;
 }) {
-  const size = 50;
-  const gap = 4;
-  const step = size + gap;
-  const W = 12 * step - gap;
-  const H = 8 * step - gap;
-  const byState = new Map(tiles.map((t) => [t.state, t]));
-  const max = Math.max(0, ...tiles.map((t) => t.value));
+  const max = Math.max(0, ...Array.from(values.values()).map((v) => v.value));
   const bin = (v: number) => (max > 0 ? Math.min(3, Math.max(0, Math.ceil((v / max) * 4) - 1)) : 0);
   const legend = max > 0 ? [0, 1, 2, 3].map((i) => ({ i, upTo: (max * (i + 1)) / 4 })) : [];
+  const zoomed = states.some((s) => !s.inFocus);
 
   return (
     <div className="space-y-3">
-      <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto h-auto w-full max-w-[680px]" role="img" aria-label="Map of bids by state">
-        {Object.entries(layout).map(([st, [c, r]]) => {
-          const t = byState.get(st);
-          const x = c * step;
-          const y = r * step;
-          if (!t) {
-            return (
-              <g key={st}>
-                <rect x={x} y={y} width={size} height={size} rx={4} className="fill-muted" />
-                <text x={x + size / 2} y={y + size / 2 + 4} textAnchor="middle" className="fill-muted-foreground/70 text-[11px]">
-                  {st}
-                </text>
-              </g>
-            );
-          }
-          const b = TILE_BINS[bin(t.value)];
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="mx-auto h-auto w-full max-w-[900px] overflow-hidden rounded-md bg-muted/30"
+        role="img"
+        aria-label="Map of bids by state"
+      >
+        {states.map((s) => {
+          const v = values.get(s.abbr);
+          if (!v) return <path key={s.abbr} d={s.d} className="fill-muted stroke-card" strokeWidth={1} />;
           return (
-            <a key={st} href={t.href} aria-label={t.tooltip}>
-              <title>{t.tooltip}</title>
-              <rect x={x} y={y} width={size} height={size} rx={4} className={cn(b.fill, "transition-opacity hover:opacity-85")} />
-              <text x={x + size / 2} y={y + 22} textAnchor="middle" className={cn(b.text, "text-[12px] font-semibold")}>
-                {st}
-              </text>
-              <text x={x + size / 2} y={y + 38} textAnchor="middle" className={cn(b.text, "text-[10px]")}>
-                {t.label}
-              </text>
+            <a key={s.abbr} href={v.href} aria-label={v.tooltip}>
+              <title>{v.tooltip}</title>
+              <path d={s.d} className={cn(MAP_BINS[bin(v.value)], "stroke-card transition-opacity hover:opacity-85")} strokeWidth={1} />
             </a>
           );
         })}
+        {states.map((s) => {
+          const v = values.get(s.abbr);
+          // Whole-country view: labels would pile up on the small eastern
+          // states, so hover and the table below carry the numbers.
+          if (!zoomed || s.abbr === "DC") return null;
+          const [nx, ny] = LABEL_NUDGE[s.abbr] ?? [0, 0];
+          if (!v) {
+            return (
+              <text key={s.abbr} x={s.labelX + nx} y={s.labelY + ny + 4} textAnchor="middle" className="pointer-events-none fill-muted-foreground/70 text-[11px]">
+                {s.abbr}
+              </text>
+            );
+          }
+          const on = MAP_LABEL_ON[bin(v.value)];
+          return (
+            <g key={s.abbr} className="pointer-events-none">
+              <text x={s.labelX + nx} y={s.labelY + ny} textAnchor="middle" className={cn(on, "text-[12px] font-semibold")}>
+                {s.abbr}
+              </text>
+              <text x={s.labelX + nx} y={s.labelY + ny + 13} textAnchor="middle" className={cn(on, "text-[10px]")}>
+                {v.label}
+              </text>
+            </g>
+          );
+        })}
+        {pins.map((p) => (
+          <g key={p.key}>
+            <title>{p.tooltip}</title>
+            <circle cx={p.x} cy={p.y} r={12} fill="transparent" />
+            <circle
+              cx={p.x}
+              cy={p.y}
+              r={p.count > 1 ? 7 : 5.5}
+              strokeWidth={2}
+              className={cn(
+                p.status === "open" && "fill-white stroke-slate-900 dark:fill-slate-900 dark:stroke-white",
+                p.status === "won" && "fill-slate-900 stroke-white dark:fill-white dark:stroke-slate-900",
+                p.status === "closed" && "fill-slate-400 stroke-white dark:fill-slate-500 dark:stroke-slate-900",
+              )}
+            />
+            {p.count > 1 && (
+              <text x={p.x} y={p.y + 3} textAnchor="middle" className="pointer-events-none fill-slate-900 text-[9px] font-bold dark:fill-white">
+                {p.count}
+              </text>
+            )}
+          </g>
+        ))}
       </svg>
-      {legend.length > 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground">
-          {legend.map((l) => (
-            <span key={l.i} className="flex items-center gap-1.5">
-              <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden>
-                <rect width={12} height={12} rx={2} className={TILE_BINS[l.i].fill} />
-              </svg>
-              up to {formatValue(l.upTo)}
-            </span>
-          ))}
-          <span className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        {legend.map((l) => (
+          <span key={l.i} className="flex items-center gap-1.5">
             <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden>
-              <rect width={12} height={12} rx={2} className="fill-muted" />
+              <rect width={12} height={12} rx={2} className={MAP_BINS[l.i]} />
             </svg>
-            none
+            up to {formatValue(l.upTo)}
           </span>
-        </div>
-      )}
+        ))}
+        <span className="mx-1 text-border">|</span>
+        {(
+          [
+            ["open", "Open job"],
+            ["won", "Won"],
+            ["closed", "Lost or closed"],
+          ] as const
+        ).map(([k, label]) => (
+          <span key={k} className="flex items-center gap-1.5">
+            <svg viewBox="0 0 14 14" className="h-3.5 w-3.5" aria-hidden>
+              <circle
+                cx={7}
+                cy={7}
+                r={4.5}
+                strokeWidth={2}
+                className={cn(
+                  k === "open" && "fill-white stroke-slate-900 dark:fill-slate-900 dark:stroke-white",
+                  k === "won" && "fill-slate-900 stroke-white dark:fill-white dark:stroke-slate-900",
+                  k === "closed" && "fill-slate-400 stroke-white dark:fill-slate-500 dark:stroke-slate-900",
+                )}
+              />
+            </svg>
+            {label}
+          </span>
+        ))}
+        <span>Pins sit at the job&apos;s county; a number means several jobs there.</span>
+      </div>
     </div>
   );
 }
