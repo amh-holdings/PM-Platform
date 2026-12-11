@@ -223,6 +223,7 @@ export async function removeBidder(oppId: string, bidderId: string): Promise<Res
 const SHEET_NUMBERS = [
   "precon_weeks", "construction_weeks", "closeout_weeks", "insurance_pct", "bond_pct", "contingency_pct",
   "overhead_pct", "profit_pct", "sales_tax_pct", "escalation_pct", "allowances",
+  "state_tax_pct", "prevailing_wage", "risk_escalation",
 ] as const;
 export async function updateSheet(oppId: string, sheetId: string, field: string, value: string): Promise<Result> {
   const denied = await requireBd();

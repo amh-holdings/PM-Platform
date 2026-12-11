@@ -84,13 +84,25 @@ describe("the summary", () => {
   ];
   const r = rollup(sheet, [], prices);
 
-  it("sell = (direct + insurance + contingency + overhead) / (1 - profit - bond)", () => {
+  it("template price build: contingency on base cost, bond and profit a share of sell", () => {
     expect(r.direct).toBe(600000);
     expect(r.insurance).toBe(6000);
-    expect(r.contingency).toBe(30000);
-    expect(r.sell).toBeCloseTo(636000 / 0.9, 6);
-    expect(r.profit).toBeCloseTo(r.sell * 0.08, 6);
     expect(r.bond).toBeCloseTo(r.sell * 0.02, 6);
+    expect(r.base).toBeCloseTo(606000 + r.bond, 6);
+    expect(r.contingency).toBeCloseTo(r.base * 0.05, 6);
+    expect(r.profit).toBeCloseTo(r.sell * 0.08, 6);
+    expect(r.sell).toBeCloseTo((r.base + r.contingency) / 0.92, 6);
+  });
+  it("reproduces the Farmcrest workbook's sell price (Summary B52)", () => {
+    const at = (section: string, amount: number) => ({ section, price: { amount, basis: "", bidCount: 1, low: amount, high: amount, avg: amount, status: "priced" as const } });
+    const fr = rollup(
+      { ...sheet, construction_weeks: 21, precon_weeks: 30, closeout_weeks: 6, contingency_pct: 8, risk_escalation: 298878 },
+      [gcRow({ kind: "facility", monthly_rate: 0, one_time: 367702.0759289176 })],
+      [at("B", 295000), at("C", 1802525.52), at("D", 3144658.6566666667), at("E", 697270.75), at("F", 1044373.08), at("G", 100000)],
+    );
+    expect(fr.bond).toBeCloseTo(188132.6191917913, 4);
+    expect(fr.contingency).toBeCloseTo(641044.4802090665, 4);
+    expect(fr.sell).toBeCloseTo(9406630.959589565, 4);
   });
   it("counts lines with no price yet", () => expect(r.missing).toBe(1));
   it("sales tax applies to equipment only", () => {

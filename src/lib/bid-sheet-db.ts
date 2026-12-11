@@ -23,6 +23,11 @@ export type BidSheet = {
   sales_tax_pct: number | string;
   escalation_pct: number | string;
   allowances: number | string;
+  // 0100
+  state_tax_pct: number | string;
+  prevailing_wage: number | string;
+  risk_escalation: number | string;
+  source_file: string | null;
   notes: string | null;
   created_by: string | null;
   created_at: string;
@@ -46,6 +51,8 @@ export type BidSheetLine = {
   epc_material_amount: number | string | null;
   carry: string | null;
   ahc_estimate: number | string | null;
+  /** 0100: yes / review / no (template "Required?"). */
+  required: string;
   notes: string | null;
   updated_at: string;
 };
@@ -58,6 +65,10 @@ export type BidSheetBidder = {
   name: string;
   status: string;
   sort: number;
+  // 0100
+  contact: string | null;
+  email: string | null;
+  notes: string | null;
   created_at: string;
 };
 

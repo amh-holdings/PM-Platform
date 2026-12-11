@@ -270,6 +270,10 @@ export type SheetLite = Schedule & {
   sales_tax_pct: number | string;
   escalation_pct: number | string;
   allowances: number | string;
+  /** 0100. Optional so a sheet read before the migration still prices. */
+  state_tax_pct?: number | string | null;
+  prevailing_wage?: number | string | null;
+  risk_escalation?: number | string | null;
 };
 
 export type Rollup = {
@@ -277,22 +281,34 @@ export type Rollup = {
   missing: number;
   selfPending: number;
   direct: number;
+  insurance: number;
+  bond: number;
+  prevailingWage: number;
   salesTax: number;
+  stateTax: number;
+  /** Escalation % of direct cost plus the Risk tab's price-risk allowances. */
   escalation: number;
   allowances: number;
-  insurance: number;
+  /** H: insurance + bond + prevailing wage + sales tax + state tax + escalation + allowances. */
+  commercial: number;
+  /** Direct + commercial (template "Base Cost (A to H)"). */
+  base: number;
   contingency: number;
   overhead: number;
-  bond: number;
   profit: number;
   sell: number;
 };
 
 /**
- * Direct cost = A (GC build) + B..G carried lines. Commercial inputs: sales tax on
- * equipment (D), escalation on the direct cost, allowances. Insurance, contingency and
- * overhead are a share of the direct cost; bond and profit are a share of the sell price,
- * as the template's standards say, so sell = cost / (1 - profit - bond).
+ * The template's Summary price build, exactly (RFP Bid Leveling, Summary B38:B52):
+ *   direct     = A (GC build) + B..G carried lines
+ *   H          = insurance (% of direct) + bond + prevailing wage ($) + sales tax (% of D)
+ *                + state contractor tax (% of direct) + escalation (% of direct + Risk tab $)
+ *                + allowances ($)
+ *   base       = direct + H
+ *   contingency, overhead = % of base
+ *   sell       = (base + contingency + overhead) / (1 - profit)
+ * The bond is a share of the sell price, so it is solved for: bond = b * sell.
  */
 export function rollup(sheet: SheetLite, gc: GcRow[], prices: { section: string; price: LinePrice }[]): Rollup {
   const sections = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, G: 0 } as Record<Section, number>;
@@ -305,21 +321,29 @@ export function rollup(sheet: SheetLite, gc: GcRow[], prices: { section: string;
     sections[section as Section] += price.amount ?? 0;
   }
   const direct = Object.values(sections).reduce((s, v) => s + v, 0);
-  const pct = (v: number | string) => n(v) / 100;
-  const salesTax = sections.D * pct(sheet.sales_tax_pct);
-  const escalation = direct * pct(sheet.escalation_pct);
-  const allowances = n(sheet.allowances);
-  // Template standards: insurance is 1% of direct cost; contingency and overhead are on
-  // the direct cost too. Tax, escalation and allowances sit beside it, not under it.
+  const pct = (v: number | string | null | undefined) => n(v) / 100;
   const insurance = direct * pct(sheet.insurance_pct);
-  const contingency = direct * pct(sheet.contingency_pct);
-  const overhead = direct * pct(sheet.overhead_pct);
-  const cost = direct + salesTax + escalation + allowances + insurance + contingency + overhead;
-  const divisor = 1 - pct(sheet.profit_pct) - pct(sheet.bond_pct);
-  const sell = divisor > 0 ? cost / divisor : cost;
+  const prevailingWage = n(sheet.prevailing_wage);
+  const salesTax = sections.D * pct(sheet.sales_tax_pct);
+  const stateTax = direct * pct(sheet.state_tax_pct);
+  const escalation = direct * pct(sheet.escalation_pct) + n(sheet.risk_escalation);
+  const allowances = n(sheet.allowances);
+  const other = prevailingWage + salesTax + stateTax + escalation + allowances;
+  const c = pct(sheet.contingency_pct);
+  const o = pct(sheet.overhead_pct);
+  const p = pct(sheet.profit_pct);
+  const b = pct(sheet.bond_pct);
+  const k = p < 1 ? (1 + c + o) / (1 - p) : 1 + c + o;
+  const bond = b * k < 1 ? (b * (direct + insurance + other) * k) / (1 - b * k) : 0;
+  const commercial = insurance + bond + other;
+  const base = direct + commercial;
+  const contingency = base * c;
+  const overhead = base * o;
+  const full = base + contingency + overhead;
+  const sell = p < 1 ? full / (1 - p) : full;
   return {
-    sections, missing, selfPending, direct, salesTax, escalation, allowances, insurance, contingency, overhead,
-    bond: sell * pct(sheet.bond_pct), profit: sell * pct(sheet.profit_pct), sell,
+    sections, missing, selfPending, direct, insurance, bond, prevailingWage, salesTax, stateTax, escalation, allowances,
+    commercial, base, contingency, overhead, profit: sell - full, sell,
   };
 }
 
@@ -344,7 +368,7 @@ export function breakdown(r: Rollup, dLines: { code: string; amount: number }[])
     { category: "mechanical", label: "E Mechanical", amount: r.sections.E },
     { category: "electrical", label: "F Electrical", amount: r.sections.F },
     { category: "electrical", label: "G Commissioning", amount: r.sections.G },
-    { category: "gc", label: "Sales tax, escalation and allowances", amount: r.salesTax + r.escalation + r.allowances },
+    { category: "gc", label: "Prevailing wage, taxes, escalation and allowances", amount: r.prevailingWage + r.salesTax + r.stateTax + r.escalation + r.allowances },
     { category: "ohp", label: "Contingency, overhead and profit", amount: r.contingency + r.overhead + r.profit },
     { category: "bonds_insurance", label: "Insurance and bond", amount: r.insurance + r.bond },
   ];

@@ -211,6 +211,7 @@ export function BidSheetEditor(props: {
           <td className="px-2 pt-2">
             <span className="font-mono text-xs text-muted-foreground">{l.code}</span>{" "}
             <span className="font-medium">{l.name}</span>
+            {l.required === "review" && <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-950 dark:text-amber-200">Review</span>}
           </td>
           <td className="whitespace-nowrap px-2 pt-2 text-right">
             {l.uom === "LS" ? (
@@ -331,11 +332,11 @@ export function BidSheetEditor(props: {
         <span className="font-medium">{sec === "D" ? "Vendors" : "Bidders"} on {SECTION_NAME[sec]}:</span>
         {secBidders.length === 0 && <span className="text-muted-foreground">none yet</span>}
         {secBidders.map((b) => (
-          <span key={b.id} className="inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-1">
+          <span key={b.id} title={[b.contact, b.email, b.notes].filter(Boolean).join("\n") || undefined} className="inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-1">
             <Cell
               label="Bidder name"
               align="left"
-              className="h-7 w-36"
+              className="h-7 w-52"
               value={b.name}
               onSave={(v) => {
                 setBidders((bs) => bs.map((x) => (x.id === b.id ? { ...x, name: v } : x)));
@@ -569,14 +570,23 @@ export function BidSheetEditor(props: {
           </label>
           {pctField("insurance_pct", "Insurance, % of direct", "Template standard 1%")}
           {pctField("bond_pct", "Bond, % of sell price", "Template standard 2%")}
-          {pctField("contingency_pct", "Contingency, % of direct", "Risk bands: low 3, moderate 5, elevated 8")}
-          {pctField("overhead_pct", "Overhead, % of direct")}
+          {pctField("contingency_pct", "Contingency, % of base cost", "Risk bands: low 3, moderate 5, elevated 8")}
+          {pctField("overhead_pct", "Overhead, % of base cost")}
           {pctField("profit_pct", "Profit margin, % of sell price", "Template standard 8%")}
           {pctField("sales_tax_pct", "Sales tax on equipment (D), %")}
           {pctField("escalation_pct", "Escalation, % of direct")}
+          {pctField("state_tax_pct", "State contractor bond / tax, % of direct")}
+          <label className="grid gap-1 text-xs text-muted-foreground">
+            Risk escalation, $
+            <Cell label="Risk escalation, $" className="w-28" value={show(sheet.risk_escalation)} onLive={(v) => setSheet((s) => ({ ...s, risk_escalation: v }))} onSave={(v) => sheetField("risk_escalation", v)} />
+          </label>
+          <label className="grid gap-1 text-xs text-muted-foreground">
+            Prevailing wage, $
+            <Cell label="Prevailing wage, $" className="w-28" value={show(sheet.prevailing_wage)} onLive={(v) => setSheet((s) => ({ ...s, prevailing_wage: v }))} onSave={(v) => sheetField("prevailing_wage", v)} />
+          </label>
           <label className="grid gap-1 text-xs text-muted-foreground">
             Allowances, $
-            <Cell label="Allowances" className="w-28" value={show(sheet.allowances)} onLive={(v) => setSheet((s) => ({ ...s, allowances: v }))} onSave={(v) => sheetField("allowances", v)} />
+            <Cell label="Allowances, $" className="w-28" value={show(sheet.allowances)} onLive={(v) => setSheet((s) => ({ ...s, allowances: v }))} onSave={(v) => sheetField("allowances", v)} />
           </label>
         </div>
 
@@ -634,13 +644,16 @@ export function BidSheetEditor(props: {
           <tbody>
             {SECTIONS.map((s) => row(`${s.code} · ${s.name}`, r.sections[s.code]))}
             {row("Direct cost", r.direct, true)}
+            {row("Insurance", r.insurance)}
+            {row("Bond", r.bond)}
+            {r.prevailingWage > 0 && row("Prevailing wage", r.prevailingWage)}
             {r.salesTax > 0 && row("Sales tax on equipment", r.salesTax)}
+            {r.stateTax > 0 && row("State contractor bond / tax", r.stateTax)}
             {r.escalation > 0 && row("Escalation", r.escalation)}
             {r.allowances > 0 && row("Allowances", r.allowances)}
-            {row("Insurance", r.insurance)}
+            {row("Base cost", r.base, true)}
             {row("Contingency", r.contingency)}
             {r.overhead > 0 && row("Overhead", r.overhead)}
-            {row("Bond", r.bond)}
             {row("Profit", r.profit)}
             {row("Sell price", r.sell, true)}
             <tr className="border-t"><td className="px-2 py-1.5">$/W DC</td><td className="px-2 py-1.5 text-right tabular-nums">{w == null ? "Add the size on the bid" : `$${w.toFixed(3)}`}</td></tr>
