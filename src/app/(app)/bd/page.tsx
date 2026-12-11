@@ -40,7 +40,13 @@ export default async function FollowUpQueuePage({
   const today = todayIso();
 
   // A user with no owner row has no work of their own, not everything unassigned.
-  const isMine = (ownerId: string | null) => who === "all" || (!!data.me && ownerId === data.me);
+  // The dashboard links here with an owner id ("none" = unassigned).
+  const ownerPick = who !== "all" && who !== "mine" ? who : null;
+  const isMine = (ownerId: string | null) => {
+    if (who === "all") return true;
+    if (ownerPick) return ownerPick === "none" ? !ownerId : ownerId === ownerPick;
+    return !!data.me && ownerId === data.me;
+  };
 
   const open = data.opps.filter((o) => isOpenStage(o.stage) && isMine(o.bd_owner_id));
   // Lead or Bidding: no price in yet. A bid with no date sorts first, because
@@ -80,6 +86,11 @@ export default async function FollowUpQueuePage({
           <h1 className="text-2xl font-semibold">Follow-ups</h1>
           <p className="text-sm text-muted-foreground">
             Every open bid has a next follow-up date. Work this list top to bottom.
+            {ownerPick && (
+              <span className="ml-1 font-medium text-foreground">
+                Showing {ownerPick === "none" ? "unassigned" : data.ownerName.get(ownerPick) ?? "one owner"}&apos;s list.
+              </span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2">

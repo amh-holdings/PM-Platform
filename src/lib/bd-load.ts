@@ -22,7 +22,7 @@ export type PipelineData = {
   lastTouchByOpp: Map<string, string>;
   lastTouchByCompany: Map<string, string>;
   /** Every touch, for the per-owner counts. */
-  touches: { company_id: string; occurred_on: string }[];
+  touches: { company_id: string; occurred_on: string; activity_type: string }[];
   /** The owner the signed-in user is, matched by email. */
   me: string | null;
 };
@@ -49,7 +49,7 @@ export async function loadPipeline(): Promise<PipelineData> {
     db.from("bd_companies").select("*").order("name"),
     db.from("bd_opportunities").select("*").order("updated_at", { ascending: false }),
     db.from("bd_bids").select("*").order("submitted_on", { ascending: false }),
-    db.from("bd_activities").select("company_id, opportunity_id, occurred_on"),
+    db.from("bd_activities").select("company_id, opportunity_id, occurred_on, activity_type"),
     loadBdOwners(supabase),
   ]);
 

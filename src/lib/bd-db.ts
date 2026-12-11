@@ -41,6 +41,10 @@ export type BdOwner = {
   email: string | null;
   created_at: string;
   updated_at: string;
+  // 0101: weekly goals; null or absent (before 0101) means the default
+  weekly_touch_goal?: number | null;
+  weekly_meeting_goal?: number | null;
+  weekly_qual_goal?: number | null;
 };
 
 export function ownerLabel(ownerId: string | null, ownerName: Map<string, string>): string {

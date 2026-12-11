@@ -127,14 +127,42 @@ export async function addOwner(_p: BdFormState, fd: FormData): Promise<BdFormSta
   return saved();
 }
 
+/** Weekly goals from the owner form; blank means "use the default". */
+function goalFields(fd: FormData): Record<string, number | null> | { error: string } {
+  const out: Record<string, number | null> = {};
+  for (const key of ["weekly_touch_goal", "weekly_meeting_goal", "weekly_qual_goal"]) {
+    if (!fd.has(key)) continue;
+    const raw = str(fd, key);
+    if (!raw) {
+      out[key] = null;
+      continue;
+    }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0) return { error: "Goals are whole numbers, 0 or more. Leave blank for the default." };
+    out[key] = n;
+  }
+  return out;
+}
+
 export async function updateOwner(ownerId: string, _p: BdFormState, fd: FormData): Promise<BdFormState> {
   const denied = await requireBd();
   if (denied) return { error: denied };
   const fields = ownerFields(fd);
   if ("error" in fields) return fields;
-  const { error } = await bdClient(createClient()).from("bd_owners").update(fields).eq("id", ownerId);
-  if (error) return { error: ownerSaveError(error.message) };
+  const goals = goalFields(fd);
+  if ("error" in goals) return { error: goals.error as string };
+  const { error } = await bdClient(createClient())
+    .from("bd_owners")
+    .update({ ...fields, ...goals })
+    .eq("id", ownerId);
+  if (error) {
+    if (error.message.includes("weekly_")) {
+      return { error: "Weekly goals need migration 0101 applied first. Clear the goal boxes to save the rest." };
+    }
+    return { error: ownerSaveError(error.message) };
+  }
   bump("/bd/owners");
+  bump("/bd/dashboard");
   return saved();
 }
 

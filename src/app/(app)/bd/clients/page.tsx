@@ -27,7 +27,7 @@ const TIERS = [
 export default async function ClientsPage({
   searchParams,
 }: {
-  searchParams: { tier?: string; owner?: string; q?: string };
+  searchParams: { tier?: string; owner?: string; q?: string; due?: string; stage?: string };
 }) {
   const data = await loadPipeline();
   const today = todayIso();
@@ -35,6 +35,9 @@ export default async function ClientsPage({
   const search = (searchParams.q ?? "").trim();
   const needle = search.toLowerCase();
   const ownerFilter = searchParams.owner ?? "all";
+  // From the dashboard: overdue or due-this-week accounts, or one stage.
+  const due = searchParams.due === "overdue" || searchParams.due === "week" ? searchParams.due : null;
+  const stageFilter = searchParams.stage ?? null;
 
   const all = data.companies.map((c) => ({
     c,
@@ -46,6 +49,13 @@ export default async function ClientsPage({
   const rows = all
     .filter((r) => tier === "all" || r.c.tier === tier)
     .filter((r) => ownerFilter === "all" || r.owner === ownerFilter)
+    .filter((r) => !stageFilter || r.c.relationship_stage === stageFilter)
+    .filter((r) => {
+      if (!due) return true;
+      const d = r.c.next_touch_date;
+      if (!isPursued(r.c.relationship_stage) || !d) return false;
+      return due === "overdue" ? d < today : d >= today && daysBetween(today, d) <= 7;
+    })
     .filter(
       (r) =>
         !needle ||
@@ -63,7 +73,14 @@ export default async function ClientsPage({
   ).length;
 
   const href = (t: string, o: string) =>
-    `/bd/clients?tier=${t}&owner=${encodeURIComponent(o)}${search ? `&q=${encodeURIComponent(search)}` : ""}`;
+    `/bd/clients?tier=${t}&owner=${encodeURIComponent(o)}${search ? `&q=${encodeURIComponent(search)}` : ""}${
+      due ? `&due=${due}` : ""
+    }${stageFilter ? `&stage=${stageFilter}` : ""}`;
+  const filterNote = [
+    due === "overdue" && "past their touch date",
+    due === "week" && "due in the next 7 days",
+    stageFilter && `at ${ACCOUNT_STAGE_LABEL[stageFilter as AccountStage] ?? stageFilter}`,
+  ].filter(Boolean);
 
   return (
     <div className="space-y-6">
@@ -73,12 +90,21 @@ export default async function ClientsPage({
           <p className="text-sm text-muted-foreground">
             {rows.length} {rows.length === 1 ? "account" : "accounts"}
             {overdue > 0 && <span className="text-destructive">, {overdue} overdue</span>}
+            {filterNote.length > 0 && (
+              <>
+                {" "}
+                - {filterNote.join(", ")}.{" "}
+                <TextLink href={`/bd/clients?tier=${tier}&owner=${encodeURIComponent(ownerFilter)}`}>Clear</TextLink>
+              </>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <form action="/bd/clients">
             <input type="hidden" name="tier" value={tier} />
             <input type="hidden" name="owner" value={ownerFilter} />
+            {due && <input type="hidden" name="due" value={due} />}
+            {stageFilter && <input type="hidden" name="stage" value={stageFilter} />}
             <Input
               name="q"
               type="search"

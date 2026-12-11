@@ -430,3 +430,77 @@ export function formatCompactUsd(v: number | null): string {
   if (abs >= 1_000) return `$${Math.round(v / 1_000)}K`;
   return `$${Math.round(v)}`;
 }
+
+// ------------------------------------------------------- dashboard math ----
+
+/** Weekly goals when an owner has none set (or before migration 0101). */
+export const DEFAULT_WEEKLY_GOALS = { touches: 15, meetings: 2, quals: 1 } as const;
+export type WeeklyGoals = { touches: number; meetings: number; quals: number };
+
+export function goalsFor(owner: {
+  weekly_touch_goal?: number | null;
+  weekly_meeting_goal?: number | null;
+  weekly_qual_goal?: number | null;
+}): WeeklyGoals {
+  return {
+    touches: owner.weekly_touch_goal ?? DEFAULT_WEEKLY_GOALS.touches,
+    meetings: owner.weekly_meeting_goal ?? DEFAULT_WEEKLY_GOALS.meetings,
+    quals: owner.weekly_qual_goal ?? DEFAULT_WEEKLY_GOALS.quals,
+  };
+}
+
+/** A touch that counts as a meeting: a sit-down or a site visit. */
+export function isMeetingActivity(type: string | null | undefined): boolean {
+  return type === "meeting" || type === "site_visit";
+}
+
+/** The Mondays of the last `n` weeks, oldest first, ending with this week's. */
+export function lastWeekStarts(today: string, n: number): string[] {
+  const thisWeek = mondayOf(today);
+  return Array.from({ length: n }, (_, i) => addDays(thisWeek, -7 * (n - 1 - i)));
+}
+
+/** How many dates fall in each week (weeks are Mondays, oldest first). */
+export function countByWeek(dates: string[], weeks: string[]): number[] {
+  const index = new Map(weeks.map((w, i) => [w, i]));
+  const counts = weeks.map(() => 0);
+  for (const d of dates) {
+    const i = index.get(mondayOf(d.slice(0, 10)));
+    if (i !== undefined) counts[i] += 1;
+  }
+  return counts;
+}
+
+/** First day of the month `offset` months from the month holding `iso`. */
+export function monthStart(iso: string, offset = 0): string {
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7)) - 1 + offset;
+  const d = new Date(Date.UTC(y, m, 1));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Client stage moves into each account stage between two dates (inclusive
+ * start, exclusive end). Bid stage changes (opportunity_id set) are left out.
+ */
+export function accountMovesInto(
+  history: { opportunity_id: string | null; to_stage: string; changed_at: string }[],
+  start: string,
+  end: string,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const h of history) {
+    if (h.opportunity_id) continue;
+    const d = h.changed_at.slice(0, 10);
+    if (d < start || d >= end) continue;
+    out.set(h.to_stage, (out.get(h.to_stage) ?? 0) + 1);
+  }
+  return out;
+}
+
+/** Date falls within the next `days` days, today included. */
+export function withinNextDays(date: string | null | undefined, today: string, days: number): boolean {
+  if (!date) return false;
+  const d = daysBetween(today, date);
+  return d >= 0 && d <= days;
+}

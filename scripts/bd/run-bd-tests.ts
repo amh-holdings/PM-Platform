@@ -5,6 +5,13 @@
  */
 
 import {
+  accountMovesInto,
+  countByWeek,
+  goalsFor,
+  isMeetingActivity,
+  lastWeekStarts,
+  monthStart,
+  withinNextDays,
   accountStageAfterBid,
   addDays,
   costAdjustments,
@@ -148,6 +155,31 @@ eq("form lines plus adjustments land on the targets", rollUpCostLines([
   { category: "ohp", amount: 10 },
   ...adjusted,
 ]).total, 230.5);
+
+console.log("\nDashboard");
+eq("last 3 week starts end on this Monday", lastWeekStarts("2026-12-11", 3), ["2026-11-23", "2026-11-30", "2026-12-07"]);
+eq(
+  "touches land in their Monday's week, out-of-range ignored",
+  countByWeek(["2026-12-07", "2026-12-13", "2026-12-01", "2026-10-01"], lastWeekStarts("2026-12-11", 2)),
+  [1, 2],
+);
+eq("goals default when unset", goalsFor({ weekly_touch_goal: 20 }), { touches: 20, meetings: 2, quals: 1 });
+eq("a zero goal is kept, not defaulted", goalsFor({ weekly_qual_goal: 0 }).quals, 0);
+eq("site visits count as meetings", [isMeetingActivity("site_visit"), isMeetingActivity("call")], [true, false]);
+eq("month start rolls across the year", [monthStart("2026-12-11"), monthStart("2026-01-15", -1), monthStart("2026-12-11", 1)], ["2026-12-01", "2025-12-01", "2027-01-01"]);
+const hist = [
+  { opportunity_id: null, to_stage: "meeting_held", changed_at: "2026-12-02T15:00:00Z" },
+  { opportunity_id: null, to_stage: "meeting_held", changed_at: "2026-11-30T15:00:00Z" },
+  { opportunity_id: "o1", to_stage: "won", changed_at: "2026-12-03T15:00:00Z" },
+];
+eq("account moves count client stages in range only", Array.from(accountMovesInto(hist, "2026-12-01", "2027-01-01")), [["meeting_held", 1]]);
+eq("next 30 days includes today and day 30, not past or day 31", [
+  withinNextDays("2026-12-11", "2026-12-11", 30),
+  withinNextDays("2027-01-10", "2026-12-11", 30),
+  withinNextDays("2027-01-11", "2026-12-11", 30),
+  withinNextDays("2026-12-10", "2026-12-11", 30),
+  withinNextDays(null, "2026-12-11", 30),
+], [true, true, false, false, false]);
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
