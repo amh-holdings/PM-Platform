@@ -271,6 +271,7 @@ export type OppLite = {
   expected_decision_date: string | null;
   outcome_date: string | null;
   loss_reason: string | null;
+  state?: string | null;
 };
 
 /** Latest revision per opportunity: by submitted date, then entry time. */
@@ -503,4 +504,128 @@ export function withinNextDays(date: string | null | undefined, today: string, d
   if (!date) return false;
   const d = daysBetween(today, date);
   return d >= 0 && d <= days;
+}
+
+// ------------------------------------------------- markets and pricing ----
+
+/**
+ * US tile grid: [column, row] per state on a 12 x 8 grid. Equal tiles, so a
+ * small state like DE is as easy to read and click as TX.
+ */
+export const STATE_TILES: Record<string, [number, number]> = {
+  AK: [0, 0], ME: [11, 0],
+  VT: [10, 1], NH: [11, 1],
+  WA: [1, 2], ID: [2, 2], MT: [3, 2], ND: [4, 2], MN: [5, 2], IL: [6, 2], WI: [7, 2], MI: [8, 2], NY: [9, 2], RI: [10, 2], MA: [11, 2],
+  OR: [1, 3], NV: [2, 3], WY: [3, 3], SD: [4, 3], IA: [5, 3], IN: [6, 3], OH: [7, 3], PA: [8, 3], NJ: [9, 3], CT: [10, 3],
+  CA: [1, 4], UT: [2, 4], CO: [3, 4], NE: [4, 4], MO: [5, 4], KY: [6, 4], WV: [7, 4], VA: [8, 4], MD: [9, 4], DE: [10, 4],
+  AZ: [2, 5], NM: [3, 5], KS: [4, 5], AR: [5, 5], TN: [6, 5], NC: [7, 5], SC: [8, 5], DC: [9, 5],
+  OK: [4, 6], LA: [5, 6], MS: [6, 6], AL: [7, 6], GA: [8, 6],
+  HI: [0, 7], TX: [4, 7], FL: [9, 7],
+};
+
+export function normalizeState(s: string | null | undefined): string | null {
+  const v = (s ?? "").trim().toUpperCase();
+  return v && v in STATE_TILES ? v : null;
+}
+
+function median(nums: number[]): number | null {
+  if (!nums.length) return null;
+  const a = [...nums].sort((x, y) => x - y);
+  const m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+export type StateRow = {
+  state: string | null;
+  jobs: number;
+  open: number;
+  mw: number;
+  bidDollars: number;
+  openDollars: number;
+  wonDollars: number;
+  won: number;
+  lost: number;
+  /** Median $/W over the state's most common equipment basis. */
+  perWatt: number | null;
+  perWattBasis: string | null;
+};
+
+/**
+ * Jobs by state. A job counts once it has a bid or is still open; no-bids and
+ * dead leads that never got a price stay out. Dollars use each job's latest bid.
+ */
+export function stateRollup(
+  opps: OppLite[],
+  latest: Map<string, BidLite>,
+  openOnly = false,
+): StateRow[] {
+  const rows = new Map<string, StateRow & { pw: Map<string, number[]> }>();
+  for (const o of opps) {
+    const bid = latest.get(o.id);
+    const open = isOpenStage(o.stage);
+    if (openOnly ? !open : !bid && !open) continue;
+    const key = normalizeState(o.state) ?? "";
+    const r =
+      rows.get(key) ??
+      { state: key || null, jobs: 0, open: 0, mw: 0, bidDollars: 0, openDollars: 0, wonDollars: 0, won: 0, lost: 0, perWatt: null, perWattBasis: null, pw: new Map() };
+    r.jobs += 1;
+    r.mw += o.size_mw_dc ?? 0;
+    if (bid) r.bidDollars += bid.price;
+    if (open) {
+      r.open += 1;
+      r.openDollars += opportunityValue(o, bid) ?? 0;
+    }
+    if (o.stage === "won") {
+      r.won += 1;
+      r.wonDollars += bid?.price ?? 0;
+    }
+    if (o.stage === "lost") r.lost += 1;
+    const w = bid ? dollarsPerWatt(bid.price, o.size_mw_dc) : null;
+    if (bid && w !== null) r.pw.set(bid.equipment_basis, [...(r.pw.get(bid.equipment_basis) ?? []), w]);
+    rows.set(key, r);
+  }
+  return Array.from(rows.values())
+    .map(({ pw, ...r }) => {
+      const top = Array.from(pw.entries()).sort((a, b) => b[1].length - a[1].length)[0];
+      return { ...r, perWatt: top ? median(top[1]) : null, perWattBasis: top ? top[0] : null };
+    })
+    .sort((a, b) => (a.state === null ? 1 : 0) - (b.state === null ? 1 : 0) || b.bidDollars - a.bidDollars || b.jobs - a.jobs);
+}
+
+/** Days a submitted or shortlisted job has waited since its latest bid. */
+export function bidAgeDays(opp: OppLite, latest: BidLite | undefined, today: string): number | null {
+  if (opp.stage !== "submitted" && opp.stage !== "shortlist") return null;
+  if (!latest) return null;
+  return daysBetween(latest.submitted_on, today);
+}
+
+export const BID_AGE_WARN_DAYS = 60;
+export const BID_AGE_STALE_DAYS = 90;
+
+/** Share of the open pipeline by client, largest first. */
+export function pipelineByClient(
+  opps: OppLite[],
+  latest: Map<string, BidLite>,
+): { companyId: string; value: number; share: number; jobs: number }[] {
+  const by = new Map<string, { value: number; jobs: number }>();
+  let total = 0;
+  for (const o of opps) {
+    if (!isOpenStage(o.stage)) continue;
+    const v = opportunityValue(o, latest.get(o.id)) ?? 0;
+    total += v;
+    const cur = by.get(o.company_id) ?? { value: 0, jobs: 0 };
+    by.set(o.company_id, { value: cur.value + v, jobs: cur.jobs + 1 });
+  }
+  return Array.from(by.entries())
+    .map(([companyId, r]) => ({ companyId, ...r, share: total ? r.value / total : 0 }))
+    .sort((a, b) => b.value - a.value);
+}
+
+/** One client above this share of the open pipeline is flagged. */
+export const CONCENTRATION_FLAG = 0.4;
+
+/** How far our bid sat above (+) or below (-) the winning price, as a fraction. */
+export function gapToWinner(ourPrice: number | null | undefined, winningPrice: number | null | undefined): number | null {
+  if (!ourPrice || !winningPrice) return null;
+  return (ourPrice - winningPrice) / winningPrice;
 }

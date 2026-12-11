@@ -94,5 +94,6 @@ export function oppLite(o: BdOpportunity) {
     expected_decision_date: o.expected_decision_date,
     outcome_date: o.outcome_date,
     loss_reason: o.loss_reason,
+    state: o.state,
   };
 }

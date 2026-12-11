@@ -1,6 +1,15 @@
 import Link from "next/link";
 
 import {
+  BID_AGE_STALE_DAYS,
+  BID_AGE_WARN_DAYS,
+  CONCENTRATION_FLAG,
+  STATE_TILES,
+  bidAgeDays,
+  gapToWinner,
+  normalizeState,
+  pipelineByClient,
+  stateRollup,
   ACCOUNT_STAGES,
   ACCOUNT_STAGE_LABEL,
   EQUIPMENT_LABEL,
@@ -37,7 +46,14 @@ import { loadPipeline, oppLite } from "@/lib/bd-load";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
-import { PerWattScatter, Sparkline, WeeklyTrend, type PerWattPoint } from "../_components/dashboard-charts";
+import {
+  PerWattScatter,
+  Sparkline,
+  StateTileMap,
+  WeeklyTrend,
+  type PerWattPoint,
+  type StateTile,
+} from "../_components/dashboard-charts";
 import { Card, Empty, TextLink, tdClass, thClass } from "../_components/fields";
 
 const WEEKS = 12;
@@ -46,7 +62,7 @@ const MIN_DECIDED = 5;
 
 // The scoreboard. The to-do lists live on Follow-ups and the detail on Weekly;
 // every count here links to the list behind it.
-export default async function BdDashboardPage({ searchParams }: { searchParams: { year?: string } }) {
+export default async function BdDashboardPage({ searchParams }: { searchParams: { year?: string; map?: string } }) {
   const data = await loadPipeline();
   const { data: historyRows } = await bdClient(createClient())
     .from("bd_stage_history")
@@ -194,6 +210,53 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
     }))
     .filter((r) => r.wr.won + r.wr.lost > 0 || r.bids > 0)
     .sort((a, b) => b.wr.wonDollars - a.wr.wonDollars || b.bids - a.bids);
+
+  // Pricing and risk on the open book.
+  const aging = data.opps
+    .map((o) => ({ o, days: bidAgeDays(oppLite(o), latest.get(o.id), today), price: latest.get(o.id)?.price ?? null }))
+    .filter((r): r is { o: (typeof data.opps)[number]; days: number; price: number | null } => r.days !== null)
+    .sort((a, b) => b.days - a.days);
+  const concentration = pipelineByClient(lites, latest);
+  const concTop = concentration.slice(0, 5);
+  const concRest = concentration.slice(5).reduce((s, c) => s + c.share, 0);
+  const lossesInYear = data.opps
+    .filter((o) => o.stage === "lost" && inYear(o.outcome_date))
+    .map((o) => {
+      const ours = latest.get(o.id)?.price ?? null;
+      const theirs = o.winning_price === null ? null : Number(o.winning_price);
+      return { o, ours, theirs, gap: gapToWinner(ours, theirs) };
+    })
+    .sort((a, b) => (b.o.outcome_date ?? "").localeCompare(a.o.outcome_date ?? ""));
+  const gaps = lossesInYear.map((l) => l.gap).filter((g): g is number => g !== null);
+  const avgGap = gaps.length ? gaps.reduce((s, g) => s + g, 0) / gaps.length : null;
+
+  // ---------------------------------------------------------------- states ----
+  // All time: a map of where AHC works should not empty out in January.
+  const mapOpen = searchParams.map === "open";
+  const states = stateRollup(lites, latest, mapOpen);
+  const mapped = states.filter((r) => r.state);
+  const missingState = data.opps.filter(
+    (o) => !normalizeState(o.state) && (mapOpen ? isOpenStage(o.stage) : latest.has(o.id) || isOpenStage(o.stage)),
+  );
+  const tiles: StateTile[] = mapped.map((r) => {
+    const v = mapOpen ? r.openDollars : r.bidDollars;
+    return {
+      state: r.state as string,
+      value: v,
+      label: formatCompactUsd(v),
+      tooltip: `${r.state}: ${r.jobs} job${r.jobs === 1 ? "" : "s"}, ${formatCompactUsd(r.bidDollars)} bid, ${formatCompactUsd(
+        r.openDollars,
+      )} open, ${formatCompactUsd(r.wonDollars)} won`,
+      href: `/bd/pipeline?view=${mapOpen ? "open" : "all"}&state=${r.state}`,
+    };
+  });
+  const mapHref = (open: boolean) => {
+    const q = new URLSearchParams();
+    if (searchParams.year) q.set("year", searchParams.year);
+    if (open) q.set("map", "open");
+    const qs = q.toString();
+    return `/bd/dashboard${qs ? `?${qs}` : ""}#states`;
+  };
 
   const periodLabel = year === "all" ? "all time" : year;
   const smallSample = nDecided < MIN_DECIDED;
@@ -564,6 +627,246 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
             </Card>
           </div>
         </div>
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card title="Bid aging">
+            {aging.length ? (
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className={thClass}>Job</th>
+                    <th className={cn(thClass, "text-right")}>Bid</th>
+                    <th className={cn(thClass, "text-right")}>Waiting</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aging.map(({ o, days, price }) => (
+                    <tr key={o.id} className="border-b last:border-0">
+                      <td className={tdClass}>
+                        <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                        <div className="text-xs text-muted-foreground">{data.companyName.get(o.company_id)}</div>
+                      </td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>{formatCompactUsd(price)}</td>
+                      <td
+                        className={cn(
+                          tdClass,
+                          "whitespace-nowrap text-right tabular-nums",
+                          days >= BID_AGE_STALE_DAYS
+                            ? "font-semibold text-destructive"
+                            : days >= BID_AGE_WARN_DAYS && "font-medium text-amber-700 dark:text-amber-300",
+                        )}
+                      >
+                        {days}d
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty>No bids waiting on a decision.</Empty>
+            )}
+            <p className="mt-3 text-xs text-muted-foreground">
+              Days since the latest bid on each submitted or shortlisted job. Amber at {BID_AGE_WARN_DAYS}, red at{" "}
+              {BID_AGE_STALE_DAYS}: chase it, or record the outcome.
+            </p>
+          </Card>
+
+          <Card title="Open pipeline by client">
+            {concTop.length ? (
+              <>
+                {concTop[0].share > CONCENTRATION_FLAG && (
+                  <div className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                    {data.companyName.get(concTop[0].companyId)} is {formatPct(concTop[0].share)} of the open pipeline.
+                  </div>
+                )}
+                <ul className="space-y-2 text-sm">
+                  {concTop.map((c) => (
+                    <li key={c.companyId} className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-3">
+                      <TextLink href={`/bd/clients/${c.companyId}`}>
+                        <span className="block truncate">{data.companyName.get(c.companyId)}</span>
+                      </TextLink>
+                      <span className="h-2 rounded-full bg-muted" title={`${formatCompactUsd(c.value)}, ${c.jobs} job${c.jobs === 1 ? "" : "s"}`}>
+                        <span className="block h-2 rounded-full bg-foreground/70" style={{ width: `${c.share * 100}%` }} />
+                      </span>
+                      <span className="text-right tabular-nums">{formatPct(c.share)}</span>
+                    </li>
+                  ))}
+                  {concRest > 0 && (
+                    <li className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-3 text-muted-foreground">
+                      <span>Everyone else</span>
+                      <span className="h-2 rounded-full bg-muted">
+                        <span className="block h-2 rounded-full bg-foreground/40" style={{ width: `${concRest * 100}%` }} />
+                      </span>
+                      <span className="text-right tabular-nums">{formatPct(concRest)}</span>
+                    </li>
+                  )}
+                </ul>
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Share of open pipeline dollars, as of today. Flagged when one client is over{" "}
+                  {formatPct(CONCENTRATION_FLAG)}.
+                </p>
+              </>
+            ) : (
+              <Empty>No open pipeline.</Empty>
+            )}
+          </Card>
+
+          <Card title={`Who beat us (${periodLabel})`}>
+            {lossesInYear.length ? (
+              <>
+                {avgGap !== null && (
+                  <div className="mb-3 text-sm">
+                    On average we were{" "}
+                    <span className="font-semibold">
+                      {formatPct(Math.abs(avgGap))} {avgGap >= 0 ? "above" : "below"}
+                    </span>{" "}
+                    the winner ({gaps.length} with a known price).
+                  </div>
+                )}
+                <ul className="space-y-3 text-sm">
+                  {lossesInYear.map(({ o, ours, theirs, gap }) => (
+                    <li key={o.id} className="border-b pb-2 last:border-0 last:pb-0">
+                      <div className="flex justify-between gap-2">
+                        <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                        {gap !== null && (
+                          <span className="tabular-nums font-medium">
+                            {gap >= 0 ? "+" : "-"}
+                            {formatPct(Math.abs(gap))}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {o.winner ? `Lost to ${o.winner}` : "Winner unknown"}
+                        {theirs !== null && ` at ${formatCompactUsd(theirs)}`}
+                        {ours !== null && `, we bid ${formatCompactUsd(ours)}`}
+                        {(!o.winner || theirs === null) && (
+                          <>
+                            {" - "}
+                            <TextLink href={`/bd/opportunities/${o.id}#outcome`}>add it</TextLink>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <Empty>No losses in this period.</Empty>
+            )}
+          </Card>
+        </div>
+      </section>
+
+      {/* --------------------------------------------------------- states */}
+      <section id="states" className="scroll-mt-6 space-y-3">
+        <SectionHead
+          title="Where we bid"
+          sub={
+            mapOpen
+              ? "Open jobs only, shaded by open pipeline dollars. All time."
+              : "Every job that got a price or is still open, shaded by dollars bid. All time."
+          }
+          action={
+            <div className="flex rounded-md border p-0.5 text-sm">
+              {[
+                { open: false, label: "All bids" },
+                { open: true, label: "Open only" },
+              ].map((o) => (
+                <Link
+                  key={o.label}
+                  href={mapHref(o.open)}
+                  scroll={false}
+                  className={cn(
+                    "rounded px-3 py-1",
+                    mapOpen === o.open ? "bg-foreground text-background" : "text-muted-foreground",
+                  )}
+                >
+                  {o.label}
+                </Link>
+              ))}
+            </div>
+          }
+        />
+        <Card>
+          {tiles.length ? (
+            <StateTileMap tiles={tiles} layout={STATE_TILES} formatValue={formatCompactUsd} />
+          ) : (
+            <Empty>No jobs with a state yet.</Empty>
+          )}
+          {missingState.length > 0 && (
+            <div className="mt-4 rounded-md bg-muted/60 px-3 py-2 text-sm">
+              <span className="font-medium">
+                {missingState.length} {missingState.length === 1 ? "job has" : "jobs have"} no state and {missingState.length === 1 ? "is" : "are"} not on the map:
+              </span>{" "}
+              {missingState.map((o, i) => (
+                <span key={o.id}>
+                  {i > 0 && ", "}
+                  <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                </span>
+              ))}
+              .
+            </div>
+          )}
+        </Card>
+        {mapped.length > 0 && (
+          <Card>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className={thClass}>State</th>
+                    <th className={cn(thClass, "text-right")}>Jobs</th>
+                    <th className={cn(thClass, "text-right")}>MW DC</th>
+                    <th className={cn(thClass, "text-right")}>$ bid</th>
+                    <th className={cn(thClass, "text-right")}>Open $</th>
+                    <th className={cn(thClass, "text-right")}>Won $</th>
+                    <th className={cn(thClass, "text-right")}>Won / Lost</th>
+                    <th className={cn(thClass, "text-right")}>Median $/W</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {states.map((r) => (
+                    <tr key={r.state ?? "none"} className={cn("border-b last:border-0", !r.state && "text-muted-foreground")}>
+                      <td className={tdClass}>
+                        {r.state ? (
+                          <TextLink href={`/bd/pipeline?view=${mapOpen ? "open" : "all"}&state=${r.state}`}>{r.state}</TextLink>
+                        ) : (
+                          "No state"
+                        )}
+                      </td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>
+                        {r.jobs}
+                        {r.open > 0 && !mapOpen && <span className="text-xs text-muted-foreground"> ({r.open} open)</span>}
+                      </td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.mw ? r.mw.toFixed(1) : "-"}</td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.bidDollars ? formatCompactUsd(r.bidDollars) : "-"}</td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.openDollars ? formatCompactUsd(r.openDollars) : "-"}</td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.wonDollars ? formatCompactUsd(r.wonDollars) : "-"}</td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>
+                        {r.won} / {r.lost}
+                      </td>
+                      <td className={cn(tdClass, "whitespace-nowrap text-right tabular-nums")}>
+                        {r.perWatt === null ? (
+                          "-"
+                        ) : (
+                          <>
+                            {formatPerWatt(r.perWatt)}
+                            <span className="ml-1 text-xs text-muted-foreground">
+                              {EQUIPMENT_LABEL[r.perWattBasis as keyof typeof EQUIPMENT_LABEL] ?? r.perWattBasis}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Dollars use each job&apos;s latest bid. Median $/W is taken over the state&apos;s most common equipment
+              basis, so Partial and full EPC prices are never mixed.
+            </p>
+          </Card>
+        )}
       </section>
 
       {/* ------------------------------------------------------ by client */}

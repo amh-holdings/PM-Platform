@@ -45,6 +45,7 @@ import {
   recordOutcome,
   updateBid,
   updateBreakdown,
+  updateLossDetails,
   updateOpportunity,
 } from "../../actions";
 import { ActionForm } from "../../_components/action-form";
@@ -481,6 +482,39 @@ export default async function OpportunityPage({
             )}
             {opp.outcome_notes && <Item label="Notes" value={opp.outcome_notes} wide />}
           </dl>
+        )}
+        {opp.stage === "lost" && (
+          <details className="mt-4 border-t pt-3" open={!opp.winner}>
+            <summary className="cursor-pointer text-sm font-medium">
+              {opp.winner ? "Edit loss details" : "Add who won and their price"}
+            </summary>
+            <ActionForm action={updateLossDetails.bind(null, opp.id)} submitLabel="Save loss details" className="mt-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label="Loss reason" htmlFor="ld_loss_reason" required>
+                  <Select
+                    id="ld_loss_reason"
+                    name="loss_reason"
+                    required
+                    defaultValue={opp.loss_reason ?? "unknown"}
+                    options={LOSS_REASONS.map((r) => ({ value: r, label: LOSS_REASON_LABEL[r] }))}
+                  />
+                </Field>
+                <Field label="Who won" htmlFor="ld_winner">
+                  <Input id="ld_winner" name="winner" defaultValue={opp.winner ?? ""} />
+                </Field>
+                <Field label="Winning price" htmlFor="ld_winning_price">
+                  <MoneyInput
+                    id="ld_winning_price"
+                    name="winning_price"
+                    defaultValue={opp.winning_price !== null ? String(opp.winning_price) : ""}
+                  />
+                </Field>
+                <Field label="Notes" htmlFor="ld_outcome_notes" className="sm:col-span-2 lg:col-span-3">
+                  <TextArea id="ld_outcome_notes" name="outcome_notes" rows={2} defaultValue={opp.outcome_notes ?? ""} />
+                </Field>
+              </div>
+            </ActionForm>
+          </details>
         )}
       </Card>
 

@@ -5,6 +5,12 @@
  */
 
 import {
+  BID_AGE_WARN_DAYS,
+  bidAgeDays,
+  gapToWinner,
+  normalizeState,
+  pipelineByClient,
+  stateRollup,
   accountMovesInto,
   countByWeek,
   goalsFor,
@@ -180,6 +186,36 @@ eq("next 30 days includes today and day 30, not past or day 31", [
   withinNextDays("2026-12-10", "2026-12-11", 30),
   withinNextDays(null, "2026-12-11", 30),
 ], [true, true, false, false, false]);
+
+console.log("\nMarkets and pricing");
+eq("state codes are normalized, unknown ones dropped", [normalizeState(" va "), normalizeState("Virginia"), normalizeState(null)], ["VA", null, null]);
+{
+  const opps = [
+    opp("a", "submitted", { state: "VA", size_mw_dc: 5, company_id: "ss" }),
+    opp("b", "won", { state: "va", size_mw_dc: 4, company_id: "dim" }),
+    opp("c", "lost", { state: "PA", size_mw_dc: 4 }),
+    opp("d", "no_bid", { state: "PA" }),
+    opp("e", "bidding", { state: null, est_value: 1000 }),
+  ];
+  const latest = latestBidByOpp([
+    { ...bid("a", "2026-09-01", 8_000_000), equipment_basis: "partial" },
+    { ...bid("b", "2026-06-01", 6_000_000), equipment_basis: "partial" },
+    { ...bid("c", "2026-04-01", 5_000_000), equipment_basis: "epc_furnished" },
+  ]);
+  const rows = stateRollup(opps, latest);
+  eq("states roll up, no-bid without a price stays out, no-state sorts last", rows.map((r) => [r.state, r.jobs]), [["VA", 2], ["PA", 1], [null, 1]]);
+  const va = rows[0];
+  eq("VA dollars: bid, open, won", [va.bidDollars, va.openDollars, va.wonDollars, va.won], [14_000_000, 8_000_000, 6_000_000, 1]);
+  eq("VA median $/W over its main basis", [va.perWatt, va.perWattBasis], [1.55, "partial"]);
+  eq("open-only map keeps open jobs", stateRollup(opps, latest, true).map((r) => r.state), ["VA", null]);
+  eq("bid age counts from the latest bid", bidAgeDays(opps[0], latest.get("a"), "2026-12-11"), 101);
+  eq("bid age is only for submitted or shortlist", bidAgeDays(opps[4], undefined, "2026-12-11"), null);
+  eq("warn threshold sanity", BID_AGE_WARN_DAYS < 101, true);
+  const conc = pipelineByClient(opps, latest);
+  eq("concentration: largest client first, shares sum to 1", [conc[0].companyId, Math.round(conc.reduce((s, c) => s + c.share, 0) * 1000) / 1000], ["ss", 1]);
+}
+eq("gap to winner: 8% over", gapToWinner(1_080_000, 1_000_000), 0.08);
+eq("gap to winner needs both prices", gapToWinner(1_000_000, null), null);
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {

@@ -35,16 +35,19 @@ const VIEWS = [
 export default async function PipelinePage({
   searchParams,
 }: {
-  searchParams: { view?: string; owner?: string; breakdown?: string };
+  searchParams: { view?: string; owner?: string; breakdown?: string; state?: string };
 }) {
   const data = await loadPipeline();
   const view = searchParams.view ?? "open";
   const owner = searchParams.owner ?? "";
   const showBreakdown = searchParams.breakdown === "1";
+  // From the dashboard map.
+  const stateFilter = (searchParams.state ?? "").toUpperCase();
   const latest = latestBidByOpp(data.bids);
 
   const rows = data.opps.filter((o) => {
     if (owner && o.bd_owner_id !== owner) return false;
+    if (stateFilter && (o.state ?? "").trim().toUpperCase() !== stateFilter) return false;
     if (view === "open") return isOpenStage(o.stage);
     if (view === "won") return o.stage === "won";
     if (view === "lost") return o.stage === "lost";
@@ -62,10 +65,11 @@ export default async function PipelinePage({
   const { data: costLines } = showBreakdown
     ? await bdClient(createClient()).from("bd_bid_cost_lines").select("bid_id, category, amount")
     : { data: null };
-  const href = (patch: { view?: string; owner?: string; breakdown?: string }) => {
-    const q = new URLSearchParams({ view, owner, breakdown: showBreakdown ? "1" : "", ...patch });
+  const href = (patch: { view?: string; owner?: string; breakdown?: string; state?: string }) => {
+    const q = new URLSearchParams({ view, owner, breakdown: showBreakdown ? "1" : "", state: stateFilter, ...patch });
     if (!q.get("owner")) q.delete("owner");
     if (!q.get("breakdown")) q.delete("breakdown");
+    if (!q.get("state")) q.delete("state");
     return `/bd/pipeline?${q.toString()}`;
   };
 
@@ -78,6 +82,15 @@ export default async function PipelinePage({
             {rows.length} {rows.length === 1 ? "opportunity" : "opportunities"}
             {view === "open" &&
               ` - ${formatCompactUsd(totals.total)} open, ${formatCompactUsd(totals.weighted)} weighted`}
+            {stateFilter && (
+              <>
+                {" "}
+                in <span className="font-medium text-foreground">{stateFilter}</span>.{" "}
+                <Link href={href({ state: "" })} className="underline underline-offset-2">
+                  All states
+                </Link>
+              </>
+            )}
           </p>
         </div>
         <Button asChild size="sm">

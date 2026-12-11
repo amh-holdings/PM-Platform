@@ -255,3 +255,88 @@ function placeLabels(pts: { x: number; y: number; text: string }[]): Placed[] {
     return { tx: p.x + 9, ty: p.y - 6, anchor: "start", leader: false, lx: 0, ly: 0 };
   });
 }
+
+// Sequential blue, 4 steps, validated as an ordinal ramp in each mode. Light
+// mode darkens with value; dark mode lightens with value.
+const TILE_BINS = [
+  { fill: "fill-[#84b9f3] dark:fill-[#1b64be]", text: "fill-slate-900 dark:fill-white" },
+  { fill: "fill-[#519ced] dark:fill-[#338ced]", text: "fill-slate-900 dark:fill-white" },
+  { fill: "fill-[#2370cd] dark:fill-[#6aabf1]", text: "fill-white dark:fill-slate-900" },
+  { fill: "fill-[#0f4a96] dark:fill-[#b6d5f8]", text: "fill-white dark:fill-slate-900" },
+];
+
+export type StateTile = { state: string; value: number; label: string; tooltip: string; href: string };
+
+/** Equal-tile US map. Shade = value in four steps of the largest state. */
+export function StateTileMap({
+  tiles,
+  layout,
+  formatValue,
+}: {
+  tiles: StateTile[];
+  layout: Record<string, [number, number]>;
+  formatValue: (v: number) => string;
+}) {
+  const size = 50;
+  const gap = 4;
+  const step = size + gap;
+  const W = 12 * step - gap;
+  const H = 8 * step - gap;
+  const byState = new Map(tiles.map((t) => [t.state, t]));
+  const max = Math.max(0, ...tiles.map((t) => t.value));
+  const bin = (v: number) => (max > 0 ? Math.min(3, Math.max(0, Math.ceil((v / max) * 4) - 1)) : 0);
+  const legend = max > 0 ? [0, 1, 2, 3].map((i) => ({ i, upTo: (max * (i + 1)) / 4 })) : [];
+
+  return (
+    <div className="space-y-3">
+      <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto h-auto w-full max-w-[680px]" role="img" aria-label="Map of bids by state">
+        {Object.entries(layout).map(([st, [c, r]]) => {
+          const t = byState.get(st);
+          const x = c * step;
+          const y = r * step;
+          if (!t) {
+            return (
+              <g key={st}>
+                <rect x={x} y={y} width={size} height={size} rx={4} className="fill-muted" />
+                <text x={x + size / 2} y={y + size / 2 + 4} textAnchor="middle" className="fill-muted-foreground/70 text-[11px]">
+                  {st}
+                </text>
+              </g>
+            );
+          }
+          const b = TILE_BINS[bin(t.value)];
+          return (
+            <a key={st} href={t.href} aria-label={t.tooltip}>
+              <title>{t.tooltip}</title>
+              <rect x={x} y={y} width={size} height={size} rx={4} className={cn(b.fill, "transition-opacity hover:opacity-85")} />
+              <text x={x + size / 2} y={y + 22} textAnchor="middle" className={cn(b.text, "text-[12px] font-semibold")}>
+                {st}
+              </text>
+              <text x={x + size / 2} y={y + 38} textAnchor="middle" className={cn(b.text, "text-[10px]")}>
+                {t.label}
+              </text>
+            </a>
+          );
+        })}
+      </svg>
+      {legend.length > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground">
+          {legend.map((l) => (
+            <span key={l.i} className="flex items-center gap-1.5">
+              <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden>
+                <rect width={12} height={12} rx={2} className={TILE_BINS[l.i].fill} />
+              </svg>
+              up to {formatValue(l.upTo)}
+            </span>
+          ))}
+          <span className="flex items-center gap-1.5">
+            <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden>
+              <rect width={12} height={12} rx={2} className="fill-muted" />
+            </svg>
+            none
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}

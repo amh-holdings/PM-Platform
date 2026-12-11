@@ -386,6 +386,40 @@ export async function updateOpportunity(
   return saved();
 }
 
+/**
+ * Correct a recorded loss: reason, who won, their price, notes. Stage and
+ * decision date stay as recorded, unlike Edit details, which reopens the job.
+ */
+export async function updateLossDetails(
+  oppId: string,
+  _p: BdFormState,
+  fd: FormData,
+): Promise<BdFormState> {
+  const denied = await requireBd();
+  if (denied) return { error: denied };
+  const lossReason = oneOf(fd, "loss_reason", LOSS_REASONS);
+  if (!lossReason) return { error: "A loss needs a reason. Pick Unknown if they never said." };
+  const winningPrice = num(fd, "winning_price");
+  if (winningPrice === "invalid") return { error: "Winning price must be a dollar amount." };
+  const db = bdClient(createClient());
+  const { data: opp, error } = await db
+    .from("bd_opportunities")
+    .update({
+      loss_reason: lossReason,
+      winner: str(fd, "winner"),
+      winning_price: typeof winningPrice === "number" ? winningPrice : null,
+      outcome_notes: str(fd, "outcome_notes"),
+    })
+    .eq("id", oppId)
+    .eq("stage", "lost")
+    .select("company_id")
+    .maybeSingle();
+  if (error) return { error: error.message };
+  if (!opp) return { error: "This job is not recorded as lost." };
+  bump(`/bd/opportunities/${oppId}`, `/bd/clients/${opp.company_id}`, "/bd/dashboard");
+  return saved();
+}
+
 export async function recordOutcome(
   oppId: string,
   _p: BdFormState,
