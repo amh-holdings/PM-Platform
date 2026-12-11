@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, run } from "../takeoff/mini-test";
 import {
-  CATALOG, GC_SEED, breakdown, gcRowCost, isSubOverhead, linePrice, perWatt, quantitiesFromTakeoff, rollup,
+  CATALOG, GC_SEED, bidderLabel, breakdown, coverage, gcRowCost, isReferenceBidder, isSubOverhead, linePrice, perWatt, quantitiesFromTakeoff, rollup,
   type GcRow, type LineLite, type SheetLite,
 } from "../../src/lib/bid-sheet";
 
@@ -26,6 +26,20 @@ describe("the template's catalog", () => {
     expect(isSubOverhead("F-INS")).toBe(true);
     expect(isSubOverhead("C-13")).toBe(false);
   });
+});
+
+describe("reading bidder names", () => {
+  it("splits the company from the bid date", () => {
+    const b = bidderLabel("Lumina (Farmcrest 12/1/26 REV01)");
+    expect([b.who, b.detail, b.reference]).toEqual(["Lumina", "Farmcrest 12/1/26 REV01", false]);
+  });
+  it("knows a past-bid reference price", () => {
+    expect(isReferenceBidder("Past Bids - VA ref rate (By State 11/19/26)")).toBe(true);
+    expect(isReferenceBidder("SCS (Farmcrest 12/1/26 REV4)")).toBe(false);
+    expect(bidderLabel("Past Bids - VA ref rate (By State 11/19/26)").who).toBe("Past bids: VA ref rate");
+  });
+  it("a plain name stays as it is", () => expect(bidderLabel("Hercules").who).toBe("Hercules"));
+  it("grades coverage by live bids", () => expect([coverage(3), coverage(1), coverage(0)]).toEqual(["solid", "thin", "none"]));
 });
 
 describe("A GC Build, as the template computes it", () => {

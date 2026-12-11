@@ -132,6 +132,26 @@ export const CATALOG: CatalogLine[] = [
 /** Sub GC and sub insurance lines: the sub's own overhead, carried inside a subcontract. */
 export const isSubOverhead = (code: string) => /-(GC\d|INS)$/.test(code);
 
+/**
+ * A bidder column that is a price borrowed from past bids ("Past Bids - VA ref rate (...)"),
+ * not a live bid on this project. It still counts toward low / average / high, as in the
+ * workbook; the sheet only labels it so a line priced on references alone stands out.
+ */
+export const isReferenceBidder = (name: string) => /^past bids?\b/i.test(name.trim());
+
+/** "Lumina (Farmcrest 12/1/26 REV01)" -> { who: "Lumina", detail: "Farmcrest 12/1/26 REV01" }. */
+export function bidderLabel(name: string): { who: string; detail: string; reference: boolean } {
+  const reference = isReferenceBidder(name);
+  const m = /^(.*?)\s*\((.*)\)\s*$/.exec(name.trim());
+  let who = m ? m[1] : name.trim();
+  if (reference) who = who.replace(/^past bids?\s*-?\s*/i, "Past bids: ");
+  return { who: who || name, detail: m ? m[2] : "", reference };
+}
+
+/** How well a line is covered: two or more live bids, one, or none (priced from references or AHC's estimate). */
+export type Coverage = "solid" | "thin" | "none";
+export const coverage = (liveBids: number): Coverage => (liveBids >= 2 ? "solid" : liveBids === 1 ? "thin" : "none");
+
 // ------------------------------------------------------------------ A GC Build (template)
 
 export type GcRowSeed = {
