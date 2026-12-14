@@ -290,8 +290,19 @@ const ALL_COLUMNS: Column[] = [
 // Records is a default column, for the same reason Progress is. The evidence
 // behind a billed percent has always existed and has never been visible from
 // here; a badge nobody turns on would leave it exactly as unfindable as it was.
+//
+// Type is NOT a default. Zarina, on the Permitting section: "It will say under
+// permitting at the top without the type column." She is right - every row
+// under Permitting reads Deliverable, so the column repeats the section header
+// twenty times and costs width that Start and Finish want.
+//
+// The column stays in the picker rather than being deleted, because the field
+// is not decoration: it decides whether a percent can be typed in at all, and
+// a row typed wrongly goes green on Complete while its progress stays on "No
+// report". That is worth being able to see when checking a schedule over, and
+// one click is the right price for a column you look at twice a project.
 const DEFAULT_COLUMNS: ColumnKey[] = [
-  "row", "code", "task", "type", "progress", "dur", "start", "finish", "float",
+  "row", "code", "task", "progress", "dur", "start", "finish", "float",
   "records",
 ];
 
