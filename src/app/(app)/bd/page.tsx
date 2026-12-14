@@ -10,6 +10,7 @@ import {
   isPursued,
   needsOutcome,
   queueBucket,
+  withinNextDays,
   todayIso,
   type AccountStage,
   type BdStage,
@@ -18,6 +19,7 @@ import {
 import { ownerLabel, type BdOpportunity } from "@/lib/bd-db";
 import { loadPipeline, oppLite, type PipelineData } from "@/lib/bd-load";
 import { formatDate } from "@/lib/format";
+import { can } from "@/lib/roles";
 import { getEffectiveRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
 import { Card, Empty, StagePill, TextLink, tdClass, thClass } from "./_components/fields";
@@ -38,6 +40,7 @@ export default async function FollowUpQueuePage({
   // Luke and Shannon open on their own list; Phil opens on everyone's.
   const who = searchParams.who ?? (effective === "bd" ? "mine" : "all");
   const today = todayIso();
+  const canTransfer = can(effective, "transferBdToProject");
 
   // A user with no owner row has no work of their own, not everything unassigned.
   // The dashboard links here with an owner id ("none" = unassigned).
@@ -66,6 +69,27 @@ export default async function FollowUpQueuePage({
     list.sort((a, b) => (a.next_follow_up_date ?? "").localeCompare(b.next_follow_up_date ?? "")),
   );
   const laterCount = byBucket.get("later")?.length ?? 0;
+  // The client says it decides within the month: chase it before the date, not
+  // after. Past dates are already on "Record the outcome".
+  const decisionsSoon = open
+    .filter((o) => o.stage !== "lead" && withinNextDays(o.expected_decision_date, today, 30))
+    .sort((a, b) => (a.expected_decision_date ?? "").localeCompare(b.expected_decision_date ?? ""));
+  // Won, and nobody has made it a project yet.
+  const wonNoProject = data.opps
+    .filter((o) => o.stage === "won" && !o.project_id && isMine(o.bd_owner_id))
+    .sort((a, b) => (b.outcome_date ?? "").localeCompare(a.outcome_date ?? ""));
+  // Lost in the last year with no reason recorded. Past a year the client will
+  // not remember, so it stops asking.
+  const yearAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 365 * 86_400_000).toISOString().slice(0, 10);
+  const askWhy = data.opps
+    .filter(
+      (o) =>
+        o.stage === "lost" &&
+        isMine(o.bd_owner_id) &&
+        (!o.loss_reason || o.loss_reason === "unknown") &&
+        (o.outcome_date ?? "") >= yearAgo,
+    )
+    .sort((a, b) => (b.outcome_date ?? "").localeCompare(a.outcome_date ?? ""));
 
   const myCompanies = data.companies.filter(
     (c) => isPursued(c.relationship_stage) && isMine(c.bd_owner_id),
@@ -170,7 +194,38 @@ export default async function FollowUpQueuePage({
           <p className="mb-3 text-sm text-muted-foreground">
             The client&apos;s decision date has passed. Find out who won and record it.
           </p>
-          <QueueTable rows={outcomeDue} data={data} today={today} dateField="expected_decision_date" />
+          <QueueTable rows={outcomeDue} data={data} today={today} kind="outcome" />
+        </Card>
+      )}
+
+      {decisionsSoon.length > 0 && (
+        <Card title={`Decisions expected, next 30 days (${decisionsSoon.length})`}>
+          <p className="mb-3 text-sm text-muted-foreground">
+            The client expects to decide soon. A touch before the date is worth more than one after.
+          </p>
+          <QueueTable rows={decisionsSoon} data={data} today={today} kind="decision" />
+        </Card>
+      )}
+
+      {wonNoProject.length > 0 && (
+        <Card title={`Won, set up the project (${wonNoProject.length})`}>
+          <ClosedTable
+            rows={wonNoProject}
+            data={data}
+            dateLabel="Won"
+            action={canTransfer ? "Set up project" : "Open"}
+            href={(id) => (canTransfer ? `/bd/opportunities/${id}/transfer` : `/bd/opportunities/${id}`)}
+          />
+        </Card>
+      )}
+
+      {askWhy.length > 0 && (
+        <Card title={`Ask the client why (${askWhy.length})`}>
+          <p className="mb-3 text-sm text-muted-foreground">
+            Lost in the last year with no reason recorded. Win rate and the loss mix on the dashboard only learn from
+            losses that have one.
+          </p>
+          <ClosedTable rows={askWhy} data={data} dateLabel="Lost" action="Record reason" href={(id) => `/bd/opportunities/${id}#outcome`} />
         </Card>
       )}
 
@@ -179,7 +234,7 @@ export default async function FollowUpQueuePage({
         return (
           <Card key={key} title={`${title} (${rows.length})`}>
             {rows.length ? (
-              <QueueTable rows={rows} data={data} today={today} dateField="next_follow_up_date" />
+              <QueueTable rows={rows} data={data} today={today} kind="follow_up" />
             ) : (
               <Empty>Nothing here.</Empty>
             )}
@@ -253,17 +308,24 @@ export default async function FollowUpQueuePage({
   );
 }
 
+const QUEUE_KIND = {
+  follow_up: { field: "next_follow_up_date", label: "Follow up", anchor: "log", action: "Log touch" },
+  outcome: { field: "expected_decision_date", label: "Decision was", anchor: "outcome", action: "Record" },
+  decision: { field: "expected_decision_date", label: "Decision expected", anchor: "log", action: "Log touch" },
+} as const;
+
 function QueueTable({
   rows,
   data,
   today,
-  dateField,
+  kind,
 }: {
   rows: BdOpportunity[];
   data: PipelineData;
   today: string;
-  dateField: "next_follow_up_date" | "expected_decision_date";
+  kind: keyof typeof QUEUE_KIND;
 }) {
+  const k = QUEUE_KIND[kind];
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -272,7 +334,7 @@ function QueueTable({
             <th className={thClass}>Opportunity</th>
             <th className={thClass}>Client</th>
             <th className={thClass}>Stage</th>
-            <th className={thClass}>{dateField === "next_follow_up_date" ? "Follow up" : "Decision was"}</th>
+            <th className={thClass}>{k.label}</th>
             <th className={thClass}>Last touch</th>
             <th className={thClass}>Owner</th>
             <th className={thClass} />
@@ -280,7 +342,7 @@ function QueueTable({
         </thead>
         <tbody>
           {rows.map((o) => {
-            const date = o[dateField];
+            const date = o[k.field];
             const late = date ? daysBetween(date, today) : 0;
             return (
               <tr key={o.id} className="border-b last:border-0">
@@ -297,6 +359,7 @@ function QueueTable({
                 <td className={cn(tdClass, "whitespace-nowrap", late > 0 && "font-medium text-destructive")}>
                   {formatDate(date)}
                   {late > 0 && <span className="ml-1 text-xs">({late}d late)</span>}
+                  {late < 0 && <span className="ml-1 text-xs text-muted-foreground">(in {-late}d)</span>}
                 </td>
                 <td className={cn(tdClass, "whitespace-nowrap")}>
                   {formatDate(data.lastTouchByOpp.get(o.id) ?? null)}
@@ -304,14 +367,60 @@ function QueueTable({
                 <td className={tdClass}>{ownerLabel(o.bd_owner_id, data.ownerName)}</td>
                 <td className={cn(tdClass, "text-right")}>
                   <Button asChild size="sm" variant="outline">
-                    <Link href={`/bd/opportunities/${o.id}#${dateField === "next_follow_up_date" ? "log" : "outcome"}`}>
-                      {dateField === "next_follow_up_date" ? "Log touch" : "Record"}
-                    </Link>
+                    <Link href={`/bd/opportunities/${o.id}#${k.anchor}`}>{k.action}</Link>
                   </Button>
                 </td>
               </tr>
             );
           })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Jobs that are decided but still owe the team a step. */
+function ClosedTable({
+  rows,
+  data,
+  dateLabel,
+  action,
+  href,
+}: {
+  rows: BdOpportunity[];
+  data: PipelineData;
+  dateLabel: string;
+  action: string;
+  href: (id: string) => string;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b">
+            <th className={thClass}>Opportunity</th>
+            <th className={thClass}>Client</th>
+            <th className={thClass}>{dateLabel}</th>
+            <th className={thClass}>Owner</th>
+            <th className={thClass} />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((o) => (
+            <tr key={o.id} className="border-b last:border-0">
+              <td className={tdClass}>
+                <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+              </td>
+              <td className={tdClass}>{data.companyName.get(o.company_id) ?? "-"}</td>
+              <td className={cn(tdClass, "whitespace-nowrap")}>{formatDate(o.outcome_date)}</td>
+              <td className={tdClass}>{ownerLabel(o.bd_owner_id, data.ownerName)}</td>
+              <td className={cn(tdClass, "text-right")}>
+                <Button asChild size="sm" variant="outline">
+                  <Link href={href(o.id)}>{action}</Link>
+                </Button>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

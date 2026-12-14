@@ -61,8 +61,9 @@ const WEEKS = 12;
 /** Below this many decided jobs a win rate is noise, and the tile says so. */
 const MIN_DECIDED = 5;
 
-// The scoreboard. The to-do lists live on Follow-ups and the detail on Weekly;
-// every count here links to the list behind it.
+// The scoreboard: Activity (this week), Pipeline (today), Results (the year
+// picked at the top), Where we bid (all time). The to-do lists live on
+// Follow-ups and the detail on Weekly; every count links to the list behind it.
 export default async function BdDashboardPage({ searchParams }: { searchParams: { year?: string; map?: string; zoom?: string } }) {
   const data = await loadPipeline();
   const { data: historyRows } = await bdClient(createClient())
@@ -119,23 +120,7 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
   const lastTouchAll = data.touches.reduce((m, t) => (t.occurred_on > m ? t.occurred_on : m), "");
   const quietDays = lastTouchAll ? daysBetween(lastTouchAll, today) : null;
 
-  // --------------------------------------------------------- next 30 days ----
-  type Upcoming = { date: string | null; what: string; oppId: string; name: string; company: string };
-  const upcoming: Upcoming[] = [];
-  for (const o of data.opps) {
-    const company = data.companyName.get(o.company_id) ?? "";
-    if (o.stage === "won" && !o.project_id) {
-      upcoming.push({ date: null, what: "Won - set up the project", oppId: o.id, name: o.name, company });
-    }
-    if (!isOpenStage(o.stage)) continue;
-    if ((o.stage === "lead" || o.stage === "bidding") && withinNextDays(o.bid_due_date, today, 30)) {
-      upcoming.push({ date: o.bid_due_date, what: "Bid due", oppId: o.id, name: o.name, company });
-    }
-    if (withinNextDays(o.expected_decision_date, today, 30)) {
-      upcoming.push({ date: o.expected_decision_date, what: "Decision expected", oppId: o.id, name: o.name, company });
-    }
-  }
-  upcoming.sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  // ------------------------------------------------------- data gaps ----
   // Open jobs with no date to plan around: bidding with no due date, or
   // submitted with no expected decision.
   const undated = data.opps.filter(
@@ -155,7 +140,6 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
     inThis: movesThisMonth.get(s) ?? 0,
     inLast: movesLastMonth.get(s) ?? 0,
   }));
-  const maxStage = Math.max(1, ...byStage.map((s) => s.count));
   const monthName = (iso: string) =>
     new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
 
@@ -198,7 +182,10 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
     .filter((p): p is Omit<PerWattPoint, "n"> => p !== null)
     .sort((a, b) => a.mw - b.mw || a.perWatt - b.perWatt)
     .map((p, i) => ({ ...p, n: i + 1 }));
-  const unsized = latestInYear.size - points.length;
+  const unsizedOpps = Array.from(latestInYear.values())
+    .filter((b) => dollarsPerWatt(b.price, sizeById.get(b.opportunity_id) ?? null) === null)
+    .map((b) => oppById.get(b.opportunity_id))
+    .filter((o): o is (typeof data.opps)[number] => !!o);
 
   const byClient = data.companies
     .map((c) => ({
@@ -236,9 +223,6 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
   const mapOpen = searchParams.map === "open";
   const states = stateRollup(lites, latest, mapOpen);
   const mapped = states.filter((r) => r.state);
-  const missingState = data.opps.filter(
-    (o) => !normalizeState(o.state) && (mapOpen ? isOpenStage(o.stage) : latest.has(o.id) || isOpenStage(o.stage)),
-  );
   const mapValues = new Map<string, MapStateValue>(
     mapped.map((r) => {
       const v = mapOpen ? r.openDollars : r.bidDollars;
@@ -279,35 +263,69 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
         .join("\n"),
     };
   });
-  const noCounty = usMap.unplaced.map((id) => jobById.get(id)!).filter(Boolean);
-  const mapHref = (open: boolean, us = wholeUs) => {
+  // Data gaps are counted on the All bids basis whatever the map toggle shows,
+  // so the list does not change length when someone flips the map.
+  const onMapBasis = (o: (typeof data.opps)[number]) => latest.has(o.id) || isOpenStage(o.stage);
+  const unplaced = new Set(usMap.unplaced);
+  const noStateAll = data.opps.filter((o) => onMapBasis(o) && !normalizeState(o.state));
+  const noCountyAll = data.opps.filter(
+    (o) => onMapBasis(o) && normalizeState(o.state) && (!o.county?.trim() || unplaced.has(o.id)),
+  );
+  const dataGaps: { title: string; jobs: (typeof data.opps)[number][]; anchor?: string }[] = [
+    { title: "Open jobs with no date to plan around", jobs: undated },
+    { title: "Lost with no reason", jobs: unknownLossOpps, anchor: "outcome" },
+    { title: `Bid in ${year === "all" ? "any year" : year} with no project size, so no $/W`, jobs: unsizedOpps },
+    { title: "No state, so not on the map", jobs: noStateAll },
+    { title: "No county, so no pin", jobs: noCountyAll },
+  ].filter((g) => g.jobs.length > 0);
+  const gapCount = dataGaps.reduce((n, g) => n + g.jobs.length, 0);
+  const dashHref = (o: { year?: string; open?: boolean; us?: boolean; hash?: string }) => {
     const q = new URLSearchParams();
-    if (searchParams.year) q.set("year", searchParams.year);
-    if (open) q.set("map", "open");
-    if (us) q.set("zoom", "us");
+    const y = o.year ?? searchParams.year;
+    if (y && y !== thisYear) q.set("year", y);
+    if (o.open ?? mapOpen) q.set("map", "open");
+    if (o.us ?? wholeUs) q.set("zoom", "us");
     const qs = q.toString();
-    return `/bd/dashboard${qs ? `?${qs}` : ""}#states`;
+    return `/bd/dashboard${qs ? `?${qs}` : ""}${o.hash ?? ""}`;
   };
+  const mapHref = (open: boolean, us = wholeUs) => dashHref({ open, us, hash: "#states" });
 
-  const periodLabel = year === "all" ? "all time" : year;
   const smallSample = nDecided < MIN_DECIDED;
-  const ownerParam = (id: string) => encodeURIComponent(id ? data.ownerName.get(id) ?? "" : "-");
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-semibold">BD dashboard</h1>
-        <p className="text-sm text-muted-foreground">
-          The scoreboard. Work the lists on <TextLink href="/bd">Follow-ups</TextLink>; see what moved on{" "}
-          <TextLink href="/bd/weekly">Weekly</TextLink>. Every count links to the list behind it.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">BD dashboard</h1>
+          <p className="text-sm text-muted-foreground">
+            The scoreboard. The work itself is on <TextLink href="/bd">Follow-ups</TextLink>; what moved is on{" "}
+            <TextLink href="/bd/weekly">Weekly</TextLink>. Every count links to the list behind it.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">Results for</span>
+          {[...years, "all"].map((y) => (
+            <Link
+              key={y}
+              href={dashHref({ year: y })}
+              scroll={false}
+              className={cn(
+                "rounded-full border px-3 py-1",
+                year === y ? "border-foreground bg-foreground text-background" : "text-muted-foreground",
+              )}
+            >
+              {y === "all" ? "All time" : y}
+            </Link>
+          ))}
+        </div>
       </div>
 
-      {/* ------------------------------------------------------ this week */}
+      {/* ------------------------------------------------------- activity */}
       <section className="space-y-3">
         <SectionHead
-          title="This week"
-          sub={`${formatDate(weekStart)} to today. Goals are per owner, set on Owners.`}
+          title="Activity"
+          when="This week"
+          sub={`${formatDate(weekStart)} to today, against each owner's weekly goal.`}
           action={<TextLink href="/bd/owners">Set goals</TextLink>}
         />
         {quietDays !== null && quietDays >= 7 && (
@@ -317,348 +335,131 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
             count here.
           </div>
         )}
-        <Card title={`Touches per week, last ${WEEKS} weeks`}>
-          <WeeklyTrend weeks={weeks} counts={teamTrend} goal={teamGoal} />
-        </Card>
-        <Card title="By owner">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b">
-                  <th className={thClass}>Owner</th>
-                  <th className={thClass}>Touches</th>
-                  <th className={thClass}>{WEEKS}-week trend</th>
-                  <th className={cn(thClass, "text-right")}>Meetings</th>
-                  <th className={cn(thClass, "text-right")}>Quals sent</th>
-                  <th className={cn(thClass, "text-right")}>Accounts overdue</th>
-                  <th className={cn(thClass, "text-right")}>Accounts due 7d</th>
-                  <th className={cn(thClass, "text-right")}>Bid follow-ups overdue</th>
-                  <th className={thClass}>Last touch</th>
-                </tr>
-              </thead>
-              <tbody>
-                {scoreboard.map((r) => (
-                  <tr key={r.p.id || "none"} className="border-b last:border-0">
-                    <td className={tdClass}>{r.p.name}</td>
-                    <td className={cn(tdClass, "whitespace-nowrap")}>
-                      <VsGoal actual={r.touches} goal={r.p.goals.touches} />
-                    </td>
-                    <td className={tdClass}>
-                      <Sparkline weeks={weeks} counts={r.trend} />
-                    </td>
-                    <td className={cn(tdClass, "text-right")}>
-                      <VsGoal actual={r.meetings} goal={r.p.goals.meetings} />
-                    </td>
-                    <td className={cn(tdClass, "text-right")}>
-                      <VsGoal actual={r.quals} goal={r.p.goals.quals} />
-                    </td>
-                    <td className={cn(tdClass, "text-right tabular-nums")}>
-                      <CountLink
-                        n={r.acctOverdue}
-                        of={r.accounts}
-                        bad
-                        href={`/bd/clients?owner=${ownerParam(r.p.id)}&due=overdue`}
-                      />
-                    </td>
-                    <td className={cn(tdClass, "text-right tabular-nums")}>
-                      <CountLink n={r.acctWeek} href={`/bd/clients?owner=${ownerParam(r.p.id)}&due=week`} />
-                    </td>
-                    <td className={cn(tdClass, "text-right tabular-nums")}>
-                      <CountLink n={r.bidsOverdue} of={r.bids} bad href={`/bd?who=${r.p.id || "none"}`} />
-                    </td>
-                    <td className={cn(tdClass, "whitespace-nowrap text-muted-foreground")}>
-                      {r.lastTouch ? formatDate(r.lastTouch) : "Never"}
-                    </td>
+        <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
+          <Card title="By owner">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className={thClass}>Owner</th>
+                    <th className={thClass}>Touches</th>
+                    <th className={thClass}>{WEEKS}-week trend</th>
+                    <th className={cn(thClass, "text-right")}>Meetings</th>
+                    <th className={cn(thClass, "text-right")}>Quals sent</th>
+                    <th className={cn(thClass, "text-right")}>Overdue</th>
+                    <th className={thClass}>Last touch</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {scoreboard.map((r) => (
+                    <tr key={r.p.id || "none"} className="border-b last:border-0">
+                      <td className={tdClass}>{r.p.name}</td>
+                      <td className={cn(tdClass, "whitespace-nowrap")}>
+                        <VsGoal actual={r.touches} goal={r.p.goals.touches} />
+                      </td>
+                      <td className={tdClass}>
+                        <Sparkline weeks={weeks} counts={r.trend} />
+                      </td>
+                      <td className={cn(tdClass, "text-right")}>
+                        <VsGoal actual={r.meetings} goal={r.p.goals.meetings} />
+                      </td>
+                      <td className={cn(tdClass, "text-right")}>
+                        <VsGoal actual={r.quals} goal={r.p.goals.quals} />
+                      </td>
+                      <td className={cn(tdClass, "text-right tabular-nums")}>
+                        <CountLink n={r.acctOverdue + r.bidsOverdue} bad href={`/bd?who=${r.p.id || "none"}`} />
+                      </td>
+                      <td className={cn(tdClass, "whitespace-nowrap text-muted-foreground")}>
+                        {r.lastTouch ? formatDate(r.lastTouch) : "Never"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Meetings are touches logged as a meeting or site visit. Quals sent counts clients moved to
+              Qualifications Sent this week. Overdue is account touches plus bid follow-ups past due; it opens that
+              owner&apos;s Follow-ups.
+            </p>
+          </Card>
+          <Card title={`Touches per week, last ${WEEKS} weeks`}>
+            <WeeklyTrend weeks={weeks} counts={teamTrend} goal={teamGoal} />
+          </Card>
+        </div>
+        <Card title={`Accounts by stage (${pursued.length} pursued of ${data.companies.length})`}>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {byStage.map((s) => (
+              <Link
+                key={s.stage}
+                href={`/bd/clients?stage=${s.stage}`}
+                className="rounded-md border px-3 py-2 transition-colors hover:bg-muted/40"
+              >
+                <div className="truncate text-xs text-muted-foreground">{ACCOUNT_STAGE_LABEL[s.stage]}</div>
+                <div className="text-xl font-semibold tabular-nums">{s.count}</div>
+                <div className="text-xs text-muted-foreground tabular-nums">
+                  {s.inThis ? <span className="font-medium text-foreground">+{s.inThis}</span> : "+0"} in{" "}
+                  {monthName(thisMonth)}
+                  {s.inLast ? `, +${s.inLast} in ${monthName(monthStart(today, -1))}` : ""}
+                </div>
+              </Link>
+            ))}
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            Meetings are touches logged as a meeting or site visit. Quals sent counts clients moved to
-            Qualifications Sent this week. Overdue columns read &quot;overdue of total&quot;.
+            Moves count clients that entered a stage that month. Stage history starts 2026-11-02.
           </p>
         </Card>
       </section>
 
-      {/* --------------------------------------------------- next 30 days */}
+      {/* ------------------------------------------------------- pipeline */}
       <section className="space-y-3">
-        <SectionHead title="Next 30 days" sub="Bid deadlines, expected decisions, and won jobs not yet set up as projects." />
-        <Card>
-          {upcoming.length ? (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b">
-                  <th className={thClass}>Date</th>
-                  <th className={thClass}>What</th>
-                  <th className={thClass}>Job</th>
-                  <th className={thClass}>Client</th>
-                </tr>
-              </thead>
-              <tbody>
-                {upcoming.map((u) => (
-                  <tr key={`${u.oppId}${u.what}`} className="border-b last:border-0">
-                    <td className={cn(tdClass, "whitespace-nowrap")}>
-                      {u.date ? formatDate(u.date) : "Now"}
-                      {u.date && <span className="ml-1 text-xs text-muted-foreground">({daysBetween(today, u.date)}d)</span>}
-                    </td>
-                    <td className={tdClass}>{u.what}</td>
-                    <td className={tdClass}>
-                      <TextLink href={`/bd/opportunities/${u.oppId}`}>{u.name}</TextLink>
-                    </td>
-                    <td className={cn(tdClass, "text-muted-foreground")}>{u.company}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <Empty>Nothing dated in the next 30 days.</Empty>
-          )}
-          {undated.length > 0 && (
-            <div className="mt-4 rounded-md bg-muted/60 px-3 py-2 text-sm">
-              <span className="font-medium">
-                {undated.length} open {undated.length === 1 ? "job has" : "jobs have"} no date to plan around:
-              </span>{" "}
-              {undated.map((o, i) => (
-                <span key={o.id}>
-                  {i > 0 && ", "}
-                  <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
-                  <span className="text-muted-foreground">
-                    {" "}
-                    ({o.stage === "bidding" ? "no bid due date" : "no expected decision"})
-                  </span>
-                </span>
-              ))}
-              .
-            </div>
-          )}
-        </Card>
-      </section>
-
-      {/* ------------------------------------------------------- accounts */}
-      <section className="space-y-3">
-        <SectionHead
-          title="Accounts"
-          sub={`${pursued.length} pursued of ${data.companies.length}. Moves count clients that entered a stage that month.`}
-        />
-        <Card>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b">
-                <th className={thClass}>Stage</th>
-                <th className={cn(thClass, "w-1/2")} aria-label="Bar" />
-                <th className={cn(thClass, "text-right")}>Now</th>
-                <th className={cn(thClass, "text-right")}>Moved in, {monthName(thisMonth)}</th>
-                <th className={cn(thClass, "text-right")}>Moved in, {monthName(monthStart(today, -1))}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {byStage.map((s) => (
-                <tr key={s.stage} className="border-b last:border-0">
-                  <td className={cn(tdClass, "whitespace-nowrap")}>
-                    <TextLink href={`/bd/clients?stage=${s.stage}`}>{ACCOUNT_STAGE_LABEL[s.stage]}</TextLink>
-                  </td>
-                  <td className={tdClass}>
-                    <span className="block h-2 rounded-full bg-muted">
+        <SectionHead title="Pipeline" when="Today" sub="What is open now and how long it has been waiting." />
+        {concTop.length > 0 && concTop[0].share > CONCENTRATION_FLAG && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            <span className="font-semibold">{data.companyName.get(concTop[0].companyId)}</span> is{" "}
+            {formatPct(concTop[0].share)} of the open pipeline. One decision there moves the whole book.
+          </div>
+        )}
+        <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
+          <div className="space-y-3">
+            <Tile
+              label="Open pipeline"
+              value={formatCompactUsd(pipe.total)}
+              sub={`${pipe.count} open`}
+              href="/bd/pipeline?view=open"
+            />
+            <Tile label="Weighted pipeline" value={formatCompactUsd(pipe.weighted)} sub="value x win probability" />
+            {concTop.length > 0 && (
+              <details className="rounded-lg border bg-card px-4 py-3 text-sm shadow-sm">
+                <summary className="cursor-pointer font-medium">Open pipeline by client</summary>
+                <ul className="mt-3 space-y-2">
+                  {concTop.map((c) => (
+                    <li key={c.companyId} className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-3">
+                      <TextLink href={`/bd/clients/${c.companyId}`}>
+                        <span className="block truncate">{data.companyName.get(c.companyId)}</span>
+                      </TextLink>
                       <span
-                        className="block h-2 rounded-full bg-foreground/70"
-                        style={{ width: `${(s.count / maxStage) * 100}%` }}
-                      />
-                    </span>
-                  </td>
-                  <td className={cn(tdClass, "text-right tabular-nums")}>{s.count}</td>
-                  <td className={cn(tdClass, "text-right tabular-nums", !s.inThis && "text-muted-foreground")}>
-                    {s.inThis ? `+${s.inThis}` : "-"}
-                  </td>
-                  <td className={cn(tdClass, "text-right tabular-nums", !s.inLast && "text-muted-foreground")}>
-                    {s.inLast ? `+${s.inLast}` : "-"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Stage history starts 2026-11-02; earlier moves were not recorded.
-          </p>
-        </Card>
-      </section>
-
-      {/* ----------------------------------------------------------- bids */}
-      <section className="space-y-3">
-        <SectionHead
-          title="Bids"
-          sub={`Pipeline is as of today. Win rate, $/W and the client table use ${periodLabel}. No-bids, dead and retired jobs are left out of win rate.`}
-          action={
-            <div className="flex flex-wrap gap-2 text-sm">
-              {[...years, "all"].map((y) => (
-                <Link
-                  key={y}
-                  href={`/bd/dashboard?year=${y}`}
-                  scroll={false}
-                  className={cn(
-                    "rounded-full border px-3 py-1",
-                    year === y ? "border-foreground bg-foreground text-background" : "text-muted-foreground",
-                  )}
-                >
-                  {y === "all" ? "All time" : y}
-                </Link>
-              ))}
-            </div>
-          }
-        />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Tile
-            label="Open pipeline (today)"
-            value={formatCompactUsd(pipe.total)}
-            sub={`${pipe.count} open`}
-            href="/bd/pipeline?view=open"
-          />
-          <Tile label="Weighted pipeline (today)" value={formatCompactUsd(pipe.weighted)} sub="value x win probability" />
-          <Tile
-            label={`Win rate, count (${periodLabel})`}
-            value={formatPct(wr.rateCount)}
-            sub={`${wr.won} won of ${nDecided} decided`}
-            warn={smallSample && nDecided > 0 ? `Only ${nDecided} decided - too few to read` : undefined}
-            href="/bd/pipeline?view=closed"
-          />
-          <Tile
-            label={`Win rate, $ (${periodLabel})`}
-            value={formatPct(wr.rateDollars)}
-            sub={`${formatCompactUsd(wr.wonDollars)} of ${formatCompactUsd(wr.decidedDollars)}`}
-            warn={smallSample && nDecided > 0 ? `n=${nDecided}` : undefined}
-          />
-          <Tile
-            label="Bid to decision"
-            value={cycle === null ? "-" : `${cycle} days`}
-            sub={`median of ${cycleOpps.length} decided`}
-            warn={cycleOpps.length > 0 && cycleOpps.length < MIN_DECIDED ? `n=${cycleOpps.length}` : undefined}
-          />
-        </div>
-
-        <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
-          <Card title={`Bid $/W by project size (${periodLabel})`}>
-            {points.length ? (
-              <>
-                <PerWattScatter points={points} />
-                <table className="mt-4 w-full text-sm">
-                  <thead>
-                    <tr className="border-b">
-                      <th className={thClass}>#</th>
-                      <th className={thClass}>Job</th>
-                      <th className={cn(thClass, "text-right")}>MW DC</th>
-                      <th className={cn(thClass, "text-right")}>$/W DC</th>
-                      <th className={thClass}>Equipment</th>
-                      <th className={thClass}>Stage</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {points.map((p) => {
-                      const opp = data.opps.find((o) => o.name === p.name);
-                      return (
-                        <tr key={p.n} className="border-b last:border-0">
-                          <td className={cn(tdClass, "tabular-nums text-muted-foreground")}>{p.n}</td>
-                          <td className={tdClass}>
-                            {opp ? <TextLink href={`/bd/opportunities/${opp.id}`}>{p.name}</TextLink> : p.name}
-                          </td>
-                          <td className={cn(tdClass, "text-right tabular-nums")}>{p.mw.toFixed(2)}</td>
-                          <td className={cn(tdClass, "text-right tabular-nums")}>{formatPerWatt(p.perWatt)}</td>
-                          <td className={tdClass}>{EQUIPMENT_LABEL[p.basis as keyof typeof EQUIPMENT_LABEL] ?? p.basis}</td>
-                          <td className={cn(tdClass, "text-muted-foreground")}>
-                            {opp ? STAGE_LABEL[opp.stage as BdStage] ?? opp.stage : "-"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                <p className="mt-3 text-xs text-muted-foreground">
-                  One point per job, its latest bid. Partial means modules are owner-supplied, so compare it
-                  only with other Partial bids.
-                  {unsized > 0 && ` ${unsized} bid${unsized === 1 ? " has" : "s have"} no project size and ${unsized === 1 ? "is" : "are"} not shown.`}
-                </p>
-              </>
-            ) : (
-              <Empty>No bids with a project size in this period.</Empty>
-            )}
-          </Card>
-
-          <div className="space-y-6">
-            <Card title="Bid follow-ups">
-              {scoreboard.some((r) => r.bids > 0) ? (
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b">
-                      <th className={thClass}>Owner</th>
-                      <th className={cn(thClass, "text-right")}>Open</th>
-                      <th className={cn(thClass, "text-right")}>Overdue</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {scoreboard
-                      .filter((r) => r.bids > 0)
-                      .map((r) => (
-                        <tr key={r.p.id || "none"} className="border-b last:border-0">
-                          <td className={tdClass}>{r.p.name}</td>
-                          <td className={cn(tdClass, "text-right tabular-nums")}>
-                            {r.p.id ? (
-                              <TextLink href={`/bd/pipeline?view=open&owner=${r.p.id}`}>{r.bids}</TextLink>
-                            ) : (
-                              r.bids
-                            )}
-                          </td>
-                          <td className={cn(tdClass, "text-right tabular-nums")}>
-                            <CountLink n={r.bidsOverdue} bad href={`/bd?who=${r.p.id || "none"}`} />
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              ) : (
-                <Empty>No open bids.</Empty>
-              )}
-            </Card>
-
-            <Card title={`Why we lost (${periodLabel})`}>
-              {knownLosses >= 3 ? (
-                <ul className="space-y-2 text-sm">
-                  {losses.map((l) => (
-                    <li key={l.reason} className="grid grid-cols-[7rem_1fr_2rem] items-center gap-3">
-                      <span>{LOSS_REASON_LABEL[l.reason]}</span>
-                      <span className="h-2 rounded-full bg-muted">
-                        <span
-                          className="block h-2 rounded-full bg-foreground/70"
-                          style={{ width: `${(l.count / maxLoss) * 100}%` }}
-                        />
+                        className="h-2 rounded-full bg-muted"
+                        title={`${formatCompactUsd(c.value)}, ${c.jobs} job${c.jobs === 1 ? "" : "s"}`}
+                      >
+                        <span className="block h-2 rounded-full bg-foreground/70" style={{ width: `${c.share * 100}%` }} />
                       </span>
-                      <span className="text-right tabular-nums">{l.count}</span>
+                      <span className="text-right tabular-nums">{formatPct(c.share)}</span>
                     </li>
                   ))}
+                  {concRest > 0 && (
+                    <li className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-3 text-muted-foreground">
+                      <span>Everyone else</span>
+                      <span className="h-2 rounded-full bg-muted">
+                        <span className="block h-2 rounded-full bg-foreground/40" style={{ width: `${concRest * 100}%` }} />
+                      </span>
+                      <span className="text-right tabular-nums">{formatPct(concRest)}</span>
+                    </li>
+                  )}
                 </ul>
-              ) : wr.lost === 0 ? (
-                <Empty>No losses in this period.</Empty>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  {wr.lost} {wr.lost === 1 ? "loss" : "losses"}, {knownLosses} with a known reason. The chart
-                  shows once 3 losses have one.
-                </p>
-              )}
-              {unknownLossOpps.length > 0 && (
-                <div className="mt-3 text-sm">
-                  <div className="font-medium">Ask the client why:</div>
-                  <ul className="mt-1 space-y-0.5">
-                    {unknownLossOpps.map((o) => (
-                      <li key={o.id}>
-                        <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
-                        <span className="text-muted-foreground"> - lost {formatDate(o.outcome_date)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </Card>
+              </details>
+            )}
           </div>
-        </div>
-        <div className="grid gap-6 lg:grid-cols-3">
           <Card title="Bid aging">
             {aging.length ? (
               <table className="w-full text-sm">
@@ -700,252 +501,164 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
               {BID_AGE_STALE_DAYS}: chase it, or record the outcome.
             </p>
           </Card>
-
-          <Card title="Open pipeline by client">
-            {concTop.length ? (
-              <>
-                {concTop[0].share > CONCENTRATION_FLAG && (
-                  <div className="mb-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-                    {data.companyName.get(concTop[0].companyId)} is {formatPct(concTop[0].share)} of the open pipeline.
-                  </div>
-                )}
-                <ul className="space-y-2 text-sm">
-                  {concTop.map((c) => (
-                    <li key={c.companyId} className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-3">
-                      <TextLink href={`/bd/clients/${c.companyId}`}>
-                        <span className="block truncate">{data.companyName.get(c.companyId)}</span>
-                      </TextLink>
-                      <span className="h-2 rounded-full bg-muted" title={`${formatCompactUsd(c.value)}, ${c.jobs} job${c.jobs === 1 ? "" : "s"}`}>
-                        <span className="block h-2 rounded-full bg-foreground/70" style={{ width: `${c.share * 100}%` }} />
-                      </span>
-                      <span className="text-right tabular-nums">{formatPct(c.share)}</span>
-                    </li>
-                  ))}
-                  {concRest > 0 && (
-                    <li className="grid grid-cols-[minmax(0,8rem)_1fr_3rem] items-center gap-3 text-muted-foreground">
-                      <span>Everyone else</span>
-                      <span className="h-2 rounded-full bg-muted">
-                        <span className="block h-2 rounded-full bg-foreground/40" style={{ width: `${concRest * 100}%` }} />
-                      </span>
-                      <span className="text-right tabular-nums">{formatPct(concRest)}</span>
-                    </li>
-                  )}
-                </ul>
-                <p className="mt-3 text-xs text-muted-foreground">
-                  Share of open pipeline dollars, as of today. Flagged when one client is over{" "}
-                  {formatPct(CONCENTRATION_FLAG)}.
-                </p>
-              </>
-            ) : (
-              <Empty>No open pipeline.</Empty>
-            )}
-          </Card>
-
-          <Card title={`Who beat us (${periodLabel})`}>
-            {lossesInYear.length ? (
-              <>
-                {avgGap !== null && (
-                  <div className="mb-3 text-sm">
-                    On average we were{" "}
-                    <span className="font-semibold">
-                      {formatPct(Math.abs(avgGap))} {avgGap >= 0 ? "above" : "below"}
-                    </span>{" "}
-                    the winner ({gaps.length} with a known price).
-                  </div>
-                )}
-                <ul className="space-y-3 text-sm">
-                  {lossesInYear.map(({ o, ours, theirs, gap }) => (
-                    <li key={o.id} className="border-b pb-2 last:border-0 last:pb-0">
-                      <div className="flex justify-between gap-2">
-                        <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
-                        {gap !== null && (
-                          <span className="tabular-nums font-medium">
-                            {gap >= 0 ? "+" : "-"}
-                            {formatPct(Math.abs(gap))}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        {o.winner ? `Lost to ${o.winner}` : "Winner unknown"}
-                        {theirs !== null && ` at ${formatCompactUsd(theirs)}`}
-                        {ours !== null && `, we bid ${formatCompactUsd(ours)}`}
-                        {(!o.winner || theirs === null) && (
-                          <>
-                            {" - "}
-                            <TextLink href={`/bd/opportunities/${o.id}#outcome`}>add it</TextLink>
-                          </>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (
-              <Empty>No losses in this period.</Empty>
-            )}
-          </Card>
         </div>
       </section>
 
-      {/* --------------------------------------------------------- states */}
-      <section id="states" className="scroll-mt-6 space-y-3">
+      {/* -------------------------------------------------------- results */}
+      <section className="space-y-3">
         <SectionHead
-          title="Where we bid"
-          sub={
-            mapOpen
-              ? "Open jobs only, shaded by open pipeline dollars. All time."
-              : "Every job that got a price or is still open, shaded by dollars bid. All time."
-          }
-          action={
-            <div className="flex rounded-md border p-0.5 text-sm">
-              {[
-                { open: false, label: "All bids" },
-                { open: true, label: "Open only" },
-              ].map((o) => (
-                <Link
-                  key={o.label}
-                  href={mapHref(o.open)}
-                  scroll={false}
-                  className={cn(
-                    "rounded px-3 py-1",
-                    mapOpen === o.open ? "bg-foreground text-background" : "text-muted-foreground",
-                  )}
-                >
-                  {o.label}
-                </Link>
-              ))}
-            </div>
-          }
+          title="Results"
+          when={year === "all" ? "All time" : year}
+          sub="Jobs decided in the period, whenever they were bid. No-bids, dead and retired jobs are left out of win rate."
         />
-        <Card>
-          {mapped.length ? (
-            <>
-              <div className="mb-3 flex justify-end">
-                <div className="flex rounded-md border p-0.5 text-xs">
-                  {[
-                    { us: false, label: "Where we bid" },
-                    { us: true, label: "Whole US" },
-                  ].map((z) => (
-                    <Link
-                      key={z.label}
-                      href={mapHref(mapOpen, z.us)}
-                      scroll={false}
-                      className={cn(
-                        "rounded px-2.5 py-1",
-                        wholeUs === z.us ? "bg-foreground text-background" : "text-muted-foreground",
-                      )}
-                    >
-                      {z.label}
-                    </Link>
-                  ))}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Tile
+            label="Win rate, count"
+            value={formatPct(wr.rateCount)}
+            sub={`${wr.won} won of ${nDecided} decided`}
+            warn={smallSample && nDecided > 0 ? `Only ${nDecided} decided - too few to read` : undefined}
+            href="/bd/pipeline?view=closed"
+          />
+          <Tile
+            label="Win rate, $"
+            value={formatPct(wr.rateDollars)}
+            sub={`${formatCompactUsd(wr.wonDollars)} of ${formatCompactUsd(wr.decidedDollars)}`}
+            warn={smallSample && nDecided > 0 ? `n=${nDecided}` : undefined}
+          />
+          <Tile
+            label="Bid to decision"
+            value={cycle === null ? "-" : `${cycle} days`}
+            sub={`median of ${cycleOpps.length} decided`}
+            warn={cycleOpps.length > 0 && cycleOpps.length < MIN_DECIDED ? `n=${cycleOpps.length}` : undefined}
+          />
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-[3fr_2fr]">
+          <Card title="Bid $/W by project size">
+            {points.length ? (
+              <>
+                <PerWattScatter points={points} />
+                <p className="mt-3 text-xs text-muted-foreground">
+                  One point per job, its latest bid. Partial means modules are owner-supplied, so compare it only with
+                  other Partial bids.
+                </p>
+                <details className="mt-3 text-sm">
+                  <summary className="cursor-pointer font-medium">Show jobs ({points.length})</summary>
+                  <table className="mt-2 w-full text-sm">
+                    <thead>
+                      <tr className="border-b">
+                        <th className={thClass}>#</th>
+                        <th className={thClass}>Job</th>
+                        <th className={cn(thClass, "text-right")}>MW DC</th>
+                        <th className={cn(thClass, "text-right")}>$/W DC</th>
+                        <th className={thClass}>Equipment</th>
+                        <th className={thClass}>Stage</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {points.map((p) => {
+                        const opp = data.opps.find((o) => o.name === p.name);
+                        return (
+                          <tr key={p.n} className="border-b last:border-0">
+                            <td className={cn(tdClass, "tabular-nums text-muted-foreground")}>{p.n}</td>
+                            <td className={tdClass}>
+                              {opp ? <TextLink href={`/bd/opportunities/${opp.id}`}>{p.name}</TextLink> : p.name}
+                            </td>
+                            <td className={cn(tdClass, "text-right tabular-nums")}>{p.mw.toFixed(2)}</td>
+                            <td className={cn(tdClass, "text-right tabular-nums")}>{formatPerWatt(p.perWatt)}</td>
+                            <td className={tdClass}>
+                              {EQUIPMENT_LABEL[p.basis as keyof typeof EQUIPMENT_LABEL] ?? p.basis}
+                            </td>
+                            <td className={cn(tdClass, "text-muted-foreground")}>
+                              {opp ? STAGE_LABEL[opp.stage as BdStage] ?? opp.stage : "-"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </details>
+              </>
+            ) : (
+              <Empty>No bids with a project size in this period.</Empty>
+            )}
+          </Card>
+
+          <Card title="Losses">
+            {wr.lost === 0 ? (
+              <Empty>No losses in this period.</Empty>
+            ) : (
+              <div className="space-y-4 text-sm">
+                <div>
+                  <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Why</div>
+                  {knownLosses >= 3 ? (
+                    <ul className="space-y-2">
+                      {losses.map((l) => (
+                        <li key={l.reason} className="grid grid-cols-[7rem_1fr_2rem] items-center gap-3">
+                          <span>{LOSS_REASON_LABEL[l.reason]}</span>
+                          <span className="h-2 rounded-full bg-muted">
+                            <span
+                              className="block h-2 rounded-full bg-foreground/70"
+                              style={{ width: `${(l.count / maxLoss) * 100}%` }}
+                            />
+                          </span>
+                          <span className="text-right tabular-nums">{l.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {wr.lost} {wr.lost === 1 ? "loss" : "losses"}, {knownLosses} with a known reason. The chart shows
+                      once 3 losses have one.
+                    </p>
+                  )}
+                </div>
+                <div className="border-t pt-3">
+                  <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    Who beat us
+                  </div>
+                  {avgGap !== null && (
+                    <p className="mb-2">
+                      On average we were{" "}
+                      <span className="font-semibold">
+                        {formatPct(Math.abs(avgGap))} {avgGap >= 0 ? "above" : "below"}
+                      </span>{" "}
+                      the winner ({gaps.length} with a known price).
+                    </p>
+                  )}
+                  <ul className="space-y-2">
+                    {lossesInYear.map(({ o, ours, theirs, gap }) => (
+                      <li key={o.id} className="border-b pb-2 last:border-0 last:pb-0">
+                        <div className="flex justify-between gap-2">
+                          <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                          {gap !== null && (
+                            <span className="font-medium tabular-nums">
+                              {gap >= 0 ? "+" : "-"}
+                              {formatPct(Math.abs(gap))}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          {o.winner ? `Lost to ${o.winner}` : "Winner unknown"}
+                          {theirs !== null && ` at ${formatCompactUsd(theirs)}`}
+                          {ours !== null && `, we bid ${formatCompactUsd(ours)}`}
+                          {(!o.winner || theirs === null) && (
+                            <>
+                              {" - "}
+                              <TextLink href={`/bd/opportunities/${o.id}#outcome`}>add it</TextLink>
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               </div>
-              <UsMapView
-                width={usMap.width}
-                height={usMap.height}
-                states={usMap.states}
-                values={mapValues}
-                pins={pins}
-                formatValue={formatCompactUsd}
-              />
-            </>
-          ) : (
-            <Empty>No jobs with a state yet.</Empty>
-          )}
-          {noCounty.length > 0 && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              No pin for {noCounty.length} job{noCounty.length === 1 ? "" : "s"} with no county on file (still counted in
-              the state):{" "}
-              {noCounty.map((o, i) => (
-                <span key={o.id}>
-                  {i > 0 && ", "}
-                  <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
-                </span>
-              ))}
-              .
-            </p>
-          )}
-          {missingState.length > 0 && (
-            <div className="mt-4 rounded-md bg-muted/60 px-3 py-2 text-sm">
-              <span className="font-medium">
-                {missingState.length} {missingState.length === 1 ? "job has" : "jobs have"} no state and {missingState.length === 1 ? "is" : "are"} not on the map:
-              </span>{" "}
-              {missingState.map((o, i) => (
-                <span key={o.id}>
-                  {i > 0 && ", "}
-                  <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
-                </span>
-              ))}
-              .
-            </div>
-          )}
-        </Card>
-        {mapped.length > 0 && (
-          <Card>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className={thClass}>State</th>
-                    <th className={cn(thClass, "text-right")}>Jobs</th>
-                    <th className={cn(thClass, "text-right")}>MW DC</th>
-                    <th className={cn(thClass, "text-right")}>$ bid</th>
-                    <th className={cn(thClass, "text-right")}>Open $</th>
-                    <th className={cn(thClass, "text-right")}>Won $</th>
-                    <th className={cn(thClass, "text-right")}>Won / Lost</th>
-                    <th className={cn(thClass, "text-right")}>Median $/W</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {states.map((r) => (
-                    <tr key={r.state ?? "none"} className={cn("border-b last:border-0", !r.state && "text-muted-foreground")}>
-                      <td className={tdClass}>
-                        {r.state ? (
-                          <TextLink href={`/bd/pipeline?view=${mapOpen ? "open" : "all"}&state=${r.state}`}>{r.state}</TextLink>
-                        ) : (
-                          "No state"
-                        )}
-                      </td>
-                      <td className={cn(tdClass, "text-right tabular-nums")}>
-                        {r.jobs}
-                        {r.open > 0 && !mapOpen && <span className="text-xs text-muted-foreground"> ({r.open} open)</span>}
-                      </td>
-                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.mw ? r.mw.toFixed(1) : "-"}</td>
-                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.bidDollars ? formatCompactUsd(r.bidDollars) : "-"}</td>
-                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.openDollars ? formatCompactUsd(r.openDollars) : "-"}</td>
-                      <td className={cn(tdClass, "text-right tabular-nums")}>{r.wonDollars ? formatCompactUsd(r.wonDollars) : "-"}</td>
-                      <td className={cn(tdClass, "text-right tabular-nums")}>
-                        {r.won} / {r.lost}
-                      </td>
-                      <td className={cn(tdClass, "whitespace-nowrap text-right tabular-nums")}>
-                        {r.perWatt === null ? (
-                          "-"
-                        ) : (
-                          <>
-                            {formatPerWatt(r.perWatt)}
-                            <span className="ml-1 text-xs text-muted-foreground">
-                              {EQUIPMENT_LABEL[r.perWattBasis as keyof typeof EQUIPMENT_LABEL] ?? r.perWattBasis}
-                            </span>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="mt-3 text-xs text-muted-foreground">
-              Dollars use each job&apos;s latest bid. Median $/W is taken over the state&apos;s most common equipment
-              basis, so Partial and full EPC prices are never mixed.
-            </p>
+            )}
           </Card>
-        )}
-      </section>
+        </div>
 
-      {/* ------------------------------------------------------ by client */}
-      <section className="space-y-3">
-        <SectionHead title="By client" sub={`Clients with a bid or a decision in ${periodLabel}.`} />
-        <Card>
+        <Card title="By client">
           {byClient.length ? (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -982,17 +695,197 @@ export default async function BdDashboardPage({ searchParams }: { searchParams: 
           ) : (
             <Empty>No bids or decisions in this period.</Empty>
           )}
+          <p className="mt-3 text-xs text-muted-foreground">Clients with a bid or a decision in the period.</p>
         </Card>
       </section>
+
+      {/* --------------------------------------------------------- states */}
+      <section id="states" className="scroll-mt-6 space-y-3">
+        <SectionHead
+          title="Where we bid"
+          when="All time"
+          sub={
+            mapOpen
+              ? "Open jobs only, shaded by open pipeline dollars."
+              : "Every job that got a price or is still open, shaded by dollars bid."
+          }
+          action={
+            <div className="flex flex-wrap gap-2">
+              <div className="flex rounded-md border p-0.5 text-sm">
+                {[
+                  { open: false, label: "All bids" },
+                  { open: true, label: "Open only" },
+                ].map((o) => (
+                  <Link
+                    key={o.label}
+                    href={mapHref(o.open)}
+                    scroll={false}
+                    className={cn(
+                      "rounded px-3 py-1",
+                      mapOpen === o.open ? "bg-foreground text-background" : "text-muted-foreground",
+                    )}
+                  >
+                    {o.label}
+                  </Link>
+                ))}
+              </div>
+              <div className="flex rounded-md border p-0.5 text-sm">
+                {[
+                  { us: false, label: "Where we bid" },
+                  { us: true, label: "Whole US" },
+                ].map((z) => (
+                  <Link
+                    key={z.label}
+                    href={mapHref(mapOpen, z.us)}
+                    scroll={false}
+                    className={cn(
+                      "rounded px-3 py-1",
+                      wholeUs === z.us ? "bg-foreground text-background" : "text-muted-foreground",
+                    )}
+                  >
+                    {z.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          }
+        />
+        <Card>
+          {mapped.length ? (
+            <UsMapView
+              width={usMap.width}
+              height={usMap.height}
+              states={usMap.states}
+              values={mapValues}
+              pins={pins}
+              formatValue={formatCompactUsd}
+            />
+          ) : (
+            <Empty>No jobs with a state yet.</Empty>
+          )}
+          {mapped.length > 0 && (
+            <details className="mt-4 text-sm">
+              <summary className="cursor-pointer font-medium">Show states ({mapped.length})</summary>
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className={thClass}>State</th>
+                      <th className={cn(thClass, "text-right")}>Jobs</th>
+                      <th className={cn(thClass, "text-right")}>MW DC</th>
+                      <th className={cn(thClass, "text-right")}>$ bid</th>
+                      <th className={cn(thClass, "text-right")}>Open $</th>
+                      <th className={cn(thClass, "text-right")}>Won $</th>
+                      <th className={cn(thClass, "text-right")}>Won / Lost</th>
+                      <th className={cn(thClass, "text-right")}>Median $/W</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {states.map((r) => (
+                      <tr key={r.state ?? "none"} className={cn("border-b last:border-0", !r.state && "text-muted-foreground")}>
+                        <td className={tdClass}>
+                          {r.state ? (
+                            <TextLink href={`/bd/pipeline?view=${mapOpen ? "open" : "all"}&state=${r.state}`}>
+                              {r.state}
+                            </TextLink>
+                          ) : (
+                            "No state"
+                          )}
+                        </td>
+                        <td className={cn(tdClass, "text-right tabular-nums")}>
+                          {r.jobs}
+                          {r.open > 0 && !mapOpen && <span className="text-xs text-muted-foreground"> ({r.open} open)</span>}
+                        </td>
+                        <td className={cn(tdClass, "text-right tabular-nums")}>{r.mw ? r.mw.toFixed(1) : "-"}</td>
+                        <td className={cn(tdClass, "text-right tabular-nums")}>
+                          {r.bidDollars ? formatCompactUsd(r.bidDollars) : "-"}
+                        </td>
+                        <td className={cn(tdClass, "text-right tabular-nums")}>
+                          {r.openDollars ? formatCompactUsd(r.openDollars) : "-"}
+                        </td>
+                        <td className={cn(tdClass, "text-right tabular-nums")}>
+                          {r.wonDollars ? formatCompactUsd(r.wonDollars) : "-"}
+                        </td>
+                        <td className={cn(tdClass, "text-right tabular-nums")}>
+                          {r.won} / {r.lost}
+                        </td>
+                        <td className={cn(tdClass, "whitespace-nowrap text-right tabular-nums")}>
+                          {r.perWatt === null ? (
+                            "-"
+                          ) : (
+                            <>
+                              {formatPerWatt(r.perWatt)}
+                              <span className="ml-1 text-xs text-muted-foreground">
+                                {EQUIPMENT_LABEL[r.perWattBasis as keyof typeof EQUIPMENT_LABEL] ?? r.perWattBasis}
+                              </span>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">
+                Dollars use each job&apos;s latest bid. Median $/W is taken over the state&apos;s most common equipment
+                basis, so Partial and full EPC prices are never mixed.
+              </p>
+            </details>
+          )}
+        </Card>
+      </section>
+
+      {/* ---------------------------------------------------- fix the data */}
+      {gapCount > 0 && (
+        <details className="rounded-lg border bg-muted/30 px-5 py-4 text-sm">
+          <summary className="cursor-pointer font-semibold">
+            Fix the data ({gapCount} {gapCount === 1 ? "gap" : "gaps"})
+            <span className="ml-2 font-normal text-muted-foreground">
+              Jobs missing something the numbers above need.
+            </span>
+          </summary>
+          <div className="mt-3 space-y-3">
+            {dataGaps.map((g) => (
+              <div key={g.title}>
+                <div className="font-medium">
+                  {g.title} ({g.jobs.length})
+                </div>
+                <div className="mt-0.5">
+                  {g.jobs.map((o, i) => (
+                    <span key={o.id}>
+                      {i > 0 && ", "}
+                      <TextLink href={`/bd/opportunities/${o.id}${g.anchor ? `#${g.anchor}` : ""}`}>{o.name}</TextLink>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
 
-function SectionHead({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {
+function SectionHead({
+  title,
+  when,
+  sub,
+  action,
+}: {
+  title: string;
+  /** The time frame every number in the section uses, shown beside the title. */
+  when: string;
+  sub: string;
+  action?: React.ReactNode;
+}) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-2">
       <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
+        <h2 className="flex items-baseline gap-2 text-lg font-semibold">
+          {title}
+          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{when}</span>
+        </h2>
         <p className="text-sm text-muted-foreground">{sub}</p>
       </div>
       {action}
