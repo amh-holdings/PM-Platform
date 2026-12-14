@@ -4,17 +4,22 @@ import { Button } from "@/components/ui/button";
 import {
   COST_CATEGORIES,
   COST_CATEGORY_LABEL,
+  LOSS_REASON_LABEL,
   OPEN_STAGES,
   STAGE_LABEL,
   dollarsPerWatt,
   formatCompactUsd,
+  formatPct,
   formatPerWatt,
+  gapToWinner,
   isOpenStage,
   latestBidByOpp,
+  lossReasonMix,
   opportunityValue,
   pipeline,
   probabilityOf,
   rollUpCostLines,
+  winRate,
   type BdStage,
 } from "@/lib/bd";
 import { bdClient, ownerLabel } from "@/lib/bd-db";
@@ -62,6 +67,38 @@ export default async function PipelinePage({
   if (view === "open") rows.sort((a, b) => stageOrder(a.stage) - stageOrder(b.stage));
 
   const totals = pipeline(rows.map(oppLite), latest);
+
+  // ------------------------------------------- closed views: history ----
+  // Win rate by the year the job was DECIDED, and the losses, for whatever the
+  // owner and state filters leave. This is where the dashboard's one win rate
+  // number keeps its history.
+  const showHistory = view === "closed" || view === "lost" || view === "won";
+  const decidedRows = rows.map(oppLite).filter((o) => o.stage === "won" || o.stage === "lost");
+  const byYear = Array.from(
+    new Set(decidedRows.map((o) => o.outcome_date?.slice(0, 4) ?? "No date")),
+  )
+    .sort((a, b) => b.localeCompare(a))
+    .map((y) => ({
+      year: y,
+      wr: winRate(
+        decidedRows.filter((o) => (o.outcome_date?.slice(0, 4) ?? "No date") === y),
+        latest,
+      ),
+    }));
+  const allTime = winRate(decidedRows, latest);
+  const lostRows = rows
+    .filter((o) => o.stage === "lost")
+    .sort((a, b) => (b.outcome_date ?? "").localeCompare(a.outcome_date ?? ""));
+  const losses = lossReasonMix(lostRows.map(oppLite));
+  const knownLosses = losses.filter((l) => l.reason !== "unknown").reduce((n, l) => n + l.count, 0);
+  const maxLoss = Math.max(1, ...losses.map((l) => l.count));
+  const lossList = lostRows.map((o) => {
+    const ours = latest.get(o.id)?.price ?? null;
+    const theirs = o.winning_price === null ? null : Number(o.winning_price);
+    return { o, ours, theirs, gap: gapToWinner(ours, theirs) };
+  });
+  const gaps = lossList.map((l) => l.gap).filter((g): g is number => g !== null);
+  const avgGap = gaps.length ? gaps.reduce((n, g) => n + g, 0) / gaps.length : null;
   const { data: costLines } = showBreakdown
     ? await bdClient(createClient()).from("bd_bid_cost_lines").select("bid_id, category, amount")
     : { data: null };
@@ -135,6 +172,111 @@ export default async function PipelinePage({
           Price breakdown
         </Link>
       </div>
+
+      {showHistory && decidedRows.length > 0 && (
+        <div className={cn("grid gap-6", view !== "won" && lostRows.length > 0 && "lg:grid-cols-[2fr_3fr]")}>
+          <Card title="Win rate by year decided">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b">
+                  <th className={thClass}>Year</th>
+                  <th className={cn(thClass, "text-right")}>Won / Lost</th>
+                  <th className={cn(thClass, "text-right")}>Win rate</th>
+                  <th className={cn(thClass, "text-right")}>Win rate ($)</th>
+                  <th className={cn(thClass, "text-right")}>$ won</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...byYear, { year: "All", wr: allTime }].map(({ year, wr }) => (
+                  <tr key={year} className={cn("border-b last:border-0", year === "All" && "font-semibold")}>
+                    <td className={tdClass}>{year}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>
+                      {wr.won} / {wr.lost}
+                    </td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{formatPct(wr.rateCount)}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{formatPct(wr.rateDollars)}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{formatCompactUsd(wr.wonDollars)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-3 text-xs text-muted-foreground">
+              No-bids, dead and retired jobs are left out. Follows the owner and state filters above.
+            </p>
+          </Card>
+
+          {view !== "won" && lostRows.length > 0 && (
+            <Card title={`Losses (${lostRows.length})`}>
+              <div className="space-y-4 text-sm">
+                <div>
+                  <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Why</div>
+                  {knownLosses >= 3 ? (
+                    <ul className="space-y-2">
+                      {losses.map((l) => (
+                        <li key={l.reason} className="grid grid-cols-[7rem_1fr_2rem] items-center gap-3">
+                          <span>{LOSS_REASON_LABEL[l.reason]}</span>
+                          <span className="h-2 rounded-full bg-muted">
+                            <span
+                              className="block h-2 rounded-full bg-foreground/70"
+                              style={{ width: `${(l.count / maxLoss) * 100}%` }}
+                            />
+                          </span>
+                          <span className="text-right tabular-nums">{l.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {lostRows.length} {lostRows.length === 1 ? "loss" : "losses"}, {knownLosses} with a known reason.
+                      The chart shows once 3 losses have one.
+                    </p>
+                  )}
+                </div>
+                <div className="border-t pt-3">
+                  <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    Who beat us
+                  </div>
+                  {avgGap !== null && (
+                    <p className="mb-2">
+                      On average we were{" "}
+                      <span className="font-semibold">
+                        {formatPct(Math.abs(avgGap))} {avgGap >= 0 ? "above" : "below"}
+                      </span>{" "}
+                      the winner ({gaps.length} with a known price).
+                    </p>
+                  )}
+                  <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                    {lossList.map(({ o, ours, theirs, gap }) => (
+                      <li key={o.id} className="border-b pb-2 last:border-0 last:pb-0">
+                        <div className="flex justify-between gap-2">
+                          <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                          {gap !== null && (
+                            <span className="font-medium tabular-nums">
+                              {gap >= 0 ? "+" : "-"}
+                              {formatPct(Math.abs(gap))}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          {formatDate(o.outcome_date)} - {o.winner ? `lost to ${o.winner}` : "winner unknown"}
+                          {theirs !== null && ` at ${formatCompactUsd(theirs)}`}
+                          {ours !== null && `, we bid ${formatCompactUsd(ours)}`}
+                          {(!o.winner || theirs === null) && (
+                            <>
+                              {" - "}
+                              <TextLink href={`/bd/opportunities/${o.id}#outcome`}>add it</TextLink>
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
 
       <Card>
         {rows.length ? (

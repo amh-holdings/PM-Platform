@@ -3,16 +3,23 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  ACCOUNT_STAGES,
   ACCOUNT_STAGE_LABEL,
+  accountMovesInto,
   daysBetween,
+  formatPct,
   isOpenStage,
   isPursued,
+  latestBidByOpp,
+  monthStart,
   todayIso,
+  winRate,
   type AccountStage,
 } from "@/lib/bd";
-import { ownerLabel } from "@/lib/bd-db";
-import { loadPipeline } from "@/lib/bd-load";
-import { formatDate } from "@/lib/format";
+import { bdClient, ownerLabel } from "@/lib/bd-db";
+import { loadPipeline, oppLite } from "@/lib/bd-load";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 import { Card, Empty, StagePill, TextLink, tdClass, thClass } from "../_components/fields";
 
@@ -30,6 +37,9 @@ export default async function ClientsPage({
   searchParams: { tier?: string; owner?: string; q?: string; due?: string; stage?: string };
 }) {
   const data = await loadPipeline();
+  const { data: historyRows } = await bdClient(createClient())
+    .from("bd_stage_history")
+    .select("company_id, opportunity_id, to_stage, changed_at");
   const today = todayIso();
   const tier = searchParams.tier ?? "all";
   const search = (searchParams.q ?? "").trim();
@@ -81,6 +91,35 @@ export default async function ClientsPage({
     due === "week" && "due in the next 7 days",
     stageFilter && `at ${ACCOUNT_STAGE_LABEL[stageFilter as AccountStage] ?? stageFilter}`,
   ].filter(Boolean);
+
+  // Accounts by stage, with the clients that entered each stage this month and
+  // last. Moved here from the dashboard.
+  const history = historyRows ?? [];
+  const thisMonth = monthStart(today);
+  const lastMonth = monthStart(today, -1);
+  const movesThis = accountMovesInto(history, thisMonth, monthStart(today, 1));
+  const movesLast = accountMovesInto(history, lastMonth, thisMonth);
+  const monthName = (iso: string) =>
+    new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  const byStage = ACCOUNT_STAGES.map((st) => ({
+    stage: st,
+    count: data.companies.filter((c) => c.relationship_stage === st).length,
+    inThis: movesThis.get(st) ?? 0,
+    inLast: movesLast.get(st) ?? 0,
+  }));
+
+  // Results by client, all time: jobs bid, won and lost. Moved here from the
+  // dashboard; win rate by year is on Pipeline, All closed.
+  const latest = latestBidByOpp(data.bids);
+  const lites = data.opps.map(oppLite);
+  const bidOpps = new Set(data.bids.map((b) => b.opportunity_id));
+  const results = data.companies
+    .map((c) => {
+      const mine = lites.filter((o) => o.company_id === c.id);
+      return { c, wr: winRate(mine, latest), bids: mine.filter((o) => bidOpps.has(o.id)).length };
+    })
+    .filter((r) => r.wr.won + r.wr.lost > 0 || r.bids > 0)
+    .sort((a, b) => b.wr.wonDollars - a.wr.wonDollars || b.bids - a.bids);
 
   return (
     <div className="space-y-6">
@@ -147,6 +186,26 @@ export default async function ClientsPage({
           </Button>
         </div>
       </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        {byStage.map((b) => (
+          <Link
+            key={b.stage}
+            href={stageFilter === b.stage ? `/bd/clients?tier=${tier}&owner=${encodeURIComponent(ownerFilter)}` : `/bd/clients?stage=${b.stage}`}
+            className={cn(
+              "rounded-md border bg-card px-3 py-2 transition-colors hover:bg-muted/40",
+              stageFilter === b.stage && "border-foreground",
+            )}
+          >
+            <div className="truncate text-xs text-muted-foreground">{ACCOUNT_STAGE_LABEL[b.stage]}</div>
+            <div className="text-xl font-semibold tabular-nums">{b.count}</div>
+            <div className="text-xs tabular-nums text-muted-foreground">
+              {b.inThis ? <span className="font-medium text-foreground">+{b.inThis}</span> : "+0"} in {monthName(thisMonth)}
+              {b.inLast ? `, +${b.inLast} in ${monthName(lastMonth)}` : ""}
+            </div>
+          </Link>
+        ))}
+      </div>
+
       <Card>
         {rows.length ? (
           <div className="overflow-x-auto">
@@ -198,6 +257,47 @@ export default async function ClientsPage({
           </Empty>
         )}
       </Card>
+
+      {results.length > 0 && (
+        <details className="rounded-lg border bg-card px-5 py-4 text-sm shadow-sm">
+          <summary className="cursor-pointer font-semibold">
+            Results by client ({results.length})
+            <span className="ml-2 font-normal text-muted-foreground">All time. Win rate by year is on Pipeline.</span>
+          </summary>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b">
+                  <th className={thClass}>Client</th>
+                  <th className={cn(thClass, "text-right")}>Jobs bid</th>
+                  <th className={cn(thClass, "text-right")}>Won / Lost</th>
+                  <th className={cn(thClass, "text-right")}>Win rate</th>
+                  <th className={cn(thClass, "text-right")}>Win rate ($)</th>
+                  <th className={cn(thClass, "text-right")}>$ won</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.map(({ c, wr, bids }) => (
+                  <tr key={c.id} className="border-b last:border-0">
+                    <td className={tdClass}>
+                      <TextLink href={`/bd/clients/${c.id}`}>{c.name}</TextLink>
+                    </td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{bids}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>
+                      {wr.won} / {wr.lost}
+                    </td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{formatPct(wr.rateCount)}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{formatPct(wr.rateDollars)}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>
+                      {wr.wonDollars ? formatCurrency(wr.wonDollars) : "-"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

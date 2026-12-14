@@ -3,6 +3,13 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
   ACCOUNT_STAGE_LABEL,
+  BID_AGE_STALE_DAYS,
+  BID_AGE_WARN_DAYS,
+  bidAgeDays,
+  dollarsPerWatt,
+  formatCompactUsd,
+  latestBidByOpp,
+  normalizeState,
   STAGE_LABEL,
   STALE_CLIENT_DAYS,
   daysBetween,
@@ -80,6 +87,26 @@ export default async function FollowUpQueuePage({
     .sort((a, b) => (b.outcome_date ?? "").localeCompare(a.outcome_date ?? ""));
   // Lost in the last year with no reason recorded. Past a year the client will
   // not remember, so it stops asking.
+  // Submitted or shortlisted and waiting past the amber line since the bid went
+  // in. A job whose decision date has already passed is on Record the outcome.
+  const latest = latestBidByOpp(data.bids);
+  const waiting = open
+    .filter((o) => !outcomeIds.has(o.id))
+    .map((o) => ({ o, days: bidAgeDays(oppLite(o), latest.get(o.id), today), price: latest.get(o.id)?.price ?? null }))
+    .filter((r): r is { o: BdOpportunity; days: number; price: number | null } => r.days !== null && r.days >= BID_AGE_WARN_DAYS)
+    .sort((a, b) => b.days - a.days);
+  // Jobs missing something the dashboard and pipeline numbers need. Only jobs
+  // that got a price or are still open: a dead lead with no county is no gap.
+  const counted = data.opps.filter((o) => isMine(o.bd_owner_id) && (latest.has(o.id) || isOpenStage(o.stage)));
+  const dataGaps = [
+    {
+      title: "Bid with no project size, so no $/W",
+      jobs: counted.filter((o) => latest.has(o.id) && dollarsPerWatt(latest.get(o.id)!.price, oppLite(o).size_mw_dc) === null),
+    },
+    { title: "No state, so not on the map", jobs: counted.filter((o) => !normalizeState(o.state)) },
+    { title: "No county, so no pin on the map", jobs: counted.filter((o) => normalizeState(o.state) && !o.county?.trim()) },
+  ].filter((g) => g.jobs.length > 0);
+  const gapCount = dataGaps.reduce((n, g) => n + g.jobs.length, 0);
   const yearAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 365 * 86_400_000).toISOString().slice(0, 10);
   const askWhy = data.opps
     .filter(
@@ -198,6 +225,57 @@ export default async function FollowUpQueuePage({
         </Card>
       )}
 
+      {waiting.length > 0 && (
+        <Card id="waiting" title={`Waiting on a decision (${waiting.length})`}>
+          <p className="mb-3 text-sm text-muted-foreground">
+            Days since the latest bid. Amber at {BID_AGE_WARN_DAYS}, red at {BID_AGE_STALE_DAYS}: chase it, or record
+            the outcome.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b">
+                  <th className={thClass}>Opportunity</th>
+                  <th className={thClass}>Client</th>
+                  <th className={cn(thClass, "text-right")}>Bid</th>
+                  <th className={cn(thClass, "text-right")}>Waiting</th>
+                  <th className={thClass}>Owner</th>
+                  <th className={thClass} />
+                </tr>
+              </thead>
+              <tbody>
+                {waiting.map(({ o, days, price }) => (
+                  <tr key={o.id} className="border-b last:border-0">
+                    <td className={tdClass}>
+                      <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                    </td>
+                    <td className={tdClass}>{data.companyName.get(o.company_id) ?? "-"}</td>
+                    <td className={cn(tdClass, "text-right tabular-nums")}>{formatCompactUsd(price)}</td>
+                    <td
+                      className={cn(
+                        tdClass,
+                        "whitespace-nowrap text-right tabular-nums",
+                        days >= BID_AGE_STALE_DAYS
+                          ? "font-semibold text-destructive"
+                          : "font-medium text-amber-700 dark:text-amber-300",
+                      )}
+                    >
+                      {days}d
+                    </td>
+                    <td className={tdClass}>{ownerLabel(o.bd_owner_id, data.ownerName)}</td>
+                    <td className={cn(tdClass, "text-right")}>
+                      <Button asChild size="sm" variant="outline">
+                        <Link href={`/bd/opportunities/${o.id}#log`}>Log touch</Link>
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
       {decisionsSoon.length > 0 && (
         <Card title={`Decisions expected, next 30 days (${decisionsSoon.length})`}>
           <p className="mb-3 text-sm text-muted-foreground">
@@ -304,6 +382,32 @@ export default async function FollowUpQueuePage({
           <Empty>No account touches due this week.</Empty>
         )}
       </Card>
+
+      {gapCount > 0 && (
+        <details className="rounded-lg border bg-muted/30 px-5 py-4 text-sm">
+          <summary className="cursor-pointer font-semibold">
+            Fix the data ({gapCount})
+            <span className="ml-2 font-normal text-muted-foreground">Jobs missing something the numbers need.</span>
+          </summary>
+          <div className="mt-3 space-y-3">
+            {dataGaps.map((g) => (
+              <div key={g.title}>
+                <div className="font-medium">
+                  {g.title} ({g.jobs.length})
+                </div>
+                <div className="mt-0.5">
+                  {g.jobs.map((o, i) => (
+                    <span key={o.id}>
+                      {i > 0 && ", "}
+                      <TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
