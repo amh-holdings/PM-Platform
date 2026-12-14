@@ -219,6 +219,7 @@ fastify.post("/extract-project-details", async (request, reply) => {
     .from("project_documents")
     .select("file_name, extracted_text")
     .eq("project_id", project_id)
+    .is("superseded_at", null)
     .eq("category", "prime_contract")
     .eq("text_status", "ready");
 
@@ -367,6 +368,7 @@ fastify.post("/extract-sov", async (request, reply) => {
     .from("project_documents")
     .select("file_name, extracted_text")
     .eq("project_id", project_id)
+    .is("superseded_at", null)
     .eq("category", "exhibit")
     .eq("text_status", "ready")
     .ilike("file_name", "%exhibit_e%");
@@ -375,6 +377,7 @@ fastify.post("/extract-sov", async (request, reply) => {
     .from("project_documents")
     .select("file_name, extracted_text")
     .eq("project_id", project_id)
+    .is("superseded_at", null)
     .eq("category", "prime_contract")
     .eq("text_status", "ready");
 

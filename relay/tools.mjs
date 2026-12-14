@@ -33,6 +33,11 @@ export function buildTools(supabase) {
             "rfi",
             "daily_log",
             "email",
+            "coi",
+            "w9",
+            "bond",
+            "lien_waiver",
+            "invoice",
             "other",
           ])
           .optional()
@@ -43,6 +48,8 @@ export function buildTools(supabase) {
           .from("project_documents")
           .select("id, file_name, category, pages_count, size_bytes, text_status")
           .eq("project_id", project_id)
+          // Superseded versions (0095) are on record but never an answer.
+          .is("superseded_at", null)
           .order("category")
           .order("file_name");
         if (category) q = q.eq("category", category);
@@ -109,6 +116,7 @@ export function buildTools(supabase) {
           .from("project_documents")
           .select("id, file_name, category, extracted_text")
           .eq("project_id", project_id)
+          .is("superseded_at", null)
           .eq("text_status", "ready")
           .ilike("extracted_text", `%${query}%`);
         if (error) return textResult(`Error: ${error.message}`);

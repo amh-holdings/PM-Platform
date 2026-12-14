@@ -25,11 +25,24 @@ export async function DocumentsSection({ projectId }: Props) {
   // because migrations here are applied by hand: selecting a column that does
   // not exist yet 400s and takes the whole documents page down with it.
   // 0090 (owner invoices) is tried first, then 0083 alone, then neither.
-  const withOwner = await supabase
+  // 0102 (version, status) and 0095 (superseded) are tried first of all.
+  const OWNER_COLS = `${BASE_COLS}, subcontractor_id, valid_until, owner_invoice, pay_application_id`;
+  const withVersion = await supabase
     .from("project_documents")
-    .select(`${BASE_COLS}, subcontractor_id, valid_until, owner_invoice, pay_application_id`)
+    .select(`${OWNER_COLS}, version_date, doc_status, superseded_at`)
     .eq("project_id", projectId)
     .order("uploaded_at", { ascending: false, nullsFirst: false });
+  const versionEnabled = !withVersion.error;
+  const withOwner = versionEnabled
+    ? (withVersion as unknown as Awaited<ReturnType<typeof ownerQuery>>)
+    : await ownerQuery();
+  function ownerQuery() {
+    return supabase
+      .from("project_documents")
+      .select(OWNER_COLS)
+      .eq("project_id", projectId)
+      .order("uploaded_at", { ascending: false, nullsFirst: false });
+  }
   const ownerEnabled = !withOwner.error;
 
   const withCompliance = ownerEnabled
@@ -52,8 +65,13 @@ export async function DocumentsSection({ projectId }: Props) {
       ).data;
 
   const rows = (documents ?? []) as Array<
-    NonNullable<typeof withOwner.data>[number]
+    NonNullable<typeof withOwner.data>[number] & {
+      version_date?: string | null;
+      doc_status?: string | null;
+      superseded_at?: string | null;
+    }
   >;
+  const currentCount = rows.filter((d) => !d.superseded_at).length;
 
   // The roster, for the Sub dropdown. Active only: a COI belongs to a sub who
   // is still on the job, and a dropdown of everyone who ever was buries them.
@@ -111,7 +129,8 @@ export async function DocumentsSection({ projectId }: Props) {
         </div>
         {rows.length > 0 && (
           <p className="text-xs text-muted-foreground">
-            {rows.length} {rows.length === 1 ? "file indexed" : "files indexed"}
+            {currentCount} {currentCount === 1 ? "file indexed" : "files indexed"}
+            {rows.length > currentCount ? `, ${rows.length - currentCount} superseded` : ""}
           </p>
         )}
       </div>
@@ -123,6 +142,7 @@ export async function DocumentsSection({ projectId }: Props) {
         groups={groups}
         subs={subRoster ?? []}
         complianceEnabled={complianceEnabled}
+        versionEnabled={versionEnabled}
         ownerEnabled={ownerEnabled}
         ownerName={project?.client ?? null}
         afps={(afps ?? []).map((a) => ({ id: a.id, label: a.app_number }))}

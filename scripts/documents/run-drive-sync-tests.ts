@@ -15,7 +15,11 @@
 import {
   SUSSEX_PROJECT_ID,
   classify,
+  docStatus,
   driveFileChanged,
+  nameCategory,
+  parseVersion,
+  versionGroups,
   matchRule,
   shouldEnterFolder,
   siblingLosers,
@@ -276,7 +280,9 @@ check("Legal_Markup", refused(SUB, "IBT-Exactus_PSA_IBT-Legal_Markup_2026-08-05.
 check("CLEAN Copy", refused(PPE, "Professional_Services_Agreement_CLEAN Copy (PPE 8.25.2026).pdf"));
 check("- Copy", refused("09_Financials/Invoices_Owner", "Pay Application #03 - Copy.pdf"));
 check("Copy of", refused("09_Financials/Invoices_Owner", "Copy of Pay Application #03.pdf"));
-check("Partially Executed", refused(SUB, "IBT-Exactus_PSA_2026-08-12 -Partially Executed.pdf"));
+// Since 2026-12-14 a partially executed copy uploads as PX and is superseded
+// by the FX copy when there is one, rather than being refused.
+check("Partially Executed is kept (status PX)", kept(SUB, "IBT-Exactus_PSA_2026-08-12 -Partially Executed.pdf"));
 check("Invoice Template BLANK", refused("09_Financials/Invoices_Owner", "Invoice Template  BLANK.docx"));
 check("TEMPLATE in Exhibit S", refused("11_Exhibit_S_DE_Deliverables", "List of Deliverables_TEMPLATE v2026-05-20.pdf"));
 check("Word subcontract", refused(SUB, "Professional Services Agreement JV 20260625 (1).docx"));
@@ -303,30 +309,13 @@ check(
 );
 const f = (key: string, folder: string, fileName: string, md5: string | null = null) => ({ key, folder, fileName, md5 });
 {
+  // Signature stages are no longer settled by skipping: siblingLosers only
+  // removes byte-identical duplicates. versionGroups orders the stages.
   const all = [
     f("u", SUB, "AHC Constructors LLC - Sussex CSG - Aug 2026.pdf"),
     f("s", SUB, "AHC Constructors LLC - Sussex CSG - Aug 2026 - Signed.pdf"),
   ];
-  const l = siblingLosers(all, new Set(["u", "s"]));
-  check("unsigned loses to signed beside it", l.has("u") && !l.has("s"), Array.from(l));
-}
-{
-  // The partially executed copy is already refused by name, so it is not a
-  // candidate, and it must still knock out the unsigned one.
-  const all = [
-    f("p", SUB, "IBT-Exactus_PSA_2026-08-12 -Partially Executed.pdf"),
-    f("u", SUB, "IBT-Exactus_PSA_2026-08-12.pdf"),
-  ];
-  const l = siblingLosers(all, new Set(["u"]));
-  check("a refused partial copy still retires the unsigned one", l.has("u"), Array.from(l));
-}
-{
-  const all = [
-    f("s", PPE, "Release and Use Agreement - PPE - Signed.pdf"),
-    f("x", PPE, "Release and Use Agreement - PPE - Fully Executed.pdf"),
-  ];
-  const l = siblingLosers(all, new Set(["s", "x"]));
-  check("signed loses to fully executed", l.has("s") && !l.has("x"), Array.from(l));
+  check("signature stages are not skipped any more", siblingLosers(all, new Set(["u", "s"])).size === 0);
 }
 {
   const all = [
@@ -356,6 +345,84 @@ const f = (key: string, folder: string, fileName: string, md5: string | null = n
   const all = [f("copy", "x", "Layout - Copy.pdf", "m"), f("real", "x/y", "Layout.pdf", "m")];
   const l = siblingLosers(all, new Set(["real"]), new Set(["real"]));
   check("a copy refused by name cannot knock out the real one", !l.has("real"), Array.from(l));
+}
+
+console.log("\n=== category by file name (2026-12-14) ===");
+const catOf = (folder: string, file: string) => {
+  const v = classify(cfg, folder, file);
+  return v.ok ? v.value.category : null;
+};
+const EPC = "01_Contracts/EPC_Agreement/4. Executed Agreements";
+const APPROVED = "04_Procurement/Vendor_Submittals_Datasheets/Approved";
+check("conditional waiver in the EPC folder is a Lien Waiver", catOf(EPC, "Exhibit F-1 - Conditional Waiver.pdf") === "lien_waiver");
+check("datasheet in Approved is a Spec", catOf(APPROVED, "SMA Sunny Central Datasheet.pdf") === "spec");
+check("O&M guide is a Spec", catOf(APPROVED, "Inverter O&M Manual.pdf") === "spec");
+check("installation guide is a Spec", catOf(APPROVED, "Tracker Installation Guide Rev 20260801.pdf") === "spec");
+check("vendor layout is a Drawing", catOf(APPROVED, "ATI Layout_3-17-26.pdf") === "drawing");
+check("planar is a Drawing", catOf(APPROVED, "Tracker Planar Set.pdf") === "drawing");
+check("quote is Other", catOf(SUB, "Ampacity Quote 11-16-26.pdf") === "other");
+check("proposal is Other", catOf(SUB, "SCS Civil Proposal.pdf") === "other");
+check("change order is an Amendment", catOf(SUB, "Change Order 01 - Fully Executed.pdf") === "amendment");
+check("'Specialty' is not a spec sheet", nameCategory("Specialty Contractors List.pdf") === null);
+check("plain contract keeps its folder type", catOf(SUB, "Exactus PSA - 2026 08 14 - Fully Executed.pdf") === "subcontract");
+
+console.log("\n=== status ===");
+const st = (folder: string, file: string) => docStatus(folder, file).status;
+check("Fully Executed is FX", st(SUB, "Exactus PSA - Fully Executed.pdf") === "FX");
+check("FX is FX", st(EPC, "Dimension - IBT AHC Sussex Series - EPCA FINAL (FX).pdf") === "FX");
+check("Partially Executed is PX, not FX", st(SUB, "PSA -Partially Executed.pdf") === "PX");
+check("PX is PX", st(SUB, "PSA (PX).pdf") === "PX");
+check("Signed is Signed, flagged for review", st(SUB, "PSA - Signed.pdf") === "Signed" && docStatus(SUB, "PSA - Signed.pdf").review);
+check("Stamped_Sealed_Sets folder is Stamped", st("03_Engineering/Stamped_Sealed_Sets", "Civil Set.pdf") === "Stamped");
+check("'Sealed' in the name is Stamped", st("03_Engineering/Drawings/IFC", "E-101 Sealed.pdf") === "Stamped");
+check("IFC folder is IFC", st("03_Engineering/Drawings/IFC", "E-101.pdf") === "IFC");
+check("Draft is Draft", st(SUB, "PSA_DRAFT_2026.pdf") === "Draft");
+check("anything else is Final", st("09_Financials/Invoices_Owner", "Pay Application #03 20261030.pdf") === "Final");
+
+console.log("\n=== version ===");
+check("Rev date", parseVersion("Pay Application #01 Rev 20260715.pdf", null).date === "2026-07-15" && parseVersion("Pay Application #01 Rev 20260715.pdf", null).source === "rev");
+check("date in the name", parseVersion("Pay Application #01 20260626.pdf", null).date === "2026-06-26");
+check("M-D-YYYY in the name", parseVersion("PSA 8.27.2026 - Fully Executed.pdf", null).date === "2026-08-27");
+check("no date: Drive's modified date", parseVersion("Contract.pdf", "2026-11-02T15:04:05Z").date === "2026-11-02");
+check("an impossible date is not a date", parseVersion("Sheet 20261399.pdf", null).source !== "name");
+
+console.log("\n=== versions of one document ===");
+const m = (key: string, fileName: string, extra: Partial<{ folder: string | null; category: string }> = {}) => {
+  const v = parseVersion(fileName, null);
+  return { key, fileName, category: extra.category ?? "invoice", folder: extra.folder === undefined ? "f" : extra.folder,
+    status: docStatus("", fileName).status, versionDate: v.date };
+};
+{
+  const g = versionGroups([
+    m("orig", "Pay Application #01 20260626.pdf"),
+    m("rev", "Pay Application #01 Rev 20260715.pdf"),
+  ]);
+  check("Rev and its original are one document, Rev current", g.length === 1 && g[0][0].key === "rev", g.map((x) => x.map((y) => y.key)));
+}
+{
+  const g = versionGroups([m("jan", "Invoice 20260131.pdf"), m("feb", "Invoice 20260228.pdf")]);
+  check("two monthly invoices, neither revised, stay two documents", g.length === 2);
+}
+{
+  const g = versionGroups([
+    m("px", "PSA 2026-08-12 -Partially Executed.pdf", { category: "subcontract" }),
+    m("fx", "PSA 2026-08-12 - Fully Executed.pdf", { category: "subcontract" }),
+  ]);
+  check("FX beats PX of the same document", g.length === 1 && g[0][0].key === "fx", g.map((x) => x.map((y) => y.key)));
+}
+{
+  const g = versionGroups([
+    m("a", "Datasheet.pdf", { folder: "ATI", category: "spec" }),
+    m("b", "Datasheet.pdf", { folder: "GridPower", category: "spec" }),
+  ]);
+  check("same name in two vendor folders is two documents", g.length === 2);
+}
+{
+  const g = versionGroups([
+    m("app", "Pay Application #01 20260626.pdf", { folder: null }),
+    m("new", "Pay Application #01 Rev 20260715.pdf", { folder: "09_Financials/Invoices_Owner" }),
+  ]);
+  check("a hand-uploaded original is found from any folder", g.length === 1 && g[0][0].key === "new");
 }
 
 console.log("\n" + "=".repeat(60));

@@ -235,7 +235,6 @@ export const NOT_FINAL_NAME_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: s
   { pattern: /red[\s_-]?lines?/i, reason: "redline" },
   { pattern: word("mark[\\s_-]?ups?"), reason: "markup" },
   { pattern: /clean[\s_-]*copy/i, reason: "clean copy, not the signed one" },
-  { pattern: /partial(ly)?[\s_-]*executed/i, reason: "partially executed" },
   { pattern: word("templates?"), reason: "template" },
   { pattern: word("blank"), reason: "blank form" },
 ];
@@ -339,24 +338,10 @@ export function siblingLosers(
 ): Map<string, string> {
   const losers = new Map<string, string>();
 
-  const groups = new Map<string, SiblingFile[]>();
-  for (const f of all) {
-    const k = `${f.folder}\u0000${signatureStem(f.fileName)}`;
-    const g = groups.get(k);
-    if (g) g.push(f);
-    else groups.set(k, [f]);
-  }
-  for (const g of Array.from(groups.values())) {
-    if (g.length < 2) continue;
-    const best = g.reduce((a, b) => (signatureRank(b.fileName) > signatureRank(a.fileName) ? b : a));
-    const top = signatureRank(best.fileName);
-    if (top === 0) continue;
-    for (const f of g) {
-      if (candidates.has(f.key) && signatureRank(f.fileName) < top) {
-        losers.set(f.key, `older signature stage of "${best.fileName}"`);
-      }
-    }
-  }
+  // Two signature stages of one document used to be settled here by skipping
+  // the less signed copy. Since 2026-12-14 both upload and the less signed
+  // one is filed as Superseded instead (versionGroups), so it is on record
+  // and out of the AI Q&A rather than missing.
 
   const byMd5 = new Map<string, SiblingFile[]>();
   for (const f of all) {
@@ -451,7 +436,9 @@ export function classify(
     }
   }
 
-  const category = refined ?? rule.category;
+  // The name speaks before the folder: a conditional waiver filed in the
+  // EPC folder is a lien waiver, and a datasheet in Approved is a spec.
+  const category = nameCategory(fileName) ?? refined ?? rule.category;
   const notFinal = nameSkipReason(category, fileName);
   if (notFinal) return { ok: false, reason: notFinal };
 
@@ -492,4 +479,174 @@ export function driveFileChanged(
     return incoming.modifiedAt !== stored.modifiedAt;
   }
   return false;
+}
+
+// --- Category by file name ----------------------------------------------------
+//
+// The app's full "Upload as" list, not only the nine the first rules used.
+// Zarina, 2026-12-14: waivers are Lien Waiver, datasheets and O&M or
+// installation guides are Spec, vendor layouts and planars are Drawing,
+// quotes and proposals are Other, change orders and amendments are Amendment.
+
+const NAME_CATEGORY_RULES: ReadonlyArray<{ pattern: RegExp; category: DocumentCategory }> = [
+  { pattern: /waiver/i, category: "lien_waiver" },
+  { pattern: /change[\s_-]*order|amendment|(^|[^a-z0-9])co[\s_-]*#?\s*\d/i, category: "amendment" },
+  {
+    pattern:
+      /data[\s_-]*sheets?|spec(ification)?[\s_-]*sheets?|(^|[^a-z0-9])o\s*&\s*m([^a-z0-9]|$)|o[\s_-]*and[\s_-]*m([^a-z0-9]|$)|operation(s)?[\s_-]*(and|&)[\s_-]*maintenance|install(ation)?[\s_-]*(guide|manual|instructions?)|user[\s_-]*(guide|manual)/i,
+    category: "spec",
+  },
+  { pattern: /layout|planar/i, category: "drawing" },
+  { pattern: /(^|[^a-z0-9])(quotes?|quotation|proposals?)([^a-z0-9]|$)/i, category: "other" },
+];
+
+/** The category a file name implies on its own, or null to let the folder decide. */
+export function nameCategory(fileName: string): DocumentCategory | null {
+  const s = stem(fileName);
+  for (const r of NAME_CATEGORY_RULES) if (r.pattern.test(s)) return r.category;
+  return null;
+}
+
+// --- Status --------------------------------------------------------------------
+
+export const DOC_STATUSES = ["FX", "PX", "Signed", "Stamped", "IFC", "Draft", "Final"] as const;
+export type DocStatus = (typeof DOC_STATUSES)[number];
+
+/**
+ * A document's execution or issue status, from its name and folder.
+ * `review` is set for "Signed", which does not say by whom.
+ */
+export function docStatus(relPath: string, fileName: string): { status: DocStatus; review: boolean } {
+  const s = stem(fileName);
+  if (word("drafts?").test(s)) return { status: "Draft", review: false };
+  // Partially before fully: "Partially Executed" also contains "Executed".
+  if (/partial(ly)?[\s_-]*executed/i.test(s) || word("px").test(s)) return { status: "PX", review: false };
+  if (/fully[\s_-]*executed/i.test(s) || word("fx").test(s)) return { status: "FX", review: false };
+  if (word("signed").test(s)) return { status: "Signed", review: true };
+  if (underPrefix(relPath, "03_Engineering/Stamped_Sealed_Sets") || word("stamped|sealed").test(s)) {
+    return { status: "Stamped", review: false };
+  }
+  if (underPrefix(relPath, "03_Engineering/Drawings/IFC")) return { status: "IFC", review: false };
+  return { status: "Final", review: false };
+}
+
+/** How signed a status is, for picking the current copy of one document. */
+export function statusRank(status: string | null | undefined): number {
+  return status === "FX" ? 3 : status === "Signed" ? 2 : status === "PX" ? 1 : 0;
+}
+
+// --- Version -------------------------------------------------------------------
+
+const REV_DATE = /rev[\s_.-]*(20\d{2})-?(\d{2})-?(\d{2})(?![0-9])/i;
+
+function isoIfValid(y: string, m: string, d: string): string | null {
+  const iso = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+  const t = Date.parse(`${iso}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+/**
+ * The version date, and where it came from: "Rev" plus a date in the name,
+ * else any other date in the name, else Drive's modified date.
+ */
+export function parseVersion(
+  fileName: string,
+  modifiedAt: string | null,
+): { date: string | null; source: "rev" | "name" | "modified" | "none" } {
+  const s = stem(fileName);
+  const rev = s.match(REV_DATE);
+  if (rev) {
+    const iso = isoIfValid(rev[1], rev[2], rev[3]);
+    if (iso) return { date: iso, source: "rev" };
+  }
+  const ymd = s.match(/(^|[^0-9])(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?![0-9])/);
+  if (ymd) {
+    const iso = isoIfValid(ymd[2], ymd[3], ymd[4]);
+    if (iso) return { date: iso, source: "name" };
+  }
+  const mdy = s.match(/(^|[^0-9])(\d{1,2})[-_.](\d{1,2})[-_.](20\d{2})(?![0-9])/);
+  if (mdy) {
+    const iso = isoIfValid(mdy[4], mdy[2], mdy[3]);
+    if (iso) return { date: iso, source: "name" };
+  }
+  if (modifiedAt && Number.isFinite(Date.parse(modifiedAt))) {
+    return { date: new Date(modifiedAt).toISOString().slice(0, 10), source: "modified" };
+  }
+  return { date: null, source: "none" };
+}
+
+/** The name with its Rev date and execution words taken out. */
+export function versionKey(fileName: string): string {
+  return stem(fileName)
+    .toLowerCase()
+    .replace(new RegExp(REV_DATE.source, "ig"), " ")
+    .replace(/(fully|partially|partial)?[\s_-]*executed/g, " ")
+    .replace(/(^|[^a-z0-9])(signed|fx|px)(?=[^a-z0-9]|$)/g, " ")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+/**
+ * The same key with every date taken out. Used only when one side carries a
+ * Rev date, so "Pay Application #01 Rev 20260715" finds the original
+ * "Pay Application #01 20260626" - but two monthly invoices, neither revised,
+ * never fold into one.
+ */
+export function versionKeyNoDates(fileName: string): string {
+  return stem(fileName)
+    .toLowerCase()
+    .replace(new RegExp(REV_DATE.source, "ig"), " ")
+    .replace(/(^|[^0-9])20\d{2}[-_.]?\d{2}[-_.]?\d{2}(?![0-9])/g, " ")
+    .replace(/(^|[^0-9])\d{1,2}[-_.]\d{1,2}[-_.]20\d{2}(?![0-9])/g, " ")
+    .replace(/(fully|partially|partial)?[\s_-]*executed/g, " ")
+    .replace(/(^|[^a-z0-9])(signed|fx|px)(?=[^a-z0-9]|$)/g, " ")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+export type VersionMember = {
+  key: string;
+  fileName: string;
+  category: string;
+  /** Drive folder; null for a file uploaded by hand, which matches any folder. */
+  folder: string | null;
+  status: string | null;
+  versionDate: string | null;
+};
+
+/** Same document: same category, same folder where both have one, same name apart from Rev date and execution words. */
+function sameDocument(a: VersionMember, b: VersionMember): boolean {
+  if (a.category !== b.category) return false;
+  if (a.folder != null && b.folder != null && a.folder !== b.folder) return false;
+  if (versionKey(a.fileName) === versionKey(b.fileName)) return true;
+  const revised = REV_DATE.test(stem(a.fileName)) || REV_DATE.test(stem(b.fileName));
+  return revised && versionKeyNoDates(a.fileName) === versionKeyNoDates(b.fileName);
+}
+
+/**
+ * Members grouped into documents, each group ordered current first: the most
+ * signed copy (FX over Signed over PX over the rest), then the latest
+ * version date.
+ */
+export function versionGroups<T extends VersionMember>(members: ReadonlyArray<T>): T[][] {
+  const parent = members.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < members.length; i++) {
+    for (let j = i + 1; j < members.length; j++) {
+      if (sameDocument(members[i], members[j])) parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map<number, T[]>();
+  members.forEach((m, i) => {
+    const r = find(i);
+    const g = groups.get(r);
+    if (g) g.push(m);
+    else groups.set(r, [m]);
+  });
+  return Array.from(groups.values()).map((g) =>
+    [...g].sort(
+      (a, b) =>
+        statusRank(b.status) - statusRank(a.status) ||
+        (b.versionDate ?? "").localeCompare(a.versionDate ?? "") ||
+        a.fileName.localeCompare(b.fileName),
+    ),
+  );
 }
