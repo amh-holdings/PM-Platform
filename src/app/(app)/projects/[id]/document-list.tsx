@@ -38,6 +38,11 @@ type DocumentRow = {
   text_status: DocumentTextStatus;
   uploaded_at: string | null;
   pages_count: number | null;
+  /** 0102. */
+  version_date?: string | null;
+  doc_status?: string | null;
+  /** 0095: set, the row is an older version, hidden by default. */
+  superseded_at?: string | null;
 };
 
 type DocumentGroup = {
@@ -52,6 +57,8 @@ type Props = {
   /** Empty until migration 0083 lands, which hides the Sub and Expires cells. */
   subs?: SubOption[];
   complianceEnabled?: boolean;
+  /** Migration 0102: Version and Status columns, superseded rows hidden. */
+  versionEnabled?: boolean;
   /** Migration 0090: the dropdown can also say the file is the owner's. */
   ownerEnabled?: boolean;
   ownerName?: string | null;
@@ -92,11 +99,22 @@ const TEXT_STATUS_TONE: Record<DocumentTextStatus, string> = {
   skipped: "bg-muted text-muted-foreground",
 };
 
+const STATUS_TONE: Record<string, string> = {
+  FX: "bg-emerald-100 text-emerald-900",
+  PX: "bg-amber-100 text-amber-900",
+  Signed: "bg-sky-100 text-sky-900",
+  Stamped: "bg-indigo-100 text-indigo-900",
+  IFC: "bg-indigo-100 text-indigo-900",
+  Draft: "bg-red-100 text-red-900",
+  Final: "bg-muted text-foreground",
+};
+
 export function DocumentList({
   projectId,
   groups,
   subs = [],
   complianceEnabled = false,
+  versionEnabled = false,
   ownerEnabled = false,
   ownerName = null,
   afps = [],
@@ -108,6 +126,12 @@ export function DocumentList({
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [bulkCategory, setBulkCategory] = useState<DocumentCategory>("drawing");
   const [bulkBusy, setBulkBusy] = useState(false);
+  // Superseded versions stay on record but out of the way.
+  const [showSuperseded, setShowSuperseded] = useState(false);
+  const supersededCount = groups.reduce((n, g) => n + g.documents.filter((d) => d.superseded_at).length, 0);
+  const visibleGroups = groups
+    .map((g) => ({ ...g, documents: showSuperseded ? g.documents : g.documents.filter((d) => !d.superseded_at) }))
+    .filter((g) => g.documents.length > 0);
   const [, startTransition] = useTransition();
 
   // Every row on the page, in the order it is drawn, so shift-click can range
@@ -304,7 +328,18 @@ export function DocumentList({
           </span>
         </div>
       )}
-      {groups.map((group) => (
+      {supersededCount > 0 && (
+        <div className="flex justify-end text-xs">
+          <button
+            type="button"
+            className="text-muted-foreground underline-offset-2 hover:underline"
+            onClick={() => setShowSuperseded((v) => !v)}
+          >
+            {showSuperseded ? "Hide superseded versions" : `Show superseded versions (${supersededCount})`}
+          </button>
+        </div>
+      )}
+      {visibleGroups.map((group) => (
         <details
           key={group.category}
           open={group.defaultOpen}
@@ -344,6 +379,12 @@ export function DocumentList({
                     />
                   </th>
                   <th className="px-4 py-2 font-medium">File</th>
+                  {versionEnabled && (
+                    <>
+                      <th className="px-4 py-2 font-medium">Version</th>
+                      <th className="px-4 py-2 font-medium">Status</th>
+                    </>
+                  )}
                   <th className="px-4 py-2 font-medium">Size</th>
                   <th className="px-4 py-2 font-medium">Text</th>
                   <th className="px-4 py-2 font-medium">Uploaded</th>
@@ -378,9 +419,28 @@ export function DocumentList({
                         onChange={() => {}}
                       />
                     </td>
-                    <td className="px-4 py-2.5 font-medium">
+                    <td className={cn("px-4 py-2.5 font-medium", doc.superseded_at && "text-muted-foreground line-through")}>
                       {doc.file_name}
+                      {doc.superseded_at && (
+                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium no-underline">Superseded</span>
+                      )}
                     </td>
+                    {versionEnabled && (
+                      <>
+                        <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-muted-foreground">
+                          {doc.version_date ?? "-"}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {doc.doc_status ? (
+                            <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", STATUS_TONE[doc.doc_status] ?? "bg-muted")}>
+                              {doc.doc_status}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">-</span>
+                          )}
+                        </td>
+                      </>
+                    )}
                     <td className="px-4 py-2.5 tabular-nums text-muted-foreground">
                       {formatBytes(doc.size_bytes)}
                     </td>
