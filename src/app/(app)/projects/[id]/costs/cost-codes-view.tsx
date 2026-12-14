@@ -13,6 +13,8 @@ type CostCodeRow = Parameters<typeof CostCodeList>[0]["codes"][number];
 type Props = {
   projectId: string;
   codes: CostCodeRow[];
+  /** False until migration 0103 adds cost_codes.category. */
+  categoryReady?: boolean;
   paid: { cost_code_id: string; month: string; amount: number }[];
   /** Null until migration 0070 is applied. */
   transactions: CostTxn[] | null;
@@ -22,7 +24,7 @@ type Props = {
 // its months and the QuickBooks lines behind them. "By month" is the same money
 // laid out as a grid, for "what did we spend in March across every code" - its
 // column totals tie to QuickBooks month by month.
-export function CostCodesView({ projectId, codes, paid, transactions }: Props) {
+export function CostCodesView({ projectId, codes, categoryReady = true, paid, transactions }: Props) {
   const [view, setView] = useState<"code" | "month">("code");
   const monthCodes: MonthCode[] = codes.map((c) => ({
     id: c.id,
@@ -70,7 +72,12 @@ export function CostCodesView({ projectId, codes, paid, transactions }: Props) {
       </div>
 
       {view === "code" ? (
-        <CostCodeList projectId={projectId} codes={codes} transactions={transactions} />
+        <CostCodeList
+          projectId={projectId}
+          codes={codes}
+          categoryReady={categoryReady}
+          transactions={transactions}
+        />
       ) : (
         <CostByMonth codes={monthCodes} paid={paid} transactions={transactions} />
       )}

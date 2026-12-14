@@ -55,6 +55,14 @@ import {
   type PoForecastLine,
 } from "@/lib/po-payment-forecast";
 import { hasBillingEvidence } from "@/lib/billing-progress";
+import {
+  TradeTally,
+  costCodeTrade,
+  gcWeightsFromSov,
+  sovLineTrade,
+  UNCATEGORIZED,
+  type TradeBreakdown,
+} from "@/lib/trade-breakdown";
 import { isProgressBilled, spreadByTaskDays, type SpreadTask } from "@/lib/progress-billing-spread";
 import { effectiveLineProgress, type AmendmentRow } from "@/lib/sov-amendments";
 import {
@@ -159,6 +167,12 @@ export type ProjectionResult = {
     cashOut: number;
     cashNet: number;
   };
+  /**
+   * The same money by trade, month by month (trade-breakdown.ts). Every
+   * amount below is tagged where it is added to a month, so the trades sum to
+   * rows exactly; nothing here feeds back into the rows or totals.
+   */
+  byTrade: TradeBreakdown;
 };
 
 const DEFAULT_MONTHS = 12;
@@ -214,6 +228,7 @@ export async function buildProjection(
     projectRes, entriesRes, forecastsRes, paymentsRes, posRes, linesRes, tasksRes,
     subSovRes, subBilledRes, changeOrdersRes, payAppsRes,
     poLinesRes, commodityLinksRes, dprsRes, subAppsRes, amendmentsRes,
+    costCodesRes,
   ] =
     await Promise.all([
       supabase
@@ -326,10 +341,46 @@ export async function buildProjection(
         .from("billing_line_amendments")
         .select("amendment_line_id, base_line_id, amount")
         .eq("project_id", projectId),
+      // Only to say which trade a sub or a PO belongs to, through the cost
+      // code it is linked to. "*" because category does not exist until 0103.
+      supabase
+        .from("cost_codes")
+        .select("*")
+        .eq("project_id", projectId),
     ]);
 
   const warnings: ProjectionWarning[] = [];
   const notes: ProjectionNote[] = [];
+
+  // ---- TRADE TAGS ---- (read-only: they label amounts, never change them)
+  const tally = new TradeTally();
+  const tradeOfLine = new Map<string, string>();
+  for (const l of linesRes.data ?? []) tradeOfLine.set(l.id, sovLineTrade(l));
+  const lineTrade = (id: string | null | undefined) =>
+    (id ? tradeOfLine.get(id) : undefined) ?? UNCATEGORIZED;
+  const tradeOfSub = new Map<string, string>();
+  const tradeOfPo = new Map<string, string>();
+  for (const c of (costCodesRes.data ?? []) as {
+    code: string;
+    category?: string | null;
+    subcontractor_id: string | null;
+    procurement_order_id: string | null;
+  }[]) {
+    const t = costCodeTrade(c);
+    if (c.subcontractor_id && !tradeOfSub.has(c.subcontractor_id)) tradeOfSub.set(c.subcontractor_id, t);
+    if (c.procurement_order_id && !tradeOfPo.has(c.procurement_order_id)) tradeOfPo.set(c.procurement_order_id, t);
+  }
+  const subTrade = (id: string | null | undefined) =>
+    (id ? tradeOfSub.get(id) : undefined) ?? UNCATEGORIZED;
+  // A PO with no cost code pointing at it is still a purchase.
+  const poTrade = (id: string | null | undefined) =>
+    (id ? tradeOfPo.get(id) : undefined) ?? "Procurement";
+  // Retainage is released in one sum per side; these say whose it was.
+  const ownerRetByTrade = new Map<string, number>();
+  const subRetByTrade = new Map<string, number>();
+  const addRet = (m: Map<string, number>, trade: string, amount: number) => {
+    if (amount) m.set(trade, (m.get(trade) ?? 0) + amount);
+  };
   // Unpaid money whose date has passed is overdue, not history.
   const notPast = (m: string) => (m < todayIso ? todayIso : m);
 
@@ -501,6 +552,10 @@ export async function buildProjection(
     const cashBucket = get(cashMonth);
     cashBucket.cashIn += Math.max(0, gross - retainage);
     if (ownerPaid) cashBucket.cashInActual += Math.max(0, gross - retainage);
+
+    const entryTrade = lineTrade((e as { billing_line_id?: string | null }).billing_line_id);
+    tally.add(entryTrade, accrualMonth, "revenue", gross);
+    tally.add(entryTrade, cashMonth, "cashIn", Math.max(0, gross - retainage));
   }
 
   for (const move of Array.from(ownerMoves.values())) {
@@ -660,6 +715,11 @@ export async function buildProjection(
       const cashMonth =
         ownerTermsDays > 0 ? shiftByDaysToMonth(lineMonth, ownerTermsDays) : lineMonth;
       get(cashMonth).cashIn += amount - retainage;
+
+      const t = lineTrade(line.id);
+      tally.add(t, lineMonth, "revenue", amount);
+      tally.add(t, cashMonth, "cashIn", amount - retainage);
+      addRet(ownerRetByTrade, t, retainage);
     }
   }
 
@@ -806,6 +866,11 @@ export async function buildProjection(
     outBucket.subCashOut += netOut;
     outBucket.cashOutForecast += netOut;
     forecastSubRetainage += remaining * retPct;
+
+    const t = subTrade(line.subcontractor_id);
+    tally.add(t, at.month, "cost", remaining);
+    tally.add(t, cashMonth, "cashOut", netOut);
+    addRet(subRetByTrade, t, remaining * retPct);
   }
 
   // ---- SUB COSTS -> Cost (accrual) + Cash Out (cash basis) ----
@@ -845,6 +910,10 @@ export async function buildProjection(
     cashBucket.subCashOut += netCash;
     if (Number(f.actual_amount ?? 0) > 0) cashBucket.cashOutActual += netCash;
     else cashBucket.cashOutForecast += netCash;
+
+    const t = costCodeTrade(code as { code?: string | null; category?: string | null } | null);
+    tally.add(t, fMonth, "cost", gross);
+    tally.add(t, cashMonth, "cashOut", netCash);
   }
 
   // ---- VENDOR PAYMENTS -> Cost (accrual, at milestone) + Cash Out ----
@@ -869,9 +938,12 @@ export async function buildProjection(
     retainage_this_period: number | null;
     paid_at: string | null;
     due_date: string | null;
+    subcontractor_id?: string | null;
   }[]) {
     if (a.status === "rejected") continue;
     forecastSubRetainage += Number(a.approved_retainage ?? a.retainage_this_period ?? 0);
+    const appTrade = subTrade(a.subcontractor_id);
+    addRet(subRetByTrade, appTrade, Number(a.approved_retainage ?? a.retainage_this_period ?? 0));
     // The cost side of the same bill, in the month the work was billed. The
     // SOV loop prices only what is left to bill, so without this a billed
     // line was cash out with no cost behind it and margin read high by every
@@ -881,6 +953,7 @@ export async function buildProjection(
     if (billedGross > 0 && workDate) {
       const accrual = get(monthIsoFromDate(String(workDate)));
       accrual.subCostIncurred += billedGross;
+      tally.add(appTrade, monthIsoFromDate(String(workDate)), "cost", billedGross);
       accrual.hasActualCost = true;
       accrual.confidenceSignals.push("high");
     }
@@ -888,12 +961,15 @@ export async function buildProjection(
     if (amt <= 0) continue;
     if (a.status === "paid" && a.paid_at) {
       const b = get(monthIsoFromDate(String(a.paid_at)));
+      tally.add(appTrade, monthIsoFromDate(String(a.paid_at)), "cashOut", amt);
       b.subCashOut += amt;
       b.cashOutActual += amt;
       b.hasActualCost = true;
       b.confidenceSignals.push("high");
     } else {
-      const b = get(notPast(a.due_date ? monthIsoFromDate(String(a.due_date)) : todayIso));
+      const dueMonth = notPast(a.due_date ? monthIsoFromDate(String(a.due_date)) : todayIso);
+      const b = get(dueMonth);
+      tally.add(appTrade, dueMonth, "cashOut", amt);
       b.subCashOut += amt;
       b.cashOutForecast += amt;
       b.confidenceSignals.push("medium");
@@ -973,6 +1049,8 @@ export async function buildProjection(
     const bucket = get(month);
     bucket.vendorCostIncurred += amount;
     bucket.vendorCashOut += amount;
+    tally.add(poTrade(p.procurement_order_id), month, "cost", amount);
+    tally.add(poTrade(p.procurement_order_id), month, "cashOut", amount);
     if (p.paid_at) {
       bucket.cashOutActual += amount;
       bucket.hasActualCost = true;
@@ -987,6 +1065,11 @@ export async function buildProjection(
   let totalOwnerRetainage = forecastRetainage;
   for (const e of entriesRes.data ?? []) {
     totalOwnerRetainage += Number(e.retainage_amount ?? 0);
+    addRet(
+      ownerRetByTrade,
+      lineTrade((e as { billing_line_id?: string | null }).billing_line_id),
+      Number(e.retainage_amount ?? 0),
+    );
   }
   let totalSubRetainage = forecastSubRetainage;
   for (const f of forecastsRes.data ?? []) {
@@ -1003,6 +1086,11 @@ export async function buildProjection(
     const retPct = codeRetainagePct(code);
     const gross = effectiveAmount(f.actual_amount, f.planned_amount);
     totalSubRetainage += gross * retPct;
+    addRet(
+      subRetByTrade,
+      costCodeTrade(code as { code?: string | null; category?: string | null } | null),
+      gross * retPct,
+    );
   }
   if (totalOwnerRetainage > 0 || totalSubRetainage > 0) {
     // The contract's release event, not "wherever the curve happens to end".
@@ -1035,6 +1123,8 @@ export async function buildProjection(
       // let go of sub retainage before the owner's reaches you.
       const ownerMonth = ownerReleaseMonth(releaseMonth, ownerTermsDays);
       get(ownerMonth).cashIn += totalOwnerRetainage;
+      for (const [t, amt] of Array.from(ownerRetByTrade.entries())) tally.add(t, ownerMonth, "cashIn", amt);
+      for (const [t, amt] of Array.from(subRetByTrade.entries())) tally.add(t, releaseMonth, "cashOut", amt);
 
       const subBucket = get(releaseMonth);
       subBucket.subCashOut += totalSubRetainage;
@@ -1132,5 +1222,6 @@ export async function buildProjection(
     warnings,
     notes,
     totals: { revenue, cost, margin, cashIn, cashOut, cashNet },
+    byTrade: tally.toBreakdown(series, gcWeightsFromSov(linesRes.data ?? [])),
   };
 }

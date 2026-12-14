@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { createClient } from "@/lib/supabase/server";
 import type { TablesInsert, TablesUpdate } from "@/lib/database.types";
+import { COST_CODE_CATEGORIES } from "@/lib/trade-breakdown";
 
 async function assertAhcUser() {
   const supabase = createClient();
@@ -352,4 +353,39 @@ export async function promoteSpendSuggestionsToPlanned(
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/costs`);
   return { ok: true, written, period_month: nextMonthIso };
+}
+
+// ============ TRADE CATEGORY ============
+
+/**
+ * Set the trade a cost code is counted under in the cash flow's "By trade"
+ * view. An empty value clears it back to the default for the code's series.
+ * Labels only: no amount or month in the forecast moves.
+ */
+export async function updateCostCodeCategory(
+  costCodeId: string,
+  projectId: string,
+  category: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await assertAhcUser();
+  if (!auth.ok) return auth;
+  const value = category.trim();
+  if (value && !(COST_CODE_CATEGORIES as readonly string[]).includes(value)) {
+    return { ok: false, error: `Unknown category "${value}"` };
+  }
+  const { error } = await auth.supabase
+    .from("cost_codes")
+    .update({ category: value || null })
+    .eq("id", costCodeId)
+    .eq("project_id", projectId);
+  if (error) {
+    // The column arrives with 0103. Said plainly rather than as a Postgres error.
+    if (/category/i.test(error.message) && /column|schema/i.test(error.message)) {
+      return { ok: false, error: "Categories need migration 0103 applied first." };
+    }
+    return { ok: false, error: error.message };
+  }
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/costs`);
+  return { ok: true };
 }

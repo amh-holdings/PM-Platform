@@ -13,9 +13,9 @@ export async function CostCodesSection({ projectId }: Props) {
   const supabase = createClient();
   const { data: codes, error } = await supabase
     .from("cost_codes")
-    .select(
-      "id, code, name, description, estimated_cost, actual_cost, is_change_order, sort_order, linked_task_wbs_codes, subcontractor_id, procurement_order_id",
-    )
+    // "*" rather than named columns: category arrives with 0103, and a named
+    // select on a missing column would take the whole Costs page down.
+    .select("*")
     .eq("project_id", projectId)
     .order("is_change_order", { ascending: true })
     .order("sort_order", { ascending: true, nullsFirst: false })
@@ -34,6 +34,8 @@ export async function CostCodesSection({ projectId }: Props) {
     return Number(sub?.contract_value ?? 0) + Number(po?.total_value ?? 0);
   };
   const rows = (codes ?? []).map((c) => ({ ...c, signed: signedOf(c) }));
+  // The trade picker only saves once 0103 has added the column.
+  const categoryReady = (codes ?? []).length === 0 || "category" in (codes ?? [])[0];
 
   // Month by month, from the monthly QuickBooks sync. Paid totals live in
   // cost_forecasts; the lines behind them, both bases, in cost_transactions
@@ -100,6 +102,7 @@ export async function CostCodesSection({ projectId }: Props) {
         <CostCodesView
           projectId={projectId}
           codes={rows}
+          categoryReady={categoryReady}
           paid={paid}
           transactions={transactions}
         />

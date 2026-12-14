@@ -14,6 +14,7 @@ import {
 } from "@/lib/projection-warnings";
 
 import { DashboardProjection } from "./dashboard-projection";
+import { DashboardTradeBreakdown } from "./dashboard-trade-breakdown";
 
 type Props = { projectId: string; showCosts?: boolean };
 
@@ -173,6 +174,29 @@ export async function DashboardCashflow({ projectId, showCosts = false }: Props)
           </summary>
           <div className="mt-2">
             <DashboardProjection projectId={projectId} embedded />
+          </div>
+        </details>
+      )}
+
+      {showCosts && (
+        <details className="rounded-md border bg-muted/20 px-3 py-2">
+          <summary className="cursor-pointer text-xs font-medium">
+            By trade
+            <span className="ml-1.5 font-normal text-muted-foreground">
+              billing against cost for each trade, with where cost runs ahead
+            </span>
+          </summary>
+          <div className="mt-2">
+            <DashboardTradeBreakdown
+              breakdown={projection.byTrade}
+              rows={projection.rows.map((r) => ({
+                month: r.month,
+                revenueRecognized: r.revenueRecognized,
+                totalCost: r.totalCost,
+                cashIn: r.cashIn,
+                totalCashOut: r.totalCashOut,
+              }))}
+            />
           </div>
         </details>
       )}

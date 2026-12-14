@@ -12,6 +12,7 @@ import {
   type CostCodeFormValues,
 } from "./cost-form-dialog";
 import { CostLinkForm } from "./cost-link-form";
+import { CostCategoryPicker } from "./cost-category-picker";
 import { CodeMonths } from "./costs/code-months";
 import type { CostTxn } from "./costs/cost-by-month";
 
@@ -24,6 +25,8 @@ type CostCodeRow = {
   actual_cost: number | null;
   is_change_order: boolean | null;
   linked_task_wbs_codes: string[] | null;
+  /** Trade for the cash flow's By trade view (0103); null = series default. */
+  category?: string | null;
   /** Subcontract or signed PO the code points at; 0 when nothing is signed. */
   signed?: number;
 };
@@ -31,11 +34,13 @@ type CostCodeRow = {
 type Props = {
   projectId: string;
   codes: CostCodeRow[];
+  /** False until migration 0103 adds cost_codes.category. */
+  categoryReady?: boolean;
   /** QuickBooks cost lines (0070); null when the table is not there yet. */
   transactions?: CostTxn[] | null;
 };
 
-export function CostCodeList({ projectId, codes, transactions = null }: Props) {
+export function CostCodeList({ projectId, codes, categoryReady = true, transactions = null }: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -98,6 +103,7 @@ export function CostCodeList({ projectId, codes, transactions = null }: Props) {
             <tr>
               <th className="px-3 py-3 font-medium">Code</th>
               <th className="px-3 py-3 font-medium">Name</th>
+              <th className="px-3 py-3 font-medium" title="Which trade this code counts under in the cash flow's By trade view">Trade</th>
               <th className="px-3 py-3 text-right font-medium">Estimated</th>
               <th className="px-3 py-3 text-right font-medium">Actual</th>
               <th className="px-3 py-3 text-right font-medium">Variance</th>
@@ -115,6 +121,7 @@ export function CostCodeList({ projectId, codes, transactions = null }: Props) {
                 projectId={projectId}
                 pendingId={pendingId}
                 onDelete={handleDelete}
+                categoryReady={categoryReady}
                 transactions={transactions ? (txByCode.get(c.id) ?? []) : null}
                 expanded={expanded.has(c.id)}
                 onToggle={toggle}
@@ -122,7 +129,7 @@ export function CostCodeList({ projectId, codes, transactions = null }: Props) {
             ))}
             {baseCodes.length > 0 && (
               <tr className="bg-muted/20 text-sm font-medium">
-                <td colSpan={2} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-muted-foreground">
+                <td colSpan={3} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-muted-foreground">
                   Subtotal - base cost
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(baseTotals.estimated)}</td>
@@ -139,7 +146,7 @@ export function CostCodeList({ projectId, codes, transactions = null }: Props) {
             {changeOrderCodes.length > 0 && (
               <>
                 <tr>
-                  <td colSpan={9} className="bg-muted/10 px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  <td colSpan={10} className="bg-muted/10 px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                     Change orders
                   </td>
                 </tr>
@@ -150,13 +157,14 @@ export function CostCodeList({ projectId, codes, transactions = null }: Props) {
                     projectId={projectId}
                     pendingId={pendingId}
                     onDelete={handleDelete}
+                    categoryReady={categoryReady}
                     transactions={transactions ? (txByCode.get(c.id) ?? []) : null}
                     expanded={expanded.has(c.id)}
                     onToggle={toggle}
                   />
                 ))}
                 <tr className="bg-muted/20 text-sm font-medium">
-                  <td colSpan={2} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-muted-foreground">
+                  <td colSpan={3} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-muted-foreground">
                     Subtotal - change orders
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(coTotals.estimated)}</td>
@@ -174,7 +182,7 @@ export function CostCodeList({ projectId, codes, transactions = null }: Props) {
           </tbody>
           <tfoot className="border-t bg-muted/30 text-sm font-semibold">
             <tr>
-              <td colSpan={2} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-muted-foreground">
+              <td colSpan={3} className="px-3 py-2 text-right text-xs uppercase tracking-wide text-muted-foreground">
                 Total
               </td>
               <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(grandTotals.estimated)}</td>
@@ -228,6 +236,7 @@ function CostRow({
   projectId,
   pendingId,
   onDelete,
+  categoryReady,
   transactions,
   expanded,
   onToggle,
@@ -236,6 +245,7 @@ function CostRow({
   projectId: string;
   pendingId: string | null;
   onDelete: (id: string, label: string) => void;
+  categoryReady: boolean;
   /** Null when the transactions table is not there; [] when it is but this code has none. */
   transactions: CostTxn[] | null;
   expanded: boolean;
@@ -246,7 +256,7 @@ function CostRow({
   return (
     <Fragment>
     <tr className={cn("hover:bg-muted/30", expanded && "bg-muted/20")}>
-      <td className="px-3 py-2.5 font-mono text-xs">
+      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">
         {canExpand ? (
           <button
             type="button"
@@ -269,6 +279,15 @@ function CostRow({
         {row.description && (
           <div className="text-xs text-muted-foreground">{row.description}</div>
         )}
+      </td>
+      <td className="px-3 py-2.5">
+        <CostCategoryPicker
+          costCodeId={row.id}
+          projectId={projectId}
+          code={row.code}
+          value={row.category ?? null}
+          ready={categoryReady}
+        />
       </td>
       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
         {formatCurrency(row.estimated_cost)}
@@ -322,7 +341,7 @@ function CostRow({
     </tr>
     {expanded && canExpand && (
       <tr className="bg-muted/10">
-        <td colSpan={9} className="px-3 py-3 pl-8">
+        <td colSpan={10} className="px-3 py-3 pl-8">
           <CodeMonths transactions={transactions!} incurredTotal={Number(row.actual_cost ?? 0)} />
         </td>
       </tr>

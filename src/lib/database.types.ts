@@ -593,6 +593,7 @@ export type Database = {
       cost_codes: {
         Row: {
           actual_cost: number | null
+          category: string | null
           code: string
           created_at: string | null
           description: string | null
@@ -608,6 +609,7 @@ export type Database = {
         }
         Insert: {
           actual_cost?: number | null
+          category?: string | null
           code: string
           created_at?: string | null
           description?: string | null
@@ -623,6 +625,7 @@ export type Database = {
         }
         Update: {
           actual_cost?: number | null
+          category?: string | null
           code?: string
           created_at?: string | null
           description?: string | null
