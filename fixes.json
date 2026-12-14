@@ -1,0 +1,4 @@
+{
+  "_readme": "Changes to the sync's preview before approving. Key each entry by the exact Drive file name (or its Drive file id). Fields, all optional: category (prime_contract, amendment, exhibit, subcontract, drawing, spec, submittal, rfi, daily_log, email, coi, w9, bond, lien_waiver, invoice, other), version (YYYY-MM-DD), status (FX, PX, Signed, Stamped, IFC, Draft, Final), supersedes (the exact file name of the document it replaces, or \"none\"). Run `npm run sync` again to see the change, then `npm run sync:apply`.",
+  "39154377-bd1a-48ea-acdc-5d9b568863c9": {}
+}
