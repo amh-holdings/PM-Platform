@@ -419,10 +419,17 @@ export function DocumentList({
                         onChange={() => {}}
                       />
                     </td>
-                    <td className={cn("px-4 py-2.5 font-medium", doc.superseded_at && "text-muted-foreground line-through")}>
-                      {doc.file_name}
+                    <td className={cn("max-w-[18rem] px-4 py-2.5 font-medium", doc.superseded_at && "text-muted-foreground")}>
+                      {/* Long Drive names pushed Version and Status off the
+                          table. One line, cut short, full name on hover. */}
+                      <span
+                        className={cn("block truncate", doc.superseded_at && "line-through")}
+                        title={doc.file_name}
+                      >
+                        {doc.file_name}
+                      </span>
                       {doc.superseded_at && (
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium no-underline">Superseded</span>
+                        <span className="mt-0.5 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">Superseded</span>
                       )}
                     </td>
                     {versionEnabled && (
