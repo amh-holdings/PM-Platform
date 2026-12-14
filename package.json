@@ -12,6 +12,8 @@
     "import:scan": "node scripts/bulk-import.mjs scan",
     "import:apply": "node scripts/bulk-import.mjs apply",
     "backfill-text": "node scripts/backfill-text.mjs",
+    "sync": "tsx scripts/documents/drive-sync.mts",
+    "sync:apply": "tsx scripts/documents/drive-sync.mts --apply",
     "test:inspections": "tsx scripts/qaqc/run-tests.ts",
     "test:monthly-manpower": "tsx scripts/monthly-manpower/run-tests.ts",
     "test:schedule": "tsx scripts/schedule/run-tests.ts",

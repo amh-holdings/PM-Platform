@@ -12,6 +12,10 @@
  * lives there. Same box as scripts/missing-dpr-cron.sh.
  *
  * Usage:
+ *   npm run sync                                              # dry run, Sussex
+ *   npm run sync:apply                                        # live
+ *   (fixes.json at the repo root changes a file's category, version, status
+ *   or what it supersedes before approving)
  *   npx tsx scripts/documents/drive-sync.mts                  # dry run, Sussex
  *   npx tsx scripts/documents/drive-sync.mts --apply
  *   npx tsx scripts/documents/drive-sync.mts --project <uuid>
@@ -157,7 +161,7 @@ async function versionColumnsApplied(): Promise<boolean> {
 //
 // Zarina: "Let me change the category per file on the approval screen before
 // I approve." The approval screen is this preview, so a change is a line in
-// scripts/documents/drive-sync-overrides.json, keyed by the exact Drive file
+// fixes.json, keyed by the exact Drive file
 // name (or id), and the next preview shows it. Nothing else reads the file.
 
 type Override = { category?: string; version?: string; status?: string; supersedes?: string };
@@ -166,7 +170,8 @@ function loadOverrides(projectId: string): Map<string, Override> {
   const out = new Map<string, Override>();
   let rawJson = "";
   try {
-    rawJson = readFileSync(fileURLToPath(new URL("./drive-sync-overrides.json", import.meta.url)), "utf8");
+    // At the repo root, so it is one short name to open: fixes.json.
+    rawJson = readFileSync(fileURLToPath(new URL("../../fixes.json", import.meta.url)), "utf8");
   } catch {
     return out;
   }
@@ -174,10 +179,10 @@ function loadOverrides(projectId: string): Map<string, Override> {
   const forProject = (parsed[projectId] ?? {}) as Record<string, Override>;
   for (const [k, v] of Object.entries(forProject)) {
     if (v.status && !(DOC_STATUSES as readonly string[]).includes(v.status)) {
-      throw new Error(`drive-sync-overrides.json: "${k}" has status "${v.status}". Use one of ${DOC_STATUSES.join(", ")}.`);
+      throw new Error(`fixes.json: "${k}" has status "${v.status}". Use one of ${DOC_STATUSES.join(", ")}.`);
     }
     if (v.version && !/^\d{4}-\d{2}-\d{2}$/.test(v.version)) {
-      throw new Error(`drive-sync-overrides.json: "${k}" has version "${v.version}". Use YYYY-MM-DD.`);
+      throw new Error(`fixes.json: "${k}" has version "${v.version}". Use YYYY-MM-DD.`);
     }
     out.set(k.toLowerCase(), v);
   }
@@ -627,7 +632,7 @@ function printAudit(plan: PlanRow[]): void {
   // lines to check before approving.
   const links = plan.filter((r) => r.retires.length || r.supersededBy);
   if (links.length) {
-    console.log("\nSupersedes (check these, change any in scripts/documents/drive-sync-overrides.json):");
+    console.log("\nSupersedes (check these, change any in fixes.json):");
     for (const r of plan) {
       for (const x of r.retires) console.log(`  ${r.fileName}\n      supersedes  ${x.fileName}  (in the app)`);
       if (r.supersededBy && r.supersededBy.driveFileId) console.log(`  ${r.supersededBy.fileName}\n      supersedes  ${r.fileName}  (new, uploads as Superseded)`);
