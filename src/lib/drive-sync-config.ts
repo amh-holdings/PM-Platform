@@ -212,6 +212,178 @@ export function skipReason(cfg: DriveSyncProject, relPath: string): string | nul
   return null;
 }
 
+// --- File names --------------------------------------------------------------
+//
+// The folder skip list only works where drafts live in their own folder. On
+// Sussex they mostly do not: a sub's folder holds the IBT redline, the clean
+// copy, the partially executed PDF and the fully executed PDF side by side,
+// and the first dry run (2026-12-14) queued all of them. So the file name gets
+// a say too.
+
+/**
+ * A whole word, where "word" ends at anything that is not a letter or digit.
+ * Not \b: an underscore counts as a word character there, so \bdraft\b misses
+ * "Subcontract_DRAFT_2026-12-07", which is exactly how these files are named.
+ */
+function word(pattern: string): RegExp {
+  return new RegExp(`(^|[^a-z0-9])(${pattern})([^a-z0-9]|$)`, "i");
+}
+
+/** File-name patterns that mean "not the final document", each with its reason. */
+export const NOT_FINAL_NAME_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
+  { pattern: word("drafts?"), reason: "draft" },
+  { pattern: /red[\s_-]?lines?/i, reason: "redline" },
+  { pattern: word("mark[\\s_-]?ups?"), reason: "markup" },
+  { pattern: /clean[\s_-]*copy/i, reason: "clean copy, not the signed one" },
+  { pattern: /partial(ly)?[\s_-]*executed/i, reason: "partially executed" },
+  { pattern: word("templates?"), reason: "template" },
+  { pattern: word("blank"), reason: "blank form" },
+];
+
+/** "Contract - Copy.pdf", "Contract copy (2).pdf", "Copy of Contract.pdf". */
+const COPY_NAME = /(^copy[\s_]+of[\s_])|([\s_-]copy(\s*\(\d+\))?$)/i;
+
+/**
+ * Categories whose final form is a signed PDF. A Word file in one of these is
+ * a working copy by definition: nobody executes a .docx.
+ */
+const SIGNED_CATEGORIES: ReadonlySet<DocumentCategory> = new Set<DocumentCategory>([
+  "prime_contract",
+  "amendment",
+  "subcontract",
+]);
+
+function stem(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  return dot <= 0 ? fileName : fileName.slice(0, dot);
+}
+
+function extension(fileName: string): string {
+  const dot = fileName.lastIndexOf(".");
+  return dot <= 0 ? "" : fileName.slice(dot + 1).toLowerCase();
+}
+
+/** Why this file name marks a working copy rather than a final one, or null. */
+export function nameSkipReason(category: DocumentCategory, fileName: string): string | null {
+  const s = stem(fileName);
+  for (const { pattern, reason } of NOT_FINAL_NAME_PATTERNS) {
+    if (pattern.test(s)) return `name: ${reason}`;
+  }
+  if (COPY_NAME.test(s)) return "name: a copy";
+  if (SIGNED_CATEGORIES.has(category) && (extension(fileName) === "docx" || extension(fileName) === "doc")) {
+    return "Word copy of a contract (executed copies are PDF)";
+  }
+  return null;
+}
+
+// --- Siblings ----------------------------------------------------------------
+
+/**
+ * How far along the signature trail a file name says it is. Higher wins.
+ * Order matters: "partially executed" has to be tested before "executed".
+ */
+export function signatureRank(fileName: string): number {
+  const s = stem(fileName);
+  if (/partial(ly)?[\s_-]*executed/i.test(s)) return 1;
+  if (/fully[\s_-]*executed/i.test(s) || word("executed").test(s)) return 3;
+  if (word("signed").test(s)) return 2;
+  return 0;
+}
+
+/**
+ * The file name with its signature words and separators taken out, so
+ * "PSA_2026-08-12 -Partially Executed.pdf" and "PSA_2026-08-12.pdf" are
+ * recognised as the same document at two stages.
+ */
+export function signatureStem(fileName: string): string {
+  return stem(fileName)
+    .toLowerCase()
+    .replace(/(fully|partially|partial)?[\s_-]*executed/g, " ")
+    .replace(/(^|[^a-z0-9])signed([^a-z0-9]|$)/g, " ")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+export type SiblingFile = {
+  key: string;
+  folder: string;
+  fileName: string;
+  md5: string | null;
+};
+
+/**
+ * Files that lose to a sibling, keyed by `key`, with the reason.
+ *
+ * Two cases, both seen on Sussex:
+ *
+ *  1. Same document, two signature stages, one folder. The unsigned or less
+ *     signed copy loses to the most signed one. Every file in the folder is
+ *     counted here, including ones already skipped by name, because a
+ *     partially executed copy beside an unsigned one still proves the
+ *     unsigned one is not the final.
+ *
+ *  2. The same bytes in two folders (ATI/, ATI/20260908/, ATI/ATI Data
+ *     Library/). One copy is enough; the shallowest folder keeps it, so the
+ *     choice is the same every night.
+ *
+ * Only files in `candidates` (new uploads) can lose. `all` is every file the
+ * walk found. For duplicates, a copy can only win if it is `eligible`: a
+ * candidate or a file already in the app, never one refused by name - else
+ * "Layout - Copy.pdf" in a shallow folder would knock out the real one and
+ * leave neither. An already-synced copy wins over a new one, so a duplicate
+ * that turns up later never displaces what is already on the page.
+ */
+export function siblingLosers(
+  all: ReadonlyArray<SiblingFile>,
+  candidates: ReadonlySet<string>,
+  eligible: ReadonlySet<string> = candidates,
+): Map<string, string> {
+  const losers = new Map<string, string>();
+
+  const groups = new Map<string, SiblingFile[]>();
+  for (const f of all) {
+    const k = `${f.folder}\u0000${signatureStem(f.fileName)}`;
+    const g = groups.get(k);
+    if (g) g.push(f);
+    else groups.set(k, [f]);
+  }
+  for (const g of Array.from(groups.values())) {
+    if (g.length < 2) continue;
+    const best = g.reduce((a, b) => (signatureRank(b.fileName) > signatureRank(a.fileName) ? b : a));
+    const top = signatureRank(best.fileName);
+    if (top === 0) continue;
+    for (const f of g) {
+      if (candidates.has(f.key) && signatureRank(f.fileName) < top) {
+        losers.set(f.key, `older signature stage of "${best.fileName}"`);
+      }
+    }
+  }
+
+  const byMd5 = new Map<string, SiblingFile[]>();
+  for (const f of all) {
+    if (!f.md5 || !(candidates.has(f.key) || eligible.has(f.key)) || losers.has(f.key)) continue;
+    const g = byMd5.get(f.md5);
+    if (g) g.push(f);
+    else byMd5.set(f.md5, [f]);
+  }
+  for (const g of Array.from(byMd5.values())) {
+    if (g.length < 2) continue;
+    const depth = (p: string) => p.split("/").filter(Boolean).length;
+    const sorted = [...g].sort(
+      (a, b) =>
+        Number(candidates.has(a.key)) - Number(candidates.has(b.key)) ||
+        depth(a.folder) - depth(b.folder) ||
+        a.folder.localeCompare(b.folder) ||
+        a.fileName.localeCompare(b.fileName),
+    );
+    const keep = sorted[0];
+    for (const f of sorted.slice(1)) {
+      losers.set(f.key, `same file as ${keep.folder}/${keep.fileName}`);
+    }
+  }
+
+  return losers;
+}
+
 /** The rule that governs `relPath`: the longest matching prefix, or null. */
 export function matchRule(
   cfg: DriveSyncProject,
@@ -279,10 +451,14 @@ export function classify(
     }
   }
 
+  const category = refined ?? rule.category;
+  const notFinal = nameSkipReason(category, fileName);
+  if (notFinal) return { ok: false, reason: notFinal };
+
   return {
     ok: true,
     value: {
-      category: refined ?? rule.category,
+      category,
       ownerInvoice: rule.ownerInvoice ?? false,
       subcontractorName,
       exhibitS: rule.exhibitS ?? false,

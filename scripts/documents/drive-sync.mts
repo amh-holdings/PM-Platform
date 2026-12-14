@@ -29,6 +29,7 @@ import {
   classify,
   driveFileChanged,
   shouldEnterFolder,
+  siblingLosers,
   syncProjectById,
   SUSSEX_PROJECT_ID,
   type DriveSyncProject,
@@ -333,6 +334,24 @@ async function buildPlan(cfg: DriveSyncProject): Promise<{ plan: PlanRow[]; walk
         ? { ...row, action: "supersede", supersedesId: prior.id }
         : { ...row, action: "unchanged", reason: "already current" },
     );
+  }
+
+  // A file can be final by its own name and still lose to a sibling: the
+  // unsigned PDF next to the signed one, or the same bytes filed in a second
+  // folder. Only new uploads are demoted - a row already in the app stays
+  // until somebody retires it, rather than vanishing on a naming change.
+  const losers = siblingLosers(
+    walk.files.map((f) => ({ key: f.id, folder: f.path, fileName: f.name, md5: f.md5 })),
+    new Set(plan.filter((r) => r.action === "upload").map((r) => r.driveFileId)),
+    new Set(
+      plan
+        .filter((r) => r.action === "upload" || r.action === "supersede" || r.action === "unchanged")
+        .map((r) => r.driveFileId),
+    ),
+  );
+  for (const [i, r] of plan.entries()) {
+    const why = losers.get(r.driveFileId);
+    if (why && r.action === "upload") plan[i] = { ...r, action: "skip", reason: why };
   }
 
   // Newest-looking work first, then alphabetical, so the audit table reads
