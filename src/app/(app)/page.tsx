@@ -18,7 +18,7 @@ export default async function HomePage() {
 
   // Business development users have no project side; their home is BD.
   const { effective } = await getEffectiveRole();
-  if (!can(effective, "viewProjects")) redirect("/bd");
+  if (!can(effective, "viewProjects")) redirect("/bd/dashboard");
 
   const { count } = await supabase
     .from("projects")

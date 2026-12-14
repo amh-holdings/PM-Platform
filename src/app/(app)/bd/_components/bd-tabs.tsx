@@ -5,7 +5,10 @@ import { usePathname } from "next/navigation";
 
 import { cn } from "@/lib/utils";
 
+// Dashboard first: BD opens on the overview, and every number there links to
+// the list behind it. The site nav and the BD-only home redirect go there too.
 const TABS = [
+  { href: "/bd/dashboard", label: "Dashboard", match: (p: string) => p.startsWith("/bd/dashboard") },
   { href: "/bd", label: "Follow-ups", match: (p: string) => p === "/bd" },
   {
     href: "/bd/pipeline",
@@ -14,7 +17,6 @@ const TABS = [
   },
   { href: "/bd/clients", label: "Clients", match: (p: string) => p.startsWith("/bd/clients") },
   { href: "/bd/weekly", label: "Weekly", match: (p: string) => p.startsWith("/bd/weekly") },
-  { href: "/bd/dashboard", label: "Dashboard", match: (p: string) => p.startsWith("/bd/dashboard") },
   { href: "/bd/owners", label: "Owners", match: (p: string) => p.startsWith("/bd/owners") },
 ];
 

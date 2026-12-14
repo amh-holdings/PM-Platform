@@ -40,7 +40,7 @@ export async function SiteNav() {
           )}
           {can(effective, "viewBD") && (
             <Link
-              href="/bd"
+              href="/bd/dashboard"
               className="rounded-md px-2 py-1.5 font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               Business Dev
