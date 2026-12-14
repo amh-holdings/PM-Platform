@@ -17,8 +17,9 @@ const TABS = [
   },
   { href: "/bd/clients", label: "Clients", match: (p: string) => p.startsWith("/bd/clients") },
   { href: "/bd/weekly", label: "Weekly", match: (p: string) => p.startsWith("/bd/weekly") },
-  { href: "/bd/owners", label: "Owners", match: (p: string) => p.startsWith("/bd/owners") },
 ];
+// Owners is settings (names, emails, weekly goals), not a place you work, so it
+// sits at the end of the bar as a link rather than a tab.
 
 export function BdTabs() {
   const pathname = usePathname() ?? "";
@@ -38,6 +39,17 @@ export function BdTabs() {
           {t.label}
         </Link>
       ))}
+      <Link
+        href="/bd/owners"
+        className={cn(
+          "ml-auto whitespace-nowrap border-b-2 px-3 py-2 text-xs transition-colors",
+          pathname.startsWith("/bd/owners")
+            ? "border-foreground text-foreground"
+            : "border-transparent text-muted-foreground hover:text-foreground",
+        )}
+      >
+        Owners &amp; goals
+      </Link>
     </nav>
   );
 }

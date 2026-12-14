@@ -23,25 +23,18 @@ import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 import { Card, Empty, StagePill, TextLink, tdClass, thClass } from "../_components/fields";
 
-const TIERS = [
-  { v: "all", label: "All" },
-  { v: "active", label: "Active" },
-  { v: "prospect", label: "Prospects" },
-];
-
 // The weekly tracker, in the platform: one row per account, soonest due first.
 // Not Pursuing sinks to the bottom.
 export default async function ClientsPage({
   searchParams,
 }: {
-  searchParams: { tier?: string; owner?: string; q?: string; due?: string; stage?: string };
+  searchParams: { owner?: string; q?: string; due?: string; stage?: string };
 }) {
   const data = await loadPipeline();
   const { data: historyRows } = await bdClient(createClient())
     .from("bd_stage_history")
     .select("company_id, opportunity_id, to_stage, changed_at");
   const today = todayIso();
-  const tier = searchParams.tier ?? "all";
   const search = (searchParams.q ?? "").trim();
   const needle = search.toLowerCase();
   const ownerFilter = searchParams.owner ?? "all";
@@ -57,7 +50,6 @@ export default async function ClientsPage({
   }));
   const owners = Array.from(new Set(all.map((r) => r.owner).filter((o) => o !== "-"))).sort();
   const rows = all
-    .filter((r) => tier === "all" || r.c.tier === tier)
     .filter((r) => ownerFilter === "all" || r.owner === ownerFilter)
     .filter((r) => !stageFilter || r.c.relationship_stage === stageFilter)
     .filter((r) => {
@@ -82,8 +74,11 @@ export default async function ClientsPage({
     (r) => isPursued(r.c.relationship_stage) && r.c.next_touch_date && r.c.next_touch_date < today,
   ).length;
 
-  const href = (t: string, o: string) =>
-    `/bd/clients?tier=${t}&owner=${encodeURIComponent(o)}${search ? `&q=${encodeURIComponent(search)}` : ""}${
+  // The Active / Prospect tier buttons are gone: a win sets tier and stage
+  // together, so the stage tiles above the list already make that split. The
+  // tier field stays on the client.
+  const href = (o: string) =>
+    `/bd/clients?owner=${encodeURIComponent(o)}${search ? `&q=${encodeURIComponent(search)}` : ""}${
       due ? `&due=${due}` : ""
     }${stageFilter ? `&stage=${stageFilter}` : ""}`;
   const filterNote = [
@@ -133,14 +128,13 @@ export default async function ClientsPage({
               <>
                 {" "}
                 - {filterNote.join(", ")}.{" "}
-                <TextLink href={`/bd/clients?tier=${tier}&owner=${encodeURIComponent(ownerFilter)}`}>Clear</TextLink>
+                <TextLink href={`/bd/clients?owner=${encodeURIComponent(ownerFilter)}`}>Clear</TextLink>
               </>
             )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <form action="/bd/clients">
-            <input type="hidden" name="tier" value={tier} />
             <input type="hidden" name="owner" value={ownerFilter} />
             {due && <input type="hidden" name="due" value={due} />}
             {stageFilter && <input type="hidden" name="stage" value={stageFilter} />}
@@ -154,24 +148,10 @@ export default async function ClientsPage({
             />
           </form>
           <div className="flex rounded-md border p-0.5 text-sm">
-            {TIERS.map((t) => (
-              <Link
-                key={t.v}
-                href={href(t.v, ownerFilter)}
-                className={cn(
-                  "rounded px-3 py-1",
-                  tier === t.v ? "bg-foreground text-background" : "text-muted-foreground",
-                )}
-              >
-                {t.label}
-              </Link>
-            ))}
-          </div>
-          <div className="flex rounded-md border p-0.5 text-sm">
             {["all", ...owners].map((o) => (
               <Link
                 key={o}
-                href={href(tier, o)}
+                href={href(o)}
                 className={cn(
                   "rounded px-3 py-1",
                   ownerFilter === o ? "bg-foreground text-background" : "text-muted-foreground",
@@ -190,7 +170,7 @@ export default async function ClientsPage({
         {byStage.map((b) => (
           <Link
             key={b.stage}
-            href={stageFilter === b.stage ? `/bd/clients?tier=${tier}&owner=${encodeURIComponent(ownerFilter)}` : `/bd/clients?stage=${b.stage}`}
+            href={stageFilter === b.stage ? `/bd/clients?owner=${encodeURIComponent(ownerFilter)}` : `/bd/clients?stage=${b.stage}`}
             className={cn(
               "rounded-md border bg-card px-3 py-2 transition-colors hover:bg-muted/40",
               stageFilter === b.stage && "border-foreground",

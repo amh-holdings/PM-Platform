@@ -6,7 +6,6 @@ import {
   REVISION_LABEL,
   STAGE_LABEL,
   addDays,
-  isPursued,
   mondayOf,
   todayIso,
   type AccountStage,
@@ -25,11 +24,14 @@ function stageName(stage: string, isBid: boolean): string {
     : ACCOUNT_STAGE_LABEL[stage as AccountStage] ?? stage;
 }
 
-// What moved this week, Monday to Sunday. Replaces comparing two weekly
-// spreadsheets by hand. Overdue is as of today, not as of the week shown.
+// What moved in a week, Monday to Sunday. Replaces comparing two weekly
+// spreadsheets by hand. Opens on the last full week, the Monday review; the
+// week in progress is one click away. Overdue is a today number, so it lives on
+// the dashboard and Follow-ups, not here.
 export default async function BdWeeklyPage({ searchParams }: { searchParams: { week?: string } }) {
   const today = todayIso();
-  const start = mondayOf(searchParams.week ?? today);
+  const thisMonday = mondayOf(today);
+  const start = searchParams.week ? mondayOf(searchParams.week) : addDays(thisMonday, -7);
   const end = addDays(start, 6);
   const inWeek = (d: string | null | undefined) => !!d && d.slice(0, 10) >= start && d.slice(0, 10) <= end;
 
@@ -51,9 +53,6 @@ export default async function BdWeeklyPage({ searchParams }: { searchParams: { w
   const moves = (history.data ?? []).filter((h) => inWeek(h.changed_at));
   const newClients = data.companies.filter((c) => inWeek(c.created_at));
   const bids = data.bids.filter((b) => inWeek(b.submitted_on));
-  const overdue = data.companies.filter(
-    (c) => isPursued(c.relationship_stage) && c.next_touch_date && c.next_touch_date < today,
-  );
 
   const byOwner = [...data.owners.map((o) => ({ id: o.id, name: o.name })), { id: "", name: "Unassigned" }]
     .map((p) => {
@@ -64,17 +63,15 @@ export default async function BdWeeklyPage({ searchParams }: { searchParams: { w
         touches: t.length,
         clients: new Set(t.map((a) => a.company_id)).size,
         moves: moves.filter((m) => mine(m.company_id)).length,
-        overdue: overdue.filter((c) => mine(c.id)).length,
       };
     })
-    .filter((r) => r.touches + r.moves + r.overdue > 0);
+    .filter((r) => r.touches + r.moves > 0);
 
   const tiles = [
     { label: "Touches", value: touches.length },
     { label: "Stage changes", value: moves.length },
     { label: "New clients", value: newClients.length },
     { label: "Bids submitted", value: bids.length },
-    { label: "Accounts overdue today", value: overdue.length },
   ];
 
   return (
@@ -84,21 +81,27 @@ export default async function BdWeeklyPage({ searchParams }: { searchParams: { w
           <h1 className="text-2xl font-semibold">Weekly review</h1>
           <p className="text-sm text-muted-foreground">
             {formatDate(start)} to {formatDate(end)}
+            {start === thisMonday && " - in progress"}
           </p>
         </div>
         <div className="flex gap-2 text-sm">
           <Link href={`/bd/weekly?week=${addDays(start, -7)}`} className="rounded-md border px-3 py-1">
             Previous week
           </Link>
-          {end < today && (
+          {addDays(start, 7) < thisMonday && (
             <Link href={`/bd/weekly?week=${addDays(start, 7)}`} className="rounded-md border px-3 py-1">
               Next week
+            </Link>
+          )}
+          {start !== thisMonday && (
+            <Link href={`/bd/weekly?week=${thisMonday}`} className="rounded-md border px-3 py-1">
+              This week so far
             </Link>
           )}
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-lg border bg-card p-4 shadow-sm">
             <div className="text-xs text-muted-foreground">{t.label}</div>
@@ -117,7 +120,6 @@ export default async function BdWeeklyPage({ searchParams }: { searchParams: { w
                   <th className={cn(thClass, "text-right")}>Touches</th>
                   <th className={cn(thClass, "text-right")}>Clients touched</th>
                   <th className={cn(thClass, "text-right")}>Stage changes</th>
-                  <th className={cn(thClass, "text-right")}>Overdue today</th>
                 </tr>
               </thead>
               <tbody>
@@ -127,9 +129,6 @@ export default async function BdWeeklyPage({ searchParams }: { searchParams: { w
                     <td className={cn(tdClass, "text-right tabular-nums")}>{r.touches}</td>
                     <td className={cn(tdClass, "text-right tabular-nums")}>{r.clients}</td>
                     <td className={cn(tdClass, "text-right tabular-nums")}>{r.moves}</td>
-                    <td className={cn(tdClass, "text-right tabular-nums", r.overdue > 0 && "font-semibold text-destructive")}>
-                      {r.overdue}
-                    </td>
                   </tr>
                 ))}
               </tbody>

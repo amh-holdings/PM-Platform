@@ -203,7 +203,7 @@ export default async function BdDashboardPage() {
           value={String(stale)}
           sub={`${BID_AGE_STALE_DAYS}+ days since the bid${aging ? ` · ${aging} more past ${BID_AGE_WARN_DAYS}` : ""}`}
           tone={stale > 0 ? "bad" : undefined}
-          href="/bd?who=all#waiting"
+          href="/bd?who=all#jobs"
         />
       </div>
 

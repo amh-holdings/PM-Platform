@@ -33,9 +33,10 @@ const VIEWS = [
   { v: "open", label: "Open" },
   { v: "won", label: "Won" },
   { v: "lost", label: "Lost" },
-  { v: "closed", label: "All closed" },
-  { v: "all", label: "Everything" },
+  { v: "closed", label: "Closed" },
 ] as const;
+// "all" has no button: the dashboard map links to it with a state, and it
+// shows as a chip only while it is the view.
 
 export default async function PipelinePage({
   searchParams,
@@ -135,7 +136,8 @@ export default async function PipelinePage({
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2 text-sm">
+      <div className="space-y-2 text-sm">
+      <div className="flex flex-wrap gap-2">
         {VIEWS.map((o) => (
           <Link
             key={o.v}
@@ -148,8 +150,22 @@ export default async function PipelinePage({
             {o.label}
           </Link>
         ))}
-        <span className="mx-1 self-center text-muted-foreground">|</span>
-        {[{ id: "", name: "All owners" }, ...data.owners].map((p) => (
+        {view === "all" && (
+          <span className="rounded-full border border-foreground bg-foreground px-3 py-1 text-background">All jobs</span>
+        )}
+        <Link
+          href={href({ breakdown: showBreakdown ? "" : "1" })}
+          className={cn(
+            "ml-auto rounded-full border px-3 py-1",
+            showBreakdown ? "border-foreground bg-foreground text-background" : "text-muted-foreground",
+          )}
+        >
+          Price breakdown
+        </Link>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted-foreground">Owner</span>
+        {[{ id: "", name: "Everyone" }, ...data.owners].map((p) => (
           <Link
             key={p.id || "all"}
             href={href({ owner: p.id })}
@@ -161,16 +177,7 @@ export default async function PipelinePage({
             {p.name}
           </Link>
         ))}
-        <span className="mx-1 self-center text-muted-foreground">|</span>
-        <Link
-          href={href({ breakdown: showBreakdown ? "" : "1" })}
-          className={cn(
-            "rounded-full border px-3 py-1",
-            showBreakdown ? "border-foreground bg-foreground text-background" : "text-muted-foreground",
-          )}
-        >
-          Price breakdown
-        </Link>
+      </div>
       </div>
 
       {showHistory && decidedRows.length > 0 && (
