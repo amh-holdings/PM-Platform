@@ -43,6 +43,8 @@ const th = "px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted-for
 export function TakeoffTable({ opportunityId, items }: { opportunityId: string; items: TakeoffRow[] }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
+  const [query,setQuery]=useState("");
+  const [changedOnly,setChangedOnly]=useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,8 +52,9 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
     return <p className="text-sm text-muted-foreground">Upload a site file to measure quantities.</p>;
   }
 
-  const billable = items.filter((i) => i.is_pay_item);
-  const reference = items.filter((i) => !i.is_pay_item);
+  const visible=items.filter(i=>(i.label+" "+(i.bidCode??"")).toLowerCase().includes(query.toLowerCase())&&(!changedOnly||i.manual_override!=null||(i.previous_derived_quantity!=null&&Number(i.previous_derived_quantity)!==Number(i.derived_quantity))));
+  const billable = visible.filter((i) => i.is_pay_item);
+  const reference = visible.filter((i) => !i.is_pay_item);
 
   async function run(fn: (fd: FormData) => Promise<{ ok: boolean; error?: string }>, fd: FormData, item: TakeoffRow) {
     setError(null);
@@ -149,7 +152,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
           {source(item)}
           {catches(item)}
         </td>
-        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{formatQuantity(derived, item.unit)}</td>
+        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{item.derived_quantity==null?"Missing":formatQuantity(derived, item.unit)}{item.previous_derived_quantity!=null&&Number(item.previous_derived_quantity)!==derived&&<p className="text-xs text-muted-foreground">Prior: {formatQuantity(item.previous_derived_quantity,item.unit)}</p>}</td>
         <td className="px-3 py-2 text-right">
           {editing === item.id ? (
             <form action={(fd) => run(setQuantityOverride, fd, item)} className="flex items-center justify-end gap-1.5">
@@ -200,6 +203,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
 
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-3"><input aria-label="Search quantities" placeholder="Search scope or code" value={query} onChange={e=>setQuery(e.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm"/><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={changedOnly} onChange={e=>setChangedOnly(e.target.checked)}/> Changed / overridden only</label></div>
       {error && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
           {error}

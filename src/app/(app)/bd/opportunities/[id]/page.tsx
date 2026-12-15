@@ -1,3 +1,4 @@
+import { CommercialWorkspace } from "./commercial-workspace";
 import OpportunityWorkPage from "./work/assignments";
 import { ArrowRight, CalendarDays, ChevronRight, FileText, Layers3, ShieldAlert, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
@@ -117,11 +118,13 @@ export default async function OpportunityPage({
   const takeoffCount = takeoff.data?.length ?? 0;
   // Bid sheet summary (0099). Missing table or no sheet: the row offers to start one.
   const bs = await loadBidSheet(bidSheetClient(supabase), opp.id);
+  let scenarioPrices: Parameters<typeof rollup>[2] = [];
   let bidSheet: (Rollup & { perW: number | null; scope: number; priced: number }) | null = null;
   if (bs.sheet && !bs.error) {
     const entries = new Map(bs.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, b]));
     const priced = priceLines(bs.lines, bs.bidders, (lineId, bidderId) => entries.get(`${lineId}:${bidderId}`), bs.sheet.default_carry as Carry);
-    const r = rollup(bs.sheet, bs.gc, bs.lines.map((l) => ({ section: l.section, price: priced.get(l.id)! })));
+    scenarioPrices = bs.lines.map((l) => ({ section: l.section, price: priced.get(l.id)! }));
+    const r = rollup(bs.sheet, bs.gc, scenarioPrices);
     bidSheet = { ...r, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), scope: Array.from(priced.values()).filter(p=>p.status!=="excluded").length, priced: Array.from(priced.values()).filter(p=>p.status==="priced").length };
   }
 
@@ -280,13 +283,17 @@ export default async function OpportunityPage({
     if(!nextStep)attention.push({label:"Next action not assigned",detail:"Set one concrete next step and follow-up date.",href:workspace+"#details"});
   }
   const estimate=bidSheet;
+  const currentQuotes=quotes.filter(q=>["received","carried"].includes(q.status));
+  const expiredQuotes=currentQuotes.filter(q=>q.validity_date&&q.validity_date<today);
+  if(open&&expiredQuotes.length)attention.push({label:expiredQuotes.length+" expired quotes",detail:"Confirm updated validity before final pricing.",href:workspace+"/sourcing",urgent:true});
+  attention.sort((a,b)=>Number(!!b.urgent)-Number(!!a.urgent));
   return (
     <PanelProvider panels={panels}>
-      <div className="min-w-0 space-y-6">
+      <div className="min-w-0 space-y-5">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p>
-            <div className="mt-2 flex flex-wrap items-center gap-3"><h1 className="text-2xl font-semibold tracking-tight">Bid overview</h1></div>
+            <div className="mt-2 flex flex-wrap items-center gap-3"><h1 className="text-2xl font-semibold tracking-tight">{opp.name}</h1></div>
             <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">{company?<TextLink href={`/bd/clients/${company.id}`}>{company.name}</TextLink>:"No client"}{[opp.county,opp.state].filter(Boolean).length>0&&<span>{[opp.county,opp.state].filter(Boolean).join(", ")}</span>}{opp.bd_owner_id&&<span>Owner: {ownerLabel(opp.bd_owner_id,ownerName)}</span>}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -330,59 +337,13 @@ export default async function OpportunityPage({
             />
           </div>
         </header>
-        <section className="overflow-hidden rounded-2xl border border-border bg-card text-foreground">
-          <div className="grid gap-5 p-5 sm:p-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{open?(estimate?"Working EPC estimate":"Opportunity value"):"Final submitted price"}</p>
-              <p className="mt-2 break-words text-3xl font-semibold tracking-tight tabular-nums text-blue-700 dark:text-blue-300 sm:text-4xl">{open&&estimate?formatWholeUsd(estimate.sell):latest?formatWholeUsd(latest.price):open&&lite.est_value!==null?formatWholeUsd(lite.est_value):"Not set"}</p>
-              <p className="mt-2 text-sm text-muted-foreground">{open&&estimate?(pendingPrice?pendingPrice+" unpriced or pending scope items | Working total, not submitted":"Line pricing complete | Review required before submission"):latest?"Submitted "+formatDate(latest.submitted_on):"No submitted price on record"}</p>
-              {open&&<div className="mt-5"><Link href={dateIsDecision?workspace+"#activity":workspace+"/bid-sheet"} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{dateIsDecision?"View communications":estimate?"Open estimate":"Start estimate"}<ArrowRight className="h-4 w-4"/></Link></div>}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <HeroMetric label={open&&estimate?"Total cost":"Size"} value={open&&estimate?formatWholeUsd(estimate.sell-estimate.profit):lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"} />
-              <HeroMetric label={open&&estimate?"Gross profit / margin":"Win probability"} value={open&&estimate?formatWholeUsd(estimate.profit)+(estimate.sell>0?" / "+(100*estimate.profit/estimate.sell).toFixed(1)+"%":""):open?probabilityOf(lite)+"%":stageLabel}/>
-              <HeroMetric label={open&&estimate?"$/W DC":"Storage"} value={open&&estimate?(estimate.perW===null?"Not set":"$"+estimate.perW.toFixed(3)):mwh?fmtNum(mwh)+" MWh":"Not set"}/>
-              <HeroMetric label={open?(dateIsDecision?"Expected decision":"Bid due"):"Decided"} value={open?(keyDate?formatDate(keyDate):"Not set"):opp.outcome_date?formatDate(opp.outcome_date):"Not set"} sub={open?keyDue?.text:undefined} urgent={keyDue?.tone==="late"||keyDue?.tone==="today"}/>
-            </div>
-          </div>
-          <div className="grid gap-3 border-t border-border px-5 py-3 text-xs text-muted-foreground sm:grid-cols-2 lg:grid-cols-4 sm:px-6">
-            <span>System: <strong className="text-foreground">{lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"}{mwh?" / "+fmtNum(mwh)+" MWh":""}</strong></span>
-            <span>Latest submitted: <strong className="text-foreground">{latest?formatCompactUsd(latest.price):"None"}</strong></span>
-            <span>Probability: <strong className="text-foreground">{open?probabilityOf(lite)+"%":"Closed"}</strong></span>
-            <span>Weighted pipeline: <strong className="text-foreground">{open&&value!==null?formatCompactUsd(weighted):"-"}</strong></span>
-          </div>
-        </section>
+        <CommercialWorkspace key={opp.id} opportunityId={opp.id} open={open} estimate={estimate} scenario={bs.sheet&&!bs.error?{sheet:bs.sheet,gc:bs.gc,prices:scenarioPrices}:null} systemMw={lite.size_mw_dc==null?null:Number(lite.size_mw_dc)} latestPrice={latest?.price??null} workingValue={lite.est_value??null} bidDate={keyDate??null} dateLabel={dateIsDecision?"Expected decision":"Bid due"} dateText={keyDue?.text??null} dataIssue={dataIssue} submitted={bidRows.map(b=>({id:b.id,date:b.submitted_on,label:REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type,price:b.price,margin:b.margin_pct==null?null:Number(b.margin_pct)}))} attention={attention} coverage={{priced:estimate?.priced??null,scope:estimate?.scope??null,documents:recordResult.error?null:docs.length,verified:recordResult.error?null:docs.filter(r=>r.status==="verified").length,takeoff:takeoff.error?null:takeoffCount,quotes:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.length,confirmed:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.filter(q=>q.lines_confirmed_at).length,risks:recordResult.error?null:activeRecords("risk").length,rfis:recordResult.error?null:activeRecords("rfi").length,tasks:taskResult.error?null:openTasks.length}} />
         {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
         {open&&<section className="overflow-hidden rounded-xl border bg-card">
           <div className="flex flex-wrap items-start justify-between gap-3 p-5"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial progression</p><h2 className="mt-1 text-xl font-semibold">Where the bid stands</h2></div><PanelButton panel="edit" variant="outline">Update details</PanelButton></div>
           <StageTracker stage={opp.stage}/>
           <div className="border-t p-4"><NextStepBar step={nextStep} followUp={opp.next_follow_up_date} today={today}/></div>
         </section>}
-        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-          <section className="min-w-0 rounded-xl border bg-card p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Pricing</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Estimate composition</h2><p className="mt-1 text-sm text-muted-foreground">Direct cost by work package. Working values are not submitted prices.</p></div><Button asChild size="sm"><Link href={workspace+"/bid-sheet"}>{estimate?"Open estimate":"Start estimate"}<ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div>
-            {estimate?<><div className="mt-5 rounded-xl bg-muted/30 p-4"><div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">Scope pricing</span><strong className="text-sm tabular-nums">{estimate.priced}/{estimate.scope} ({completeness}%)</strong></div><div role="progressbar" aria-label="Scope pricing completeness" aria-valuenow={completeness} aria-valuemin={0} aria-valuemax={100} className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-blue-600" style={{width:completeness+"%"}}/></div><p className="mt-2 text-xs text-muted-foreground">Line pricing only. Schedule, rates, scope and risk still require review.</p></div>
-            <div className="mt-4 space-y-1">{SECTIONS.map(s=><Link href={workspace+"/bid-sheet?section="+s.code} key={s.code} className="grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-muted/50"><span className="grid h-8 w-8 place-items-center rounded-lg bg-muted text-xs font-semibold">{s.code}</span><span className="min-w-0"><span className="block text-sm font-medium">{s.name}</span><span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-blue-600" style={{width:Math.min(100,Math.max(0,estimate.direct?100*estimate.sections[s.code]/estimate.direct:0))+"%"}}/></span></span><span className="text-sm font-semibold tabular-nums">{formatWholeUsd(estimate.sections[s.code])}</span></Link>)}</div>
-            <div className="mt-3 flex justify-between border-t pt-3 text-sm font-semibold"><span>Direct cost</span><span className="tabular-nums">{formatWholeUsd(estimate.direct)}</span></div></>:<div className="mt-4 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">{bs.error?"Estimate unavailable.":"No working estimate yet. Start pricing to see costs, margin and completeness here."}</div>}
-          </section>
-          <section className="min-w-0 rounded-xl border bg-card p-5">
-            <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Priority queue</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Needs attention</h2></div><span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold",attention.length?"bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300":"bg-muted text-muted-foreground")}>{attention.length}</span></div>
-            <div className="mt-4 space-y-2">{attention.length?attention.map(a=><Link key={a.label} href={a.href} className="flex items-start gap-3 rounded-xl border p-3 hover:bg-muted/40"><span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full",a.urgent?"bg-amber-500":"bg-blue-500")}/><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{a.label}</span><span className="mt-1 block text-xs text-muted-foreground">{a.detail}</span></span><ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"/></Link>):<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{dataIssue?"Check unavailable records before assessing readiness.":open?"No issues flagged by the current records. Review the bid requirements separately.":"This opportunity is closed. Review its outcome and submitted record below."}</p>}</div>
-            {open&&<div className="mt-4 flex items-center justify-between border-t pt-4"><span className="text-sm text-muted-foreground">Next deliverables</span><TextLink href={workspace+"#assignments"}>Manage assignments</TextLink></div>}
-            {open&&openTasks.slice(0,3).map(t=><Link key={t.id} href={workspace+"#assignments"} className="mt-2 block rounded-lg bg-muted/25 p-3 hover:bg-muted/50"><span className="block text-xs text-muted-foreground">{phaseLabel(t.phase)} / {formatDate(t.due_date)}</span><span className="text-sm font-medium">{t.title}</span></Link>)}
-          </section>
-        </div>
-        <section className="space-y-3">
-          <div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Bid readiness</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Readiness by workspace</h2><p className="mt-1 text-sm text-muted-foreground">Live checks, not an approval to submit.</p></div>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            <WorkspaceTile icon={<FileText className="h-5 w-5"/>} title="Documents & RFIs" metric={recordResult.error?"Unavailable":docs.filter(r=>r.status==="verified").length+" / "+docs.length+" verified"} detail={recordResult.error?"Check access":activeRecords("document").length+" missing / "+activeRecords("rfi").length+" open RFIs"} href={workspace+"/registers?kind=document"}/>
-            <WorkspaceTile icon={<Layers3 className="h-5 w-5"/>} title="Takeoff" metric={takeoff.error?"Unavailable":takeoffCount+" pay items"} detail="Quantities and source drawings" href={workspace+"/takeoff"}/>
-            {canRunRfp&&<WorkspaceTile icon={<Users className="h-5 w-5"/>} title="Sourcing" metric={roundResult?.error||quoteResult?.error?"Unavailable":rounds.length+" rounds / "+quotes.length+" bidder records"} detail={roundResult?.error||quoteResult?.error?"Check access":quotes.filter(q=>q.lines_confirmed_at).length+" confirmed quotes"} href={workspace+"/sourcing"}/>}
-            <WorkspaceTile icon={<CalendarDays className="h-5 w-5"/>} title="Schedule" metric={recordResult.error?"Unavailable":records.filter(r=>r.kind==="milestone").length+" milestones"} detail={recordResult.error?"Check access":activeRecords("milestone").length+" incomplete milestones"} href={workspace+"/schedule"}/>
-            <WorkspaceTile icon={<ShieldAlert className="h-5 w-5"/>} title="Risk & Scope" metric={recordResult.error?"Unavailable":activeRecords("risk").length+" active risks"} detail={recordResult.error?"Check access":activeRecords("assumption").length+" open assumptions / "+activeRecords("exclusion").length+" open exclusions"} href={workspace+"/registers?kind=risk"}/>
-            <WorkspaceTile icon={<TrendingUp className="h-5 w-5"/>} title="Proposals" metric={draftResult.error?"Unavailable":currentDraft?currentDraft.status.replaceAll("_"," "):"No active draft"} detail={bids.error?"Submission records unavailable":bidRows.length+" submitted revisions"} href={workspace+"/proposals"}/>
-          </div>
-        </section>
         {open&&<details id="assignments" open={openTasks.length>0} className="rounded-xl border bg-card p-4"><summary className="cursor-pointer text-sm font-semibold">Assignments & portfolio ({openTasks.length} open)</summary><div className="mt-4"><OpportunityWorkPage params={params} embedded /></div></details>}
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
