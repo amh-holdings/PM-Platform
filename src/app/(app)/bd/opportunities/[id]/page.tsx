@@ -373,7 +373,7 @@ export default async function OpportunityPage({
           <TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>Takeoff</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>
           <TextLink href={`/bd/opportunities/${opp.id}/bid-sheet`}>Estimate</TextLink>
-          {canRunRfp && <><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`#rfp-rounds`}>RFPs &amp; RFQs</TextLink><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/quotes?opportunity=${opp.id}`}>Bids &amp; quotes</TextLink></>}
+          {canRunRfp && <><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`#rfp-rounds`}>RFPs &amp; RFQs</TextLink><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/quotes?opportunity=${opp.id}`}>Bids &amp; quotes</TextLink><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/opportunities/${opp.id}/quote-import`}>Import quote</TextLink></>}
           <span aria-hidden="true" className="text-muted-foreground">/</span>
           <TextLink href="#activity">Communications</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>

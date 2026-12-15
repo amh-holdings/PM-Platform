@@ -129,6 +129,11 @@ export type BdPreconTask = {
   updated_at: string;
 };
 
+export type BdQuoteImport = {
+  id: string; sheet_id: string; source_rfp_bidder_id: string;
+  source_confirmed_at: string; source_snapshot: import("@/lib/database.types").Json;
+  imported_by: string; imported_at: string;
+};
 export type BdProposalDraft = {
   id: string; opportunity_id: string; status: string; revision_type: string;
   price: number; margin_pct: number | null; equipment_basis: string;
@@ -198,12 +203,14 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      import_bd_quote: { Args: { p_opp_id: string; p_bidder_id: string; p_mapping: import("@/lib/database.types").Json }; Returns: string };
       transition_bd_proposal: { Args: { p_draft_id: string; p_action: string; p_submitted_on?: string | null; p_proposal_url?: string | null }; Returns: string };
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_quote_imports: Table<BdQuoteImport, "sheet_id" | "source_rfp_bidder_id" | "source_confirmed_at" | "source_snapshot">;
       bd_proposal_drafts: Table<BdProposalDraft, "opportunity_id" | "revision_type" | "price" | "equipment_basis" | "snapshot" | "breakdown">;
       bd_precon_tasks: Table<BdPreconTask, "opportunity_id" | "phase" | "title" | "due_date">;
       bd_companies: Table<BdCompany, "name">;
