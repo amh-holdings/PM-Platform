@@ -1,7 +1,6 @@
 import { frozenCommercialBasis } from "@/lib/bd-commercial-evolution";
 import { CommercialWorkspace } from "./commercial-workspace";
 import OpportunityWorkPage from "./work/assignments";
-import { ArrowRight, CalendarDays, ChevronRight, FileText, Layers3, ShieldAlert, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -22,7 +21,6 @@ import {
   addDays,
   dollarsPerWatt,
   dueText,
-  formatCompactUsd,
   formatPerWatt,
   isOpenStage,
   latestBidByOpp,
@@ -37,7 +35,7 @@ import {
 } from "@/lib/bd";
 import { bdClient, loadBdOwners, loadBdPeople, ownerLabel } from "@/lib/bd-db";
 import { oppLite } from "@/lib/bd-load";
-import { priceLines, perWatt, rollup, SECTIONS, type Carry, type Rollup } from "@/lib/bid-sheet";
+import { priceLines, perWatt, rollup, type Carry, type Rollup } from "@/lib/bid-sheet";
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -45,7 +43,7 @@ import { can, canWith } from "@/lib/roles";
 import { rfpClient } from "@/lib/rfp-db";
 import { getEffectiveRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
-import { isActiveRecord, phaseLabel } from "@/lib/preconstruction";
+import { isActiveRecord } from "@/lib/preconstruction";
 import {
   addBid,
   deleteBid,
@@ -163,10 +161,8 @@ export default async function OpportunityPage({
   const docs=records.filter(r=>r.kind==="document"&&r.status!=="superseded");
   const reviewDrafts=drafts.filter(d=>d.status==="review");
   const pendingPrice=bidSheet?bidSheet.missing+bidSheet.selfPending:null;
-  const completeness=bidSheet&&bidSheet.scope>0?Math.round(bidSheet.priced/bidSheet.scope*100):0;
   const workspace=`/bd/opportunities/${opp.id}`;
   const dataIssue=!!(taskResult.error||recordResult.error||draftResult.error||bs.error||takeoff.error||roundResult?.error||quoteResult?.error||bids.error||activities.error);
-  const currentDraft=drafts.find(d=>["draft","review","approved"].includes(d.status));
   const breakdown = rollUpCostLines(costLines ?? []);
   const breakdownMatchesPrice = !!latest && Math.round(breakdown.total) === Math.round(latest.price);
   // Before 0104 the column is absent; read it as blank.
@@ -538,26 +534,11 @@ export default async function OpportunityPage({
   );
 }
 
-function fmtNum(n: number): string {
-  return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-}
-
-function formatWholeUsd(n: number): string {
-  return Math.round(n).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-}
-
 const TONE_TEXT: Record<DueTone, string> = {
   late: "text-destructive",
   today: "text-amber-800 dark:text-amber-700 dark:text-amber-300",
   future: "text-muted-foreground",
 };
-
-function HeroMetric({label,value,sub,urgent}:{label:string;value:string;sub?:string;urgent?:boolean}){
-  return <div className="min-w-0 rounded-xl border border-border bg-muted/30 p-3 sm:p-4"><p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</p><p className="mt-1 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</p>{sub&&<p className={cn("mt-1 text-xs",urgent?"font-semibold text-amber-700 dark:text-amber-300":"text-muted-foreground")}>{sub}</p>}</div>;
-}
-function WorkspaceTile({title,metric,detail,href,icon}:{title:string;metric:string;detail:string;href:string;icon:React.ReactNode}){
-  return <Link href={href} className="group flex min-w-0 flex-col rounded-lg border bg-card p-3 transition-colors hover:border-blue-400 hover:bg-muted/20"><span className="flex items-center justify-between gap-3"><span className="grid h-8 w-8 place-items-center rounded-md bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">{icon}</span><ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-600"/></span><span className="mt-2 text-sm font-semibold">{title}</span><span className="mt-1 text-sm font-semibold tracking-tight tabular-nums">{metric}</span><span className="mt-1 text-xs text-muted-foreground">{detail}</span></Link>;
-}
 
 function StageTracker({ stage }: { stage: string }) {
   const current = TRACK.findIndex((t) => t.key === stage);

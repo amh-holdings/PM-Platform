@@ -39,3 +39,11 @@ import {ownerSellLines} from "../../src/lib/owner-sell-allocation";
 const sell=ownerSellLines({sheet:{precon_weeks:0,construction_weeks:0,closeout_weeks:0},gc:[],lines:[{code:"C-1",name:"Civil"},{code:"F-1",name:"Electrical"}],prices:[{code:"C-1",price:{amount:100}},{code:"F-1",price:{amount:200}}],rollup:{direct:300,insurance:3,bond:7}},410);
 if(!sell||sell.reduce((sum,x)=>sum+x.cents,0)!==41000||sell.find(x=>x.code==="H-INS")?.cents!==300)throw Error("Owner sell allocation did not reconcile.");
 console.log("Owner allocation cents tie-out passed");
+
+// Frozen commercial comparison: reject missing/partial or unreconciled snapshots.
+import { frozenCommercialBasis, commercialBridge } from "../../src/lib/bd-commercial-evolution";
+import type { Json } from "../../src/lib/database.types";
+const frozenTest=(civil:number):Json=>({opportunity:{size_mw_dc:5},sheet:{construction_weeks:20},rollup:{sections:{A:10,B:10,C:civil,D:10,E:10,F:10,G:10},insurance:1,bond:2,salesTax:3,stateTax:4,prevailingWage:5,escalation:6,allowances:7,contingency:8,overhead:9,profit:10}});
+const f1=frozenCommercialBasis(frozenTest(10),125),f2=frozenCommercialBasis(frozenTest(20),135);
+if(!f1||!f2||commercialBridge(f1,f2).reduce((s,r)=>s+r.delta,0)!==10||frozenCommercialBasis(frozenTest(10),126)!==null||frozenCommercialBasis({},0)!==null)throw Error("Frozen commercial reconciliation failed");
+console.log("Frozen commercial comparison tests passed");
