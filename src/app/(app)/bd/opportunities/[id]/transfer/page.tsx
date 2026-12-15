@@ -5,12 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { createClient } from "@/lib/supabase/server";
-import { latestBidByOpp } from "@/lib/bd";
+import { latestBidByOpp, REVISION_LABEL } from "@/lib/bd";
 import { bdClient } from "@/lib/bd-db";
+import { formatCurrency, formatDate } from "@/lib/format";
 import { guardCapability } from "@/lib/roles-server";
 import { transferToProject } from "../../../actions";
 import { ActionForm } from "../../../_components/action-form";
-import { Card, Field } from "../../../_components/fields";
+import { Card, Field, Select } from "../../../_components/fields";
 
 /**
  * Won job -> PM project. Opens straight after a win is recorded (Phil asked to
@@ -53,6 +54,9 @@ export default async function TransferPage({ params }: { params: { id: string } 
             <Field label="Client / Developer" htmlFor="client">
               <Input id="client" name="client" defaultValue={company?.name ?? ""} />
             </Field>
+            <Field label="Awarded proposal basis" htmlFor="awarded_bid_id" className="sm:col-span-2" hint="Select the actual awarded revision. If none exists, create a reference-only handoff without importing a cost budget.">
+              <Select name="awarded_bid_id" defaultValue={latest?.id??""} blank="No recorded proposal / reference-only handoff" options={(bids??[]).map(b=>({value:b.id,label:`${REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type} / ${formatDate(b.submitted_on)} / ${formatCurrency(Number(b.price))}`}))}/>
+            </Field>
             <Field label="Contract value" htmlFor="contract_value" hint="Pre-filled from the bid of record">
               <MoneyInput id="contract_value" name="contract_value" defaultValue={latest?.price ?? null} />
             </Field>
@@ -74,6 +78,7 @@ export default async function TransferPage({ params }: { params: { id: string } 
               <Input id="cod_date" name="cod_date" type="date" />
             </Field>
           </div>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_award" required/> I verified the executed contract and selected the actual award basis. Create the project and freeze the handoff package.</label>
         </ActionForm>
       </Card>
     </div>

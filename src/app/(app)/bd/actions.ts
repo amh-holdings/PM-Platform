@@ -753,12 +753,13 @@ export async function transferToProject(
   const mw = num(fd, "dc_capacity_mw");
   if (mw === "invalid") return { error: "Size must be a number." };
 
-  const { data: projectId, error } = await bdClient(createClient()).rpc("transfer_bd_project", {
+  if (fd.get("confirm_award") !== "on") return {error:"Confirm the executed contract and selected bid basis."};
+  const { data: projectId, error } = await bdClient(createClient()).rpc("transfer_bd_project_with_handoff", {
     p_opp_id: oppId, p_name: name, p_client: str(fd, "client"),
     p_contract: contract, p_mw: mw, p_zip: str(fd, "zip_code"),
-    p_ntp: str(fd, "ntp_date"), p_cod: str(fd, "cod_date"),
+    p_ntp: str(fd, "ntp_date"), p_cod: str(fd, "cod_date"), p_bid_id: str(fd,"awarded_bid_id"),
   });
   if (error || !projectId) return { error: error?.message ?? "Project transfer failed." };
   bump(`/bd/opportunities/${oppId}`, "/projects", "/");
-  redirect(`/projects/${projectId}`);
+  redirect(`/projects/${projectId}/preconstruction-handoff`);
 }

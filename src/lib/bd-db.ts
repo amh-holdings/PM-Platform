@@ -129,6 +129,10 @@ export type BdPreconTask = {
   updated_at: string;
 };
 
+export type BdProjectHandoff = {
+  project_id:string; opportunity_id:string; awarded_bid_id:string|null; proposal_draft_id:string|null;
+  package:import("@/lib/database.types").Json; budget_applied_at:string|null; milestones_applied_at:string|null; created_at:string;
+};
 export type BdPreconRecord = {
   id:string; opportunity_id:string; kind:string; title:string; status:string;
   owner_id:string|null; due_date:string|null; actual_date:string|null; reference:string|null;
@@ -210,6 +214,10 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };
+      bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
+      apply_bd_handoff_budget: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
+      apply_bd_handoff_milestones: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
       import_bd_quote: { Args: { p_opp_id: string; p_bidder_id: string; p_mapping: import("@/lib/database.types").Json }; Returns: string };
       transition_bd_proposal: { Args: { p_draft_id: string; p_action: string; p_submitted_on?: string | null; p_proposal_url?: string | null }; Returns: string };
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
@@ -217,6 +225,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_project_handoffs: Table<BdProjectHandoff,"project_id"|"opportunity_id"|"package">;
       bd_precon_records: Table<BdPreconRecord, "opportunity_id" | "kind" | "title" | "status">;
       bd_quote_imports: Table<BdQuoteImport, "sheet_id" | "source_rfp_bidder_id" | "source_confirmed_at" | "source_snapshot">;
       bd_proposal_drafts: Table<BdProposalDraft, "opportunity_id" | "revision_type" | "price" | "equipment_basis" | "snapshot" | "breakdown">;
