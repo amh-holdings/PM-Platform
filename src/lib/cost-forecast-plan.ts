@@ -30,6 +30,14 @@
 //                   codes); failing that, this month. A note says so.
 // The last month always takes the rounding, so a code ties to its estimate to
 // the cent.
+//
+// Material billed on delivery (0106, Sussex 2026-12-15): a sub that furnishes
+// material bills it when it reaches site, not as it is installed. A code with
+// forecast_material_amount puts that much in the month its material task starts
+// (forecast_material_task_wbs, else its first linked task) and spreads only the
+// rest over the work. Actuals are taken to have paid the material first, which
+// is the order a sub bills in. The billing line it pays for carries the same
+// split (projection.ts), so the two land in the same month.
 //   estimate $0   - no plan. Actuals still count.
 //   overspent     - actuals already past a non-zero estimate: the estimate is
 //                   behind the job, so the stored plan stands and a note says
@@ -55,6 +63,10 @@ export type PlanCostCode = {
   subcontractor_id?: string | null;
   procurement_order_id?: string | null;
   commitment_covered?: boolean | null;
+  /** 0106: part of the estimate the sub bills as material on delivery. */
+  forecast_material_amount?: number | string | null;
+  /** 0106: the task whose start is the delivery; else the first linked task. */
+  forecast_material_task_wbs?: string | null;
 };
 
 export type PlanForecastRow = {
@@ -266,7 +278,22 @@ export function planCostForecasts(input: {
         } else {
           const ahead = dayWeights(links, taskByWbs, todayIso);
           timing = "schedule";
-          plan = ahead.size > 0 ? spreadByWeight(remaining, ahead) : new Map([[todayIso, remaining]]);
+          const material = Math.min(
+            remaining,
+            Math.max(0, r2(Number(c.forecast_material_amount ?? 0) - actual)),
+          );
+          const matStart =
+            (c.forecast_material_task_wbs ? taskByWbs.get(c.forecast_material_task_wbs)?.start_date : null) ??
+            links
+              .map((w) => taskByWbs.get(w)?.start_date)
+              .filter((d): d is string => !!d)
+              .sort()[0];
+          const work = r2(remaining - (matStart ? material : 0));
+          plan = ahead.size > 0 ? spreadByWeight(work, ahead) : new Map([[todayIso, work]]);
+          if (matStart && material > 0) {
+            const m = matStart.slice(0, 7) + "-01";
+            plan.set(m, r2((plan.get(m) ?? 0) + material));
+          }
         }
       } else if (stored.size > 0) {
         timing = "stored";

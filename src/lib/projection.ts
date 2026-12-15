@@ -758,15 +758,38 @@ export async function buildProjection(
     // A percent-complete line (0076) bills as its work is done, spread over
     // the days of its tasks. A milestone line, and any line whose tasks have
     // no start date, bills the lot on the planned finish.
-    const spread = isProgressBilled(line as { billing_method?: string | null })
-      ? spreadByTaskDays(
+    //
+    // Material billed on delivery (0106): on a progress line, the part that is
+    // material bills as stored material the month it reaches site - the start
+    // of forecast_material_task_wbs, else of the first linked task - and only
+    // the rest spreads over the install. What is already billed is taken off
+    // the material first, the order it is billed in. Forecast only: the line
+    // stays one line on the G703, with the material in Materials Stored.
+    const lineTasks = ((line.linked_task_wbs_codes ?? []) as string[])
+      .map((c) => schedTasks.find((t) => t.wbs_code === c))
+      .filter((t): t is (typeof schedTasks)[number] => !!t);
+    const progress = isProgressBilled(line as { billing_method?: string | null });
+    const mat = line as { forecast_material_amount?: number | null; forecast_material_task_wbs?: string | null };
+    const matStart = progress
+      ? ((mat.forecast_material_task_wbs
+          ? schedTasks.find((t) => t.wbs_code === mat.forecast_material_task_wbs)?.start_date
+          : null) ??
+        lineTasks.map((t) => t.start_date).filter((d): d is string => !!d).sort()[0] ??
+        null)
+      : null;
+    const material = matStart
+      ? Math.min(
           remaining,
-          ((line.linked_task_wbs_codes ?? []) as string[])
-            .map((c) => schedTasks.find((t) => t.wbs_code === c))
-            .filter((t): t is (typeof schedTasks)[number] => !!t) as SpreadTask[],
+          Math.max(0, Number(mat.forecast_material_amount ?? 0) - (billedByLine.get(line.id) ?? 0)),
         )
+      : 0;
+    const spread = progress
+      ? spreadByTaskDays(remaining - material, lineTasks as SpreadTask[])
       : [];
-    const parts: [string, number][] = spread.length ? spread : [[at.month, remaining]];
+    const parts: [string, number][] = [
+      ...(material > 0 && matStart ? ([[monthIsoFromDate(matStart), material]] as [string, number][]) : []),
+      ...(spread.length ? spread : [[at.month, remaining - material] as [string, number]]),
+    ].filter(([, a]) => Math.abs(a) > 0.005);
 
     // Sussex's LNTP lines carry no retainage (Exhibit E Note 3, migration 0071).
     const retPct = (line as { retainage_exempt?: boolean | null }).retainage_exempt ? 0 : ownerRetPct;
