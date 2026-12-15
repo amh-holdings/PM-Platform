@@ -13,7 +13,7 @@ export default async function ProposalPrintPage({params}:{params:{id:string;draf
  if(!doc)return <div className="space-y-3"><Link href={`/bd/opportunities/${params.id}/proposals`} className="underline">Back to approvals</Link><p>This older snapshot has no frozen client-facing text. Use the original proposal file or prepare a new revision.</p></div>;
  return <div className="space-y-4">
  <div className="flex flex-wrap items-center justify-between gap-3 print:hidden"><Link className="underline text-sm" href={`/bd/opportunities/${params.id}/proposals`}>Back to approvals</Link><PrintButton/></div>
- <p className="rounded-md border p-3 text-sm print:hidden">Price summary only. Use the client's required bid breakout and approved commercial terms before sending; the summary does not replace the governing proposal template.</p>
+ <p className="rounded-md border p-3 text-sm print:hidden">Price summary only. Use the client&apos;s required bid breakout and approved commercial terms before sending; the summary does not replace the governing proposal template.</p>
  <style>{`@media print { body * {visibility:hidden;} #bd-proposal-print, #bd-proposal-print * {visibility:visible;} #bd-proposal-print {position:absolute;left:0;top:0;width:100%;margin:0;padding:14mm;box-shadow:none;border:none;color:#111;background:white;} @page {size:letter;margin:0;} }`}</style>
  <article id="bd-proposal-print" className="mx-auto max-w-4xl rounded-lg border bg-white p-8 text-slate-900 shadow-sm sm:p-12">
  {!approved&&<p className="mb-5 border-2 border-red-600 p-3 text-center text-sm font-bold text-red-700">INTERNAL DRAFT - NOT APPROVED FOR DISTRIBUTION</p>}
