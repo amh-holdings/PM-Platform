@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { createClient } from "@/lib/supabase/server";
+import { getEffectiveRole } from "@/lib/roles-server";
+import { canWith } from "@/lib/roles";
 import { Card, Empty } from "../../../_components/fields";
 import { BidSheetEditor } from "./bid-sheet-editor";
 import { StartBidSheet } from "./start-bid-sheet";
@@ -15,6 +17,7 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
   if (!opp) notFound();
 
   const s = await loadBidSheet(db, opp.id);
+  const {effective,grants}=await getEffectiveRole();
   const notReady = !!s.error;
 
   return (
@@ -25,6 +28,7 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
         </Link>
         <h1 className="mt-2 text-xl font-semibold">Bid sheet</h1>
         <Link href={`/bd/opportunities/${opp.id}/proposals`} className="mt-2 inline-block text-sm underline">Freeze estimate / proposal approvals</Link>
+        {canWith(effective,grants,"runRfp")&&<Link href="/bd/historical-pricing/rates" className="ml-4 inline-block text-sm underline">Master pricing benchmarks</Link>}
         <p className="mt-0.5 text-sm text-muted-foreground">
           AHC&apos;s RFP Bid Leveling template: every line by code, sub prices by bidder, carried low, average, high or
           your own estimate, with the general conditions built from the schedule.

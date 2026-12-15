@@ -79,6 +79,7 @@ export default async function BdWeeklyPage({ searchParams }: { searchParams: { w
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Weekly review</h1>
+          <p className="mt-2 text-sm"><Link href="/bd/forecast" className="underline">Award and gross-profit forecast</Link></p>
           <p className="text-sm text-muted-foreground">
             {formatDate(start)} to {formatDate(end)}
             {start === thisMonday && " - in progress"}

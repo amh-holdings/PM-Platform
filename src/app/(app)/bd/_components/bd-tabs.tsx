@@ -21,7 +21,7 @@ const TABS = [
   { href: "/bd/estimating", label: "Estimating", match: (p: string) => p.startsWith("/bd/estimating") },
   { href: "/bd/proposals", label: "Proposals", match: (p: string) => p.startsWith("/bd/proposals") },
   { href: "/bd/historical-pricing", label: "Historical Pricing", match: (p: string) => p.startsWith("/bd/historical-pricing"), restricted: true },
-  { href: "/bd/weekly", label: "Reports", match: (p: string) => p.startsWith("/bd/weekly") },
+  { href: "/bd/weekly", label: "Reports", match: (p: string) => p.startsWith("/bd/weekly") || p.startsWith("/bd/forecast") },
 ];
 // Owners is settings (names, emails, weekly goals), not a place you work, so it
 // sits at the end of the bar as a link rather than a tab.

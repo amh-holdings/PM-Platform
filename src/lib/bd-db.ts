@@ -129,6 +129,11 @@ export type BdPreconTask = {
   updated_at: string;
 };
 
+export type BdReferenceRate = {
+ id:string; state:string; line_code:string; scope:string; firm:string; source_project:string;
+ bid_date:string; scale_basis:string; scale_quantity:number; amount:number; wage_basis:string;
+ source_url:string; source_ref:string; in_stats:boolean; notes:string|null; created_at:string; created_by:string|null;
+};
 export type BdProjectHandoff = {
   project_id:string; opportunity_id:string; awarded_bid_id:string|null; proposal_draft_id:string|null;
   package:import("@/lib/database.types").Json; budget_applied_at:string|null; milestones_applied_at:string|null; created_at:string;
@@ -225,6 +230,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_reference_rates: Table<BdReferenceRate,"state"|"line_code"|"scope"|"firm"|"source_project"|"bid_date"|"scale_basis"|"scale_quantity"|"amount"|"wage_basis"|"source_url"|"source_ref">;
       bd_project_handoffs: Table<BdProjectHandoff,"project_id"|"opportunity_id"|"package">;
       bd_precon_records: Table<BdPreconRecord, "opportunity_id" | "kind" | "title" | "status">;
       bd_quote_imports: Table<BdQuoteImport, "sheet_id" | "source_rfp_bidder_id" | "source_confirmed_at" | "source_snapshot">;

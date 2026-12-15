@@ -75,6 +75,8 @@ export default async function BdDashboardPage() {
   const missingOwner = openJobs.filter((o) => !o.bd_owner_id).length;
   const missingNextStep = openJobs.filter((o) => !o.next_step?.trim()).length;
   const awaitingHandoff = data.opps.filter((o) => o.stage === "won" && !o.project_id);
+  const db=bdClient(createClient());
+  const [work,approvals,registers]=await Promise.all([db.from("bd_precon_tasks").select("id,due_date,status").neq("status","done"),db.from("bd_proposal_drafts").select("id,status").in("status",["review","approved"]),db.from("bd_precon_records").select("id,kind,status,due_date")]);
   const scoreboard = people
     .map((p) => {
       const mine = (companyId: string) => (companyOwner.get(companyId) ?? "") === p.id;
@@ -170,10 +172,11 @@ export default async function BdDashboardPage() {
         </p>
       </div>
 
-      <Card title="Preconstruction priorities" action={<TextLink href="/bd/estimating">Estimating queue</TextLink>}>
+      <Card title="Preconstruction priorities" action={<div className="flex gap-4 text-sm"><TextLink href="/bd/forecast">Award forecast</TextLink><TextLink href="/bd/estimating">Estimating queue</TextLink></div>}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[{label:"Bids due within 14 days / overdue",value:dueJobs.length,href:"/bd/estimating"},{label:"Open jobs without owner",value:missingOwner,href:"/bd/pipeline?view=open"},{label:"Open jobs without next step",value:missingNextStep,href:"/bd"},{label:"Won awaiting handoff",value:awaitingHandoff.length,href:"/bd/proposals"}].map((item)=><Link key={item.label} href={item.href} className="rounded-md border p-3 hover:bg-muted/50"><div className="text-xs text-muted-foreground">{item.label}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{item.value}</div></Link>)}
         </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">{[{label:"Overdue assigned deliverables",value:work.error?"Unavailable":(work.data??[]).filter(t=>t.due_date<today).length,href:"/bd/work"},{label:"Proposals awaiting review / submission",value:approvals.error?"Unavailable":approvals.data?.length??0,href:"/bd/proposals"},{label:"Open RFIs / risks",value:registers.error?"Unavailable":(registers.data??[]).filter(r=>(r.kind==="rfi"||r.kind==="risk")&&r.status!=="closed").length,href:"/bd/pipeline"}].map(x=><Link key={x.label} href={x.href} className="rounded-md border p-3 hover:bg-muted/50"><div className="text-xs text-muted-foreground">{x.label}</div><div className="mt-1 text-xl font-semibold">{x.value}</div></Link>)}</div>
         {dueJobs.length > 0 && <div className="mt-4 divide-y">{dueJobs.slice(0, 8).map((o)=><div key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink><span className={cn("tabular-nums", o.bid_due_date! < today && "text-destructive")}>{formatDate(o.bid_due_date!)}</span></div>)}</div>}
       </Card>
       {quietDays !== null && quietDays >= 7 && (
