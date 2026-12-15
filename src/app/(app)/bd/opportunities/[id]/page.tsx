@@ -200,14 +200,14 @@ export default async function OpportunityPage({
       };
     }
     panels.bid = {
-      title: "Add bid",
+      title: "Record submitted proposal",
       body: (
         <>
           <p className="mb-4 text-sm text-muted-foreground">
-            Saving moves the job to Submitted (Shortlist for a BAFO) and sets the next follow-up 7 days after the
+            Only record a proposal after it has actually been sent. This moves the job to Submitted (Shortlist for a BAFO) and sets the next follow-up 7 days after the
             submit date.
           </p>
-          <ActionForm action={addBid.bind(null, opp.id)} submitLabel="Add bid">
+          <ActionForm action={addBid.bind(null, opp.id)} submitLabel="Record submission">
             <BidFields
               idPrefix="add"
               revisionType={bidRows.length ? "bafo" : "final"}
@@ -224,6 +224,7 @@ export default async function OpportunityPage({
                 />
               </Field>
             </BidFields>
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_submitted" required className="mt-1"/> I confirm this proposal was actually sent to the client.</label>
           </ActionForm>
         </>
       ),
@@ -363,6 +364,8 @@ export default async function OpportunityPage({
         </div>
 
         <nav aria-label="Opportunity workspace" className="flex flex-wrap gap-2 rounded-lg border bg-card p-3 text-sm">
+          <TextLink href={`/bd/opportunities/${opp.id}/work`}>Work plan &amp; portfolio</TextLink>
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
           <TextLink href="#bids">Bid prep &amp; proposals</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>
           <TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>Takeoff</TextLink>

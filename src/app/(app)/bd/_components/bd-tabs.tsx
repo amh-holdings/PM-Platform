@@ -9,11 +9,11 @@ import { cn } from "@/lib/utils";
 // the list behind it. The site nav and the BD-only home redirect go there too.
 const TABS = [
   { href: "/bd/dashboard", label: "Command Center", match: (p: string) => p.startsWith("/bd/dashboard") },
-  { href: "/bd", label: "My Work", match: (p: string) => p === "/bd" },
+  { href: "/bd", label: "My Work", match: (p: string) => p === "/bd" || p.startsWith("/bd/work") },
   {
     href: "/bd/pipeline",
     label: "Opportunities",
-    match: (p: string) => p.startsWith("/bd/pipeline") || p.startsWith("/bd/opportunities"),
+    match: (p: string) => p.startsWith("/bd/pipeline") || p.startsWith("/bd/opportunities") || p.startsWith("/bd/portfolios"),
   },
   { href: "/bd/clients", label: "Clients", match: (p: string) => p.startsWith("/bd/clients") },
   { href: "/rfp", label: "RFPs & RFQs", match: (p: string) => p.startsWith("/rfp"), restricted: true },

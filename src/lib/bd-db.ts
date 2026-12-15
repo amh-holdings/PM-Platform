@@ -94,6 +94,7 @@ export type BdOpportunity = {
   updated_at: string;
   // 0104: the job's own next step. Absent before 0104 is applied.
   next_step?: string | null;
+  portfolio_id?: string | null;
 };
 
 /**
@@ -103,6 +104,30 @@ export type BdOpportunity = {
 export function missingNextStepColumn(message: string | null | undefined): boolean {
   return !!message && message.includes("next_step");
 }
+
+export type BdPortfolio = {
+  id: string;
+  company_id: string;
+  name: string;
+  due_date: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BdPreconTask = {
+  id: string;
+  opportunity_id: string;
+  phase: string;
+  title: string;
+  owner_id: string | null;
+  due_date: string;
+  status: string;
+  notes: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 export type BdBid = {
   id: string;
@@ -165,6 +190,8 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables"> & {
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
+      bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_precon_tasks: Table<BdPreconTask, "opportunity_id" | "phase" | "title" | "due_date">;
       bd_companies: Table<BdCompany, "name">;
       bd_contacts: Table<BdContact, "company_id" | "name">;
       bd_opportunities: Table<BdOpportunity, "company_id" | "name">;

@@ -504,6 +504,7 @@ export async function deleteOpportunity(oppId: string): Promise<void> {
 export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Promise<BdFormState> {
   const denied = await requireBd();
   if (denied) return { error: denied };
+  if (fd.get("confirm_submitted") !== "on") return { error: "Confirm the proposal was actually sent before recording it." };
   const price = num(fd, "price");
   if (price === null || price === "invalid" || price < 0) return { error: "Enter the bid price." };
   const margin = num(fd, "margin_pct");

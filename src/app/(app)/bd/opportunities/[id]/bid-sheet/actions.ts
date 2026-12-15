@@ -372,6 +372,7 @@ export async function removeGcRow(oppId: string, rowId: string): Promise<Result>
 export async function saveAsBidRevision(oppId: string, formData: FormData): Promise<Result<{ price: number }>> {
   const denied = await requireBd();
   if (denied) return fail(denied);
+  if (formData.get("confirm_submitted") !== "on") return fail("Confirm the proposal was actually sent before recording it.");
   const client = db();
   const s = await loadBidSheet(client, oppId);
   if (!s.sheet) return fail(s.error ? migrationHint(s.error) : "Start the bid sheet first.");

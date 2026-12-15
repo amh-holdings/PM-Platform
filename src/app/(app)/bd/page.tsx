@@ -182,7 +182,8 @@ export default async function FollowUpQueuePage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Follow-ups</h1>
+          <h1 className="text-2xl font-semibold">My Work</h1>
+          <p className="mt-2 text-sm"><TextLink href="/bd/work?who=mine">Preconstruction work queue</TextLink></p>
           <p className="text-sm text-muted-foreground">
             Every job that needs someone, once, most urgent first. Work it top to bottom.
             {ownerPick && (
