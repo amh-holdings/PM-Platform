@@ -1,3 +1,4 @@
+import { frozenCommercialBasis } from "@/lib/bd-commercial-evolution";
 import { CommercialWorkspace } from "./commercial-workspace";
 import OpportunityWorkPage from "./work/assignments";
 import { ArrowRight, CalendarDays, ChevronRight, FileText, Layers3, ShieldAlert, TrendingUp, Users } from "lucide-react";
@@ -151,7 +152,7 @@ export default async function OpportunityPage({
   const [taskResult,recordResult,draftResult,quoteResult]=await Promise.all([
     db.from("bd_precon_tasks").select("id,title,status,due_date,owner_id,phase").eq("opportunity_id",opp.id).order("due_date"),
     db.from("bd_precon_records").select("id,kind,title,status,due_date,likelihood,impact").eq("opportunity_id",opp.id).order("due_date"),
-    db.from("bd_proposal_drafts").select("id,status,price,created_at").eq("opportunity_id",opp.id).order("created_at",{ascending:false}),
+    db.from("bd_proposal_drafts").select("id,status,price,created_at,submitted_bid_id,snapshot").eq("opportunity_id",opp.id).order("created_at",{ascending:false}),
     canRunRfp&&rounds.length?rfpClient(supabase).from("rfp_bidders").select("id,status,lines_confirmed_at,validity_date").in("round_id",rounds.map(r=>r.id)):Promise.resolve(null),
   ]);
   const taskRows=taskResult.data??[],records=recordResult.data??[],drafts=draftResult.data??[],quotes=quoteResult?.data??[];
@@ -283,6 +284,7 @@ export default async function OpportunityPage({
     if(!nextStep)attention.push({label:"Next action not assigned",detail:"Set one concrete next step and follow-up date.",href:workspace+"#details"});
   }
   const estimate=bidSheet;
+  const snapshotByBid=new Map(drafts.filter(d=>d.submitted_bid_id).map(d=>[d.submitted_bid_id,d.snapshot]));
   const currentQuotes=quotes.filter(q=>["received","carried"].includes(q.status));
   const expiredQuotes=currentQuotes.filter(q=>q.validity_date&&q.validity_date<today);
   if(open&&expiredQuotes.length)attention.push({label:expiredQuotes.length+" expired quotes",detail:"Confirm updated validity before final pricing.",href:workspace+"/sourcing",urgent:true});
@@ -337,7 +339,7 @@ export default async function OpportunityPage({
             />
           </div>
         </header>
-        <CommercialWorkspace key={opp.id} opportunityId={opp.id} open={open} estimate={estimate} scenario={bs.sheet&&!bs.error?{sheet:bs.sheet,gc:bs.gc,prices:scenarioPrices}:null} systemMw={lite.size_mw_dc==null?null:Number(lite.size_mw_dc)} latestPrice={latest?.price??null} workingValue={lite.est_value??null} bidDate={keyDate??null} dateLabel={dateIsDecision?"Expected decision":"Bid due"} dateText={keyDue?.text??null} dataIssue={dataIssue} submitted={bidRows.map(b=>({id:b.id,date:b.submitted_on,label:REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type,price:b.price,margin:b.margin_pct==null?null:Number(b.margin_pct)}))} attention={attention} coverage={{priced:estimate?.priced??null,scope:estimate?.scope??null,documents:recordResult.error?null:docs.length,verified:recordResult.error?null:docs.filter(r=>r.status==="verified").length,takeoff:takeoff.error?null:takeoffCount,quotes:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.length,confirmed:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.filter(q=>q.lines_confirmed_at).length,risks:recordResult.error?null:activeRecords("risk").length,rfis:recordResult.error?null:activeRecords("rfi").length,tasks:taskResult.error?null:openTasks.length}} />
+        <CommercialWorkspace key={opp.id} opportunityId={opp.id} open={open} estimate={estimate} scenario={bs.sheet&&!bs.error?{sheet:bs.sheet,gc:bs.gc,prices:scenarioPrices}:null} systemMw={lite.size_mw_dc==null?null:Number(lite.size_mw_dc)} latestPrice={latest?.price??null} workingValue={lite.est_value??null} weighted={open&&value!==null?weighted:null} probability={open?probabilityOf(lite):null} storageMwh={mwh} bidDate={keyDate??null} dateLabel={dateIsDecision?"Expected decision":"Bid due"} dateText={keyDue?.text??null} dataIssue={dataIssue} submitted={bidRows.map(b=>({id:b.id,date:b.submitted_on,label:REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type,price:b.price,margin:b.margin_pct==null?null:Number(b.margin_pct),basis:frozenCommercialBasis(snapshotByBid.get(b.id),b.price),equipment:b.equipment_basis}))} attention={attention} coverage={{priced:estimate?.priced??null,scope:estimate?.scope??null,documents:recordResult.error?null:docs.length,verified:recordResult.error?null:docs.filter(r=>r.status==="verified").length,takeoff:takeoff.error?null:takeoffCount,quotes:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.length,confirmed:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.filter(q=>q.lines_confirmed_at).length,risks:recordResult.error?null:activeRecords("risk").length,rfis:recordResult.error?null:activeRecords("rfi").length,tasks:taskResult.error?null:openTasks.length}} />
         {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
         {open&&<section className="overflow-hidden rounded-xl border bg-card">
           <div className="flex flex-wrap items-start justify-between gap-3 p-5"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial progression</p><h2 className="mt-1 text-xl font-semibold">Where the bid stands</h2></div><PanelButton panel="edit" variant="outline">Update details</PanelButton></div>
