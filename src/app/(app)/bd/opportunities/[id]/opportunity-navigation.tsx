@@ -11,11 +11,11 @@ export function OpportunityNavigation({id,name,stage,mwDc,canRunRfp}:{id:string;
  const items=[
  {label:"Command center",href:base,active:(pathname===base||pathname===base+"/work"),Icon:LayoutDashboard},
  {label:"Documents & RFIs",href:base+"/registers?kind=document",active:pathname===base+"/registers"&&["document","rfi"].includes(kind),Icon:FileText},
- {label:"Schedule",href:base+"/schedule",active:pathname===base+"/schedule"||(pathname===base+"/registers"&&kind==="milestone"),Icon:CalendarDays},
  {label:"Takeoff",href:base+"/takeoff",active:pathname===base+"/takeoff",Icon:Layers3},
  ...(canRunRfp?[{label:"Sourcing",href:base+"/sourcing",active:[base+"/sourcing",base+"/quote-import",base+"/benchmarks"].includes(pathname),Icon:Users}]:[]),
- {label:"Estimating",href:base+"/bid-sheet",active:pathname===base+"/bid-sheet",Icon:Calculator},
+ {label:"Schedule",href:base+"/schedule",active:pathname===base+"/schedule"||(pathname===base+"/registers"&&kind==="milestone"),Icon:CalendarDays},
  {label:"Risk & scope",href:base+"/registers?kind=risk",active:pathname===base+"/registers"&&["risk","assumption","exclusion"].includes(kind),Icon:ShieldAlert},
+ {label:"Estimating",href:base+"/bid-sheet",active:pathname===base+"/bid-sheet",Icon:Calculator},
  {label:"Proposals",href:base+"/proposals",active:pathname.startsWith(base+"/proposals"),Icon:Send},
  ];
  return <aside className="min-w-0 rounded-xl border bg-card print:hidden lg:sticky lg:top-20 lg:self-start" aria-label="Opportunity navigation">

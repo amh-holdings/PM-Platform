@@ -1,4 +1,4 @@
-import OpportunityWorkPage from "./work/page";
+import OpportunityWorkPage from "./work/assignments";
 import { ArrowRight, CalendarDays, ChevronRight, ClipboardList, FileText, Layers3, MessageSquare, ShieldAlert, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -384,7 +384,7 @@ export default async function OpportunityPage({
             <WorkspaceTile icon={<TrendingUp className="h-5 w-5"/>} title="Proposals" metric={draftResult.error?"Unavailable":currentDraft?currentDraft.status.replaceAll("_"," "):"No active draft"} detail={bids.error?"Submission records unavailable":bidRows.length+" submitted revisions"} href={workspace+"/proposals"}/>
           </div>
         </section>
-        {open&&<details id="assignments" className="rounded-xl border bg-card p-4"><summary className="cursor-pointer text-sm font-semibold">Assignments & portfolio ({openTasks.length} open)</summary><div className="mt-4"><OpportunityWorkPage params={params} embedded /></div></details>}
+        {open&&<details id="assignments" open={openTasks.length>0} className="rounded-xl border bg-card p-4"><summary className="cursor-pointer text-sm font-semibold">Assignments & portfolio ({openTasks.length} open)</summary><div className="mt-4"><OpportunityWorkPage params={params} embedded /></div></details>}
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
             {!open && (
@@ -610,7 +610,7 @@ function StageTracker({ stage }: { stage: string }) {
             aria-current={isCurrent ? "step" : undefined}
             className={cn(
               "flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2.5 text-center leading-tight",
-              isCurrent && "border-blue-600 bg-blue-600 font-semibold text-foreground",
+              isCurrent && "border-blue-600 bg-blue-600 font-semibold text-white",
               done && "border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100",
               !isCurrent && !done && "bg-muted/30 text-muted-foreground",
             )}

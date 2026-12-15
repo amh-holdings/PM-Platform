@@ -1,5 +1,6 @@
 "use server";
 
+import {planBid,escalationAllowance,type PhaseInputs} from "@/lib/bid-planning";
 import { revalidatePath } from "next/cache";
 
 import { EQUIPMENT_BASES, REVISION_TYPES, todayIso, isOpenStage } from "@/lib/bd";
@@ -429,4 +430,30 @@ export async function saveAsBidRevision(oppId: string, formData: FormData): Prom
   paths(oppId);
   revalidatePath(`/bd/clients/${opp.company_id}`);
   return { ok: true, data: { price } };
+}
+
+/** Atomic, opportunity-scoped update of the three GC duration inputs. */
+export async function applyPricingSchedule(oppId:string,sheetId:string,input:PhaseInputs,basis:string):Promise<Result>{
+ const denied=await requireBd();if(denied)return fail(denied);
+ if(!basis.trim()||basis.length>4000)return fail("Provide a concise verified schedule basis.");
+ if(!input.permitReview||!input.civil||!input.mechanical||!input.electrical||!input.commissioning)return fail("Confirm all key durations before applying.");
+ let plan;try{plan=planBid(input)}catch{return fail("Invalid schedule inputs.");}
+ const client=db(),{data:old,error:readError}=await client.from("bid_sheets").select("notes,updated_at").eq("id",sheetId).eq("opportunity_id",oppId).single();
+ if(readError||!old)return fail("Estimate not found.");
+ const note="Reviewed pricing schedule "+todayIso()+": "+basis.trim()+" | Inputs "+JSON.stringify(input);
+ const {data,error}=await client.from("bid_sheets").update({precon_weeks:plan.pricing.precon,construction_weeks:plan.pricing.construction,closeout_weeks:plan.pricing.closeout,notes:[old.notes,note].filter(Boolean).join("\n")}).eq("id",sheetId).eq("opportunity_id",oppId).eq("updated_at",old.updated_at).select("id").single();
+ if(error||!data)return fail(error?.message??"Estimate changed. Reload and retry.");
+ paths(oppId);revalidatePath("/bd/opportunities/"+oppId+"/schedule");return {ok:true,data:true};
+}
+export async function applyEscalationScenario(oppId:string,sheetId:string,rows:{label:string;source:string;oldIndex:number;newIndex:number;months:number;exposureMonths:number;exposedCost:number}[]):Promise<Result>{
+ const denied=await requireBd();if(denied)return fail(denied);
+ if(!rows.length||rows.length>30||rows.some(r=>!r.label.trim()||!/^https?:\/\/[^\s]+$/i.test(r.source)||r.label.length>150||r.source.length>1000))return fail("Provide a category and source URL for every exposure.");
+ let total:number;try{total=rows.reduce((sum,r)=>sum+escalationAllowance(r).allowance,0)}catch{return fail("Invalid escalation inputs.");}
+ if(!Number.isFinite(total)||total>1e10)return fail("Allowance exceeds supported limits.");
+ const client=db(),{data:old,error:readError}=await client.from("bid_sheets").select("notes,updated_at,escalation_pct").eq("id",sheetId).eq("opportunity_id",oppId).single();
+ if(readError||!old)return fail("Estimate not found.");
+ if(Number(old.escalation_pct)!==0)return fail("A flat escalation rate is already carried. Resolve it in commercial inputs before applying a separate scenario.");
+ const {data,error}=await client.from("bid_sheets").update({risk_escalation:Math.round(total*100)/100,notes:[old.notes,"Reviewed escalation "+todayIso()+": "+JSON.stringify(rows)].filter(Boolean).join("\n")}).eq("id",sheetId).eq("opportunity_id",oppId).eq("updated_at",old.updated_at).select("id").single();
+ if(error||!data)return fail(error?.message??"Estimate changed. Reload and retry.");
+ paths(oppId);revalidatePath("/bd/opportunities/"+oppId+"/registers");return {ok:true,data:true};
 }
