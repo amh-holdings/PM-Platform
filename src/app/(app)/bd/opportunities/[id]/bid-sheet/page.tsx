@@ -16,7 +16,7 @@ import { StartBidSheet } from "./start-bid-sheet";
 
 export const metadata = { title: "Bid sheet - Business Development" };
 
-export default async function BidSheetPage({ params }: { params: { id: string } }) {
+export default async function BidSheetPage({ params, searchParams }: { params: { id: string }; searchParams: { section?: string } }) {
   const supabase=createClient();
   const db = bidSheetClient(supabase);
   const { data: opp } = await db.from("bd_opportunities").select("id, name, state, size_mw_dc, bid_due_date").eq("id", params.id).maybeSingle();
@@ -55,6 +55,7 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
       ) : (
         <BidSheetEditor
           opportunityId={opp.id}
+          initialSection={typeof searchParams.section==="string"&&/^[A-G]$/.test(searchParams.section)?searchParams.section:undefined}
           canRunRfp={canRunRfp}
           benchmarkState={benchmarkState}
           benchmarkRates={history?.data??[]}
