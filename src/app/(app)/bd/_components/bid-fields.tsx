@@ -1,7 +1,7 @@
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { EQUIPMENT_BASES, EQUIPMENT_LABEL, REVISION_LABEL, REVISION_TYPES } from "@/lib/bd";
-import { Field, Select, TextArea } from "./fields";
+import { Field, Select, TextArea, formGrid } from "./fields";
 
 /** The bid form, shared by Add a bid revision and editing a bid on file. */
 export function BidFields({
@@ -15,6 +15,7 @@ export function BidFields({
   exclusions,
   notes,
   children,
+  panel,
 }: {
   idPrefix: string;
   revisionType: string;
@@ -27,10 +28,12 @@ export function BidFields({
   notes?: string | null;
   /** Extra fields, placed after Margin %. */
   children?: React.ReactNode;
+  /** Laid out for the narrow side panel. */
+  panel?: boolean;
 }) {
   const id = (name: string) => `${idPrefix}_${name}`;
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className={formGrid(panel)}>
       <Field label="Revision" htmlFor={id("revision_type")}>
         <Select
           name="revision_type"
@@ -55,7 +58,7 @@ export function BidFields({
           options={EQUIPMENT_BASES.map((e) => ({ value: e, label: EQUIPMENT_LABEL[e] }))}
         />
       </Field>
-      <Field label="Proposal link" htmlFor={id("proposal_url")} className="sm:col-span-1 lg:col-span-2">
+      <Field label="Proposal link" htmlFor={id("proposal_url")} className={panel ? "sm:col-span-2" : "sm:col-span-1 lg:col-span-2"}>
         <Input
           id={id("proposal_url")}
           name="proposal_url"

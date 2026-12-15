@@ -1,29 +1,36 @@
 import { Input } from "@/components/ui/input";
 import { ACCOUNT_STAGES, ACCOUNT_STAGE_LABEL, ACTIVITY_LABEL, ACTIVITY_TYPES, todayIso } from "@/lib/bd";
 import type { BdContact } from "@/lib/bd-db";
-import { Field, Select, TextArea } from "./fields";
+import { Field, Select, TextArea, formGrid } from "./fields";
 
 /**
  * Log a touch. With an open opportunity it also asks for the next follow-up
- * date (pre-filled from the stage cadence) - that is what keeps the queue honest.
+ * date (pre-filled from the stage cadence) - that is what keeps the queue honest -
+ * and the job's own next step, pre-filled with the current one.
  */
 export function LogTouchFields({
   companyId,
   opportunityId,
   contacts,
   suggestedNext,
+  jobNextStep,
   account,
+  panel,
 }: {
   companyId: string;
   opportunityId?: string;
   contacts: BdContact[];
   /** Present when the touch is on an open opportunity. */
   suggestedNext?: string;
+  /** The job's current next step, when the touch is on an open opportunity. */
+  jobNextStep?: string | null;
   /** Present for a client-level touch: moves the account's next touch and step. */
   account?: { nextTouch: string; nextStep: string | null; stage: string };
+  /** Laid out for the narrow side panel. */
+  panel?: boolean;
 }) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className={formGrid(panel)}>
       <input type="hidden" name="company_id" value={companyId} />
       {opportunityId && <input type="hidden" name="opportunity_id" value={opportunityId} />}
       <Field label="Type" htmlFor="activity_type">
@@ -60,6 +67,21 @@ export function LogTouchFields({
       ) : (
         <div />
       )}
+      {suggestedNext && (
+        <Field
+          label="Next step"
+          htmlFor="touch_next_step"
+          className={panel ? "sm:col-span-2" : "sm:col-span-2 lg:col-span-4"}
+          hint="Saved on this job with the follow-up date. Blank clears it."
+        >
+          <Input
+            id="touch_next_step"
+            name="next_step"
+            defaultValue={jobNextStep ?? ""}
+            placeholder="Send revised pricing to the developer"
+          />
+        </Field>
+      )}
       {account && (
         <>
           <Field label="Stage" htmlFor="relationship_stage">
@@ -74,7 +96,7 @@ export function LogTouchFields({
           </Field>
         </>
       )}
-      <Field label="Notes" htmlFor="notes" className="sm:col-span-2 lg:col-span-4">
+      <Field label="Notes" htmlFor="notes" className={panel ? "sm:col-span-2" : "sm:col-span-2 lg:col-span-4"}>
         <TextArea name="notes" rows={2} placeholder="What was said, what happens next" />
       </Field>
     </div>

@@ -2,7 +2,7 @@ import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { OPEN_STAGES, STAGE_LABEL, STAGE_PROBABILITY } from "@/lib/bd";
 import type { BdCompany, BdContact, BdOpportunity, BdOwner } from "@/lib/bd-db";
-import { Field, Select } from "./fields";
+import { Field, Select, formGrid } from "./fields";
 
 /** The opportunity's own facts. Used by New and by Edit on the detail page. */
 export function OpportunityFields({
@@ -12,6 +12,7 @@ export function OpportunityFields({
   opp,
   defaultCompanyId,
   defaultOwnerId,
+  panel,
 }: {
   companies: BdCompany[];
   contacts: BdContact[];
@@ -19,10 +20,12 @@ export function OpportunityFields({
   opp?: BdOpportunity;
   defaultCompanyId?: string;
   defaultOwnerId?: string | null;
+  /** Laid out for the narrow side panel. */
+  panel?: boolean;
 }) {
   const companyById = new Map(companies.map((c) => [c.id, c.name]));
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className={formGrid(panel)}>
       <Field label="Project name" htmlFor="name" required className="sm:col-span-2">
         <Input id="name" name="name" required defaultValue={opp?.name} placeholder="Sweet Springs Solar" />
       </Field>
@@ -112,6 +115,19 @@ export function OpportunityFields({
       </Field>
       <Field label="Source" htmlFor="source" hint="RFP portal, referral, LinkedIn...">
         <Input id="source" name="source" defaultValue={opp?.source ?? ""} />
+      </Field>
+      <Field
+        label="Next step"
+        htmlFor="opp_next_step"
+        className={panel ? "sm:col-span-2" : "sm:col-span-2 lg:col-span-4"}
+        hint="What happens next on this job. The client's own next step is separate."
+      >
+        <Input
+          id="opp_next_step"
+          name="next_step"
+          defaultValue={opp?.next_step ?? ""}
+          placeholder="Walk the site with the developer"
+        />
       </Field>
     </div>
   );

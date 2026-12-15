@@ -155,5 +155,12 @@ export function Empty({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
+/**
+ * The grid every BD form uses. Full width on a page; two columns at most in
+ * the side panel, which is too narrow for four.
+ */
+export function formGrid(panel?: boolean): string {
+  return panel ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-4";
+}
 export const thClass = "px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground";
 export const tdClass = "px-3 py-2 align-top";

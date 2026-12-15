@@ -92,7 +92,17 @@ export type BdOpportunity = {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  // 0104: the job's own next step. Absent before 0104 is applied.
+  next_step?: string | null;
 };
+
+/**
+ * True when a write failed only because 0104 (bd_opportunities.next_step) is
+ * not applied yet. Callers retry without the column so the rest still saves.
+ */
+export function missingNextStepColumn(message: string | null | undefined): boolean {
+  return !!message && message.includes("next_step");
+}
 
 export type BdBid = {
   id: string;

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
-import { bdClient, loadBdOwners, ownerIdForEmail, type BdClient } from "@/lib/bd-db";
+import { bdClient, loadBdOwners, missingNextStepColumn, ownerIdForEmail, type BdClient } from "@/lib/bd-db";
 import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
 import {
   ACCOUNT_STAGES,
@@ -286,7 +286,16 @@ type OppFields = {
   bid_due_date: string | null;
   expected_decision_date: string | null;
   next_follow_up_date: string | null;
+  /** Only present when the form had the field (0104). */
+  next_step?: string | null;
 };
+
+/** The same fields without next_step, for a database that does not have 0104 yet. */
+function withoutNextStep<F extends { next_step?: string | null }>(fields: F): Omit<F, "next_step"> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { next_step, ...rest } = fields;
+  return rest;
+}
 
 function oppFields(fd: FormData, fallbackStage: BdStage): OppFields | { error: string } {
   const mw = num(fd, "size_mw_dc");
@@ -322,6 +331,7 @@ function oppFields(fd: FormData, fallbackStage: BdStage): OppFields | { error: s
     bid_due_date: str(fd, "bid_due_date"),
     expected_decision_date: str(fd, "expected_decision_date"),
     next_follow_up_date: next,
+    ...(fd.has("next_step") ? { next_step: str(fd, "next_step") } : {}),
   };
 }
 
@@ -337,18 +347,19 @@ export async function createOpportunity(_p: BdFormState, fd: FormData): Promise<
   }
 
   const me = await userId();
-  const { data, error } = await bdClient(createClient())
-    .from("bd_opportunities")
-    .insert({
-      ...fields,
-      company_id: fields.company_id,
-      name: fields.name,
-      bd_owner_id: fields.bd_owner_id ?? (await myOwnerId()),
-      created_by: me,
-    })
-    .select("id")
-    .single();
-  if (error) return { error: error.message };
+  const db = bdClient(createClient());
+  const owner = fields.bd_owner_id ?? (await myOwnerId());
+  const insert = (f: OppFields) =>
+    db
+      .from("bd_opportunities")
+      .insert({ ...f, company_id: fields.company_id!, name: fields.name!, bd_owner_id: owner, created_by: me })
+      .select("id")
+      .single();
+  let { data, error } = await insert(fields);
+  if (error && "next_step" in fields && missingNextStepColumn(error.message)) {
+    ({ data, error } = await insert(withoutNextStep(fields)));
+  }
+  if (error || !data) return { error: error?.message ?? "Could not create the opportunity." };
   bump(`/bd/clients/${fields.company_id}`);
   redirect(`/bd/opportunities/${data.id}`);
 }
@@ -369,18 +380,24 @@ export async function updateOpportunity(
   }
 
   // Editing an open job back from a closed one reopens it: clear the outcome.
-  const { error } = await bdClient(createClient())
-    .from("bd_opportunities")
-    .update({
-      ...fields,
-      company_id: fields.company_id,
-      name: fields.name,
-      outcome_date: null,
-      loss_reason: null,
-      winner: null,
-      winning_price: null,
-    })
-    .eq("id", oppId);
+  const db = bdClient(createClient());
+  const update = (f: OppFields) =>
+    db
+      .from("bd_opportunities")
+      .update({
+        ...f,
+        company_id: fields.company_id!,
+        name: fields.name!,
+        outcome_date: null,
+        loss_reason: null,
+        winner: null,
+        winning_price: null,
+      })
+      .eq("id", oppId);
+  let { error } = await update(fields);
+  if (error && "next_step" in fields && missingNextStepColumn(error.message)) {
+    ({ error } = await update(withoutNextStep(fields)));
+  }
   if (error) return { error: error.message };
   bump(`/bd/opportunities/${oppId}`, `/bd/clients/${fields.company_id}`);
   return saved();
@@ -678,10 +695,16 @@ export async function logActivity(_p: BdFormState, fd: FormData): Promise<BdForm
   if (error) return { error: error.message };
 
   if (oppId && next) {
-    const { error: upErr } = await db
+    // A touch on a job carries the job's next step with the follow-up date
+    // (0104). The form always sends it, so a blank clears it.
+    const withStep = fd.has("next_step");
+    let { error: upErr } = await db
       .from("bd_opportunities")
-      .update({ next_follow_up_date: next })
+      .update({ next_follow_up_date: next, ...(withStep ? { next_step: str(fd, "next_step") } : {}) })
       .eq("id", oppId);
+    if (upErr && withStep && missingNextStepColumn(upErr.message)) {
+      ({ error: upErr } = await db.from("bd_opportunities").update({ next_follow_up_date: next }).eq("id", oppId));
+    }
     if (upErr) return { error: upErr.message };
     await rollAccountTouch(db, companyId, next);
   }
