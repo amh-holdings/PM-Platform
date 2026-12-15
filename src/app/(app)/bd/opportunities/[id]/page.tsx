@@ -286,17 +286,6 @@ export default async function OpportunityPage({
             <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">{company?<TextLink href={`/bd/clients/${company.id}`}>{company.name}</TextLink>:"No client"}{[opp.county,opp.state].filter(Boolean).length>0&&<span>{[opp.county,opp.state].filter(Boolean).join(", ")}</span>}{opp.bd_owner_id&&<span>Owner: {ownerLabel(opp.bd_owner_id,ownerName)}</span>}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold">{opp.name}</h1>
-              <StagePill stage={opp.stage} label={stageLabel} />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {company ? <TextLink href={`/bd/clients/${company.id}`}>{company.name}</TextLink> : "No client"}
-              {[opp.county, opp.state].filter(Boolean).length > 0 && (
-                <span className="ml-2">{[opp.county, opp.state].filter(Boolean).join(", ")}</span>
-              )}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
             {open && (
               <>
                 <PanelButton panel="log">Log touch</PanelButton>
