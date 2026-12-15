@@ -5,6 +5,7 @@ import {
   BID_AGE_WARN_DAYS,
   CONCENTRATION_FLAG,
   STAGE_LABEL,
+  addDays,
   bidAgeDays,
   countByWeek,
   daysBetween,
@@ -69,6 +70,11 @@ export default async function BdDashboardPage() {
   ];
   const pursued = data.companies.filter((c) => isPursued(c.relationship_stage));
   const openOpps = lites.filter((o) => isOpenStage(o.stage));
+  const openJobs = data.opps.filter((o) => isOpenStage(o.stage));
+  const dueJobs = openJobs.filter((o) => (o.stage === "lead" || o.stage === "bidding") && o.bid_due_date && o.bid_due_date <= addDays(today, 14)).sort((a,b) => (a.bid_due_date ?? "").localeCompare(b.bid_due_date ?? ""));
+  const missingOwner = openJobs.filter((o) => !o.bd_owner_id).length;
+  const missingNextStep = openJobs.filter((o) => !o.next_step?.trim()).length;
+  const awaitingHandoff = data.opps.filter((o) => o.stage === "won" && !o.project_id);
   const scoreboard = people
     .map((p) => {
       const mine = (companyId: string) => (companyOwner.get(companyId) ?? "") === p.id;
@@ -157,13 +163,19 @@ export default async function BdDashboardPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">BD dashboard</h1>
+        <h1 className="text-2xl font-semibold">Preconstruction command center</h1>
         <p className="text-sm text-muted-foreground">
           A quick overview. The work is on <TextLink href="/bd">Follow-ups</TextLink>; history and losses on{" "}
           <TextLink href="/bd/pipeline?view=closed">Pipeline</TextLink>.
         </p>
       </div>
 
+      <Card title="Preconstruction priorities" action={<TextLink href="/bd/estimating">Estimating queue</TextLink>}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[{label:"Bids due within 14 days / overdue",value:dueJobs.length,href:"/bd/estimating"},{label:"Open jobs without owner",value:missingOwner,href:"/bd/pipeline?view=open"},{label:"Open jobs without next step",value:missingNextStep,href:"/bd"},{label:"Won awaiting handoff",value:awaitingHandoff.length,href:"/bd/proposals"}].map((item)=><Link key={item.label} href={item.href} className="rounded-md border p-3 hover:bg-muted/50"><div className="text-xs text-muted-foreground">{item.label}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{item.value}</div></Link>)}
+        </div>
+        {dueJobs.length > 0 && <div className="mt-4 divide-y">{dueJobs.slice(0, 8).map((o)=><div key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><TextLink href={`/bd/opportunities/${o.id}`}>{o.name}</TextLink><span className={cn("tabular-nums", o.bid_due_date! < today && "text-destructive")}>{formatDate(o.bid_due_date!)}</span></div>)}</div>}
+      </Card>
       {quietDays !== null && quietDays >= 7 && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm">
           <span className="font-semibold text-destructive">No touches logged in {quietDays} days.</span> The last one

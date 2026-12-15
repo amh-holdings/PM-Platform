@@ -38,7 +38,8 @@ import { priceLines, perWatt, rollup, type Carry } from "@/lib/bid-sheet";
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { can } from "@/lib/roles";
+import { can, canWith } from "@/lib/roles";
+import { rfpClient } from "@/lib/rfp-db";
 import { getEffectiveRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
 import {
@@ -91,7 +92,7 @@ export default async function OpportunityPage({
   const { data: opp } = await db.from("bd_opportunities").select("*").eq("id", params.id).maybeSingle();
   if (!opp) notFound();
 
-  const [companies, contacts, bids, activities, people, owners, { effective }] = await Promise.all([
+  const [companies, contacts, bids, activities, people, owners, { effective, grants }] = await Promise.all([
     db.from("bd_companies").select("*").order("name"),
     db.from("bd_contacts").select("*").order("name"),
     db.from("bd_bids").select("*").eq("opportunity_id", opp.id).order("submitted_on", { ascending: false }),
@@ -140,6 +141,9 @@ export default async function OpportunityPage({
     : { data: null };
   const today = todayIso();
   const canTransfer = can(effective, "transferBdToProject");
+  const canRunRfp = canWith(effective, grants, "runRfp");
+  const roundResult = canRunRfp ? await rfpClient(supabase).from("rfp_rounds").select("id, label, due_date, status").eq("opportunity_id", opp.id).order("due_date") : null;
+  const rounds = roundResult?.data ?? [];
   const breakdown = rollUpCostLines(costLines ?? []);
   const breakdownMatchesPrice = !!latest && Math.round(breakdown.total) === Math.round(latest.price);
   // Before 0104 the column is absent; read it as blank.
@@ -358,6 +362,18 @@ export default async function OpportunityPage({
           )}
         </div>
 
+        <nav aria-label="Opportunity workspace" className="flex flex-wrap gap-2 rounded-lg border bg-card p-3 text-sm">
+          <TextLink href="#bids">Bid prep &amp; proposals</TextLink>
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
+          <TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>Takeoff</TextLink>
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
+          <TextLink href={`/bd/opportunities/${opp.id}/bid-sheet`}>Estimate</TextLink>
+          {canRunRfp && <><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`#rfp-rounds`}>RFPs &amp; RFQs</TextLink><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/quotes?opportunity=${opp.id}`}>Bids &amp; quotes</TextLink></>}
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
+          <TextLink href="#activity">Communications</TextLink>
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
+          <TextLink href="#details">Details</TextLink>
+        </nav>
         {/* ---- 5. the work, and the details ---- */}
         <div className="grid gap-5 lg:grid-cols-3">
           <div className="min-w-0 space-y-5 lg:col-span-2">
@@ -420,7 +436,12 @@ export default async function OpportunityPage({
               </Card>
             )}
 
-            <Card id="bids" title="Bid prep">
+            {canRunRfp && <Card id="rfp-rounds" title="RFPs & RFQs" action={<TextLink href={`/rfp?opportunity=${opp.id}`}>Manage rounds</TextLink>}>
+              {roundResult?.error ? <Empty>Could not load bid rounds. Open the RFP workspace to check.</Empty> : rounds.length ? (
+                <div className="divide-y rounded-md border">{rounds.map((r) => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"><TextLink href={`/rfp/${r.id}`}>{r.label}</TextLink><span className="text-muted-foreground">{r.status} {r.due_date ? ` / Due ${formatDate(r.due_date)}` : ""}</span></div>)}</div>
+              ) : <Empty>No rounds for this opportunity yet.</Empty>}
+            </Card>}
+            <Card id="bids" title="Bid prep & submitted proposals">
               <div className="divide-y rounded-md border">
                 <PrepRow
                   label="Takeoff"
@@ -449,7 +470,7 @@ export default async function OpportunityPage({
                   action={<TextLink href={`/bd/opportunities/${opp.id}/bid-sheet`}>{bidSheet ? "Open" : "Start"}</TextLink>}
                 />
                 <PrepRow
-                  label="Bids"
+                  label="Submitted proposals"
                   status={
                     latest
                       ? `${bidRows.length} on file, latest ${formatCompactUsd(latest.price)} on ${formatDate(latest.submitted_on)}`
@@ -618,7 +639,7 @@ export default async function OpportunityPage({
               </Card>
             )}
 
-            <Card title={`Activity (${activities.data?.length ?? 0})`}>
+            <Card id="activity" title={`Communications (${activities.data?.length ?? 0})`}>
               {activities.data?.length ? (
                 <ul className="space-y-3 text-sm">
                   {activities.data.map((a) => (
@@ -642,7 +663,7 @@ export default async function OpportunityPage({
           </div>
 
           <div className="min-w-0 space-y-5">
-            <Card title="Details" action={<PanelButton panel="edit" link>Edit</PanelButton>}>
+            <Card id="details" title="Details" action={<PanelButton panel="edit" link>Edit</PanelButton>}>
               <dl className="space-y-3 text-sm">
                 <DetailRow label="Contact">
                   {contact ? (

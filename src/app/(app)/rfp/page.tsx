@@ -17,7 +17,7 @@ import { Pill } from "./_components/flag-pill";
  * pre-construction reprice on a live project. Business Dev keeps only the
  * overall status of a bid; the bidding itself runs here.
  */
-export default async function RfpIndexPage({ searchParams }: { searchParams: { show?: string } }) {
+export default async function RfpIndexPage({ searchParams }: { searchParams: { show?: string; opportunity?: string } }) {
   const supabase = createClient();
   const db = rfpClient(supabase);
   const [rounds, opps, companies, projects, bidders] = await Promise.all([
@@ -36,23 +36,26 @@ export default async function RfpIndexPage({ searchParams }: { searchParams: { s
   const biddersBy = new Map<string, NonNullable<typeof bidders.data>>();
   for (const b of bidders.data ?? []) biddersBy.set(b.round_id, [...(biddersBy.get(b.round_id) ?? []), b]);
 
-  const list = (rounds.data ?? []).filter((r) => (showClosed ? r.status === "closed" : r.status === "open"));
+  const selectedOpportunity = (opps.data ?? []).find((o) => o.id === searchParams.opportunity);
+  const list = (rounds.data ?? []).filter((r) => (showClosed ? r.status === "closed" : r.status === "open") && (!searchParams.opportunity || r.opportunity_id === searchParams.opportunity));
+  const scopedHref = (closed: boolean) => `/rfp?${new URLSearchParams({ ...(closed ? { show: "closed" } : {}), ...(searchParams.opportunity ? { opportunity: searchParams.opportunity } : {}) }).toString()}`;
   const openOpps = (opps.data ?? []).filter((o) => isOpenStage(o.stage)).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Bid rounds</h1>
+        <h1 className="text-2xl font-semibold">RFPs &amp; RFQs</h1>
+        {selectedOpportunity && <p className="mt-2 text-sm">For <Link className="underline" href={`/bd/opportunities/${selectedOpportunity.id}`}>{selectedOpportunity.name}</Link> <Link className="ml-3 text-muted-foreground underline" href="/rfp">All rounds</Link></p>}
         <p className="text-sm text-muted-foreground">
           New bids, rebids and pre-construction reprices. Upload each bid, confirm what Claude read, level by
-          package. The runbook is in Notion: Runbook - RFP to Submitted EPC Price.
+          package. The runbook is in Notion: Runbook - RFP Bid Leveling + Price Build.
         </p>
       </div>
 
       <Card
         title={showClosed ? `Closed rounds (${list.length})` : `Open rounds (${list.length})`}
         action={
-          <Link href={showClosed ? "/rfp" : "/rfp?show=closed"} className="text-xs text-muted-foreground hover:text-foreground">
+          <Link href={scopedHref(!showClosed)} className="text-xs text-muted-foreground hover:text-foreground">
             {showClosed ? "Show open" : "Show closed"}
           </Link>
         }
@@ -127,7 +130,7 @@ export default async function RfpIndexPage({ searchParams }: { searchParams: { s
                 id="target"
                 name="target"
                 required
-                defaultValue=""
+                defaultValue={selectedOpportunity && isOpenStage(selectedOpportunity.stage) ? `opp:${selectedOpportunity.id}` : ""}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
               >
                 <option value="">Pick an opportunity or project</option>

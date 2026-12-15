@@ -8,24 +8,29 @@ import { cn } from "@/lib/utils";
 // Dashboard first: BD opens on the overview, and every number there links to
 // the list behind it. The site nav and the BD-only home redirect go there too.
 const TABS = [
-  { href: "/bd/dashboard", label: "Dashboard", match: (p: string) => p.startsWith("/bd/dashboard") },
-  { href: "/bd", label: "Follow-ups", match: (p: string) => p === "/bd" },
+  { href: "/bd/dashboard", label: "Command Center", match: (p: string) => p.startsWith("/bd/dashboard") },
+  { href: "/bd", label: "My Work", match: (p: string) => p === "/bd" },
   {
     href: "/bd/pipeline",
-    label: "Pipeline",
+    label: "Opportunities",
     match: (p: string) => p.startsWith("/bd/pipeline") || p.startsWith("/bd/opportunities"),
   },
   { href: "/bd/clients", label: "Clients", match: (p: string) => p.startsWith("/bd/clients") },
-  { href: "/bd/weekly", label: "Weekly", match: (p: string) => p.startsWith("/bd/weekly") },
+  { href: "/rfp", label: "RFPs & RFQs", match: (p: string) => p.startsWith("/rfp"), restricted: true },
+  { href: "/bd/quotes", label: "Bids & Quotes", match: (p: string) => p.startsWith("/bd/quotes"), restricted: true },
+  { href: "/bd/estimating", label: "Estimating", match: (p: string) => p.startsWith("/bd/estimating") },
+  { href: "/bd/proposals", label: "Proposals", match: (p: string) => p.startsWith("/bd/proposals") },
+  { href: "/bd/historical-pricing", label: "Historical Pricing", match: (p: string) => p.startsWith("/bd/historical-pricing"), restricted: true },
+  { href: "/bd/weekly", label: "Reports", match: (p: string) => p.startsWith("/bd/weekly") },
 ];
 // Owners is settings (names, emails, weekly goals), not a place you work, so it
 // sits at the end of the bar as a link rather than a tab.
 
-export function BdTabs() {
+export function BdTabs({ canRunRfp = false }: { canRunRfp?: boolean }) {
   const pathname = usePathname() ?? "";
   return (
     <nav className="-mx-1 flex gap-1 overflow-x-auto border-b pb-px text-sm">
-      {TABS.map((t) => (
+      {TABS.filter((t) => !t.restricted || canRunRfp).map((t) => (
         <Link
           key={t.href}
           href={t.href}
@@ -48,7 +53,7 @@ export function BdTabs() {
             : "border-transparent text-muted-foreground hover:text-foreground",
         )}
       >
-        Owners &amp; goals
+        Settings
       </Link>
     </nav>
   );
