@@ -3,6 +3,9 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+import { bdClient } from "@/lib/bd-db";
+import { todayIso, normalizeState } from "@/lib/bd";
+import { twelveMonthsBefore } from "@/lib/bd-benchmarks";
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { createClient } from "@/lib/supabase/server";
 import { getEffectiveRole } from "@/lib/roles-server";
@@ -14,13 +17,18 @@ import { StartBidSheet } from "./start-bid-sheet";
 export const metadata = { title: "Bid sheet - Business Development" };
 
 export default async function BidSheetPage({ params }: { params: { id: string } }) {
-  const db = bidSheetClient(createClient());
-  const { data: opp } = await db.from("bd_opportunities").select("id, name, size_mw_dc, bid_due_date").eq("id", params.id).maybeSingle();
+  const supabase=createClient();
+  const db = bidSheetClient(supabase);
+  const { data: opp } = await db.from("bd_opportunities").select("id, name, state, size_mw_dc, bid_due_date").eq("id", params.id).maybeSingle();
   if (!opp) notFound();
 
   const s = await loadBidSheet(db, opp.id);
   const {effective,grants}=await getEffectiveRole();
   const notReady = !!s.error;
+  const canRunRfp=canWith(effective,grants,"runRfp");
+  const benchmarkState=normalizeState(opp.state);
+  const today=todayIso();
+  const history=canRunRfp&&benchmarkState&&s.sheet?await bdClient(supabase).from("bd_reference_rates").select("state,line_code,scale_basis,scale_quantity,amount,bid_date,in_stats,wage_basis").eq("state",benchmarkState).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).order("bid_date",{ascending:false}).limit(1000):null;
 
   return (
     <div className="space-y-5">
@@ -47,7 +55,10 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
       ) : (
         <BidSheetEditor
           opportunityId={opp.id}
-          canRunRfp={canWith(effective,grants,"runRfp")}
+          canRunRfp={canRunRfp}
+          benchmarkState={benchmarkState}
+          benchmarkRates={history?.data??[]}
+          benchmarkError={!!history?.error}
           mwDc={opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)}
           sheet={s.sheet}
           lines={s.lines}

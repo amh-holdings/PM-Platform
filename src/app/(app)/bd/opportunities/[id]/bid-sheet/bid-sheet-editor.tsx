@@ -29,6 +29,7 @@ import {
 } from "@/lib/bid-sheet";
 import type { BidSheet, BidSheetBid, BidSheetBidder, BidSheetGcRow, BidSheetLine } from "@/lib/bid-sheet-db";
 import { cn } from "@/lib/utils";
+import { benchmark, SCALE_BASES } from "@/lib/bd-benchmarks";
 import {
   addBidder,
   addGcRow,
@@ -161,6 +162,9 @@ export function BidSheetEditor(props: {
   opportunityId: string;
   mwDc: number | null;
   canRunRfp: boolean;
+  benchmarkState: string | null;
+  benchmarkRates: Parameters<typeof benchmark>[0];
+  benchmarkError: boolean;
   sheet: BidSheet;
   lines: BidSheetLine[];
   bidders: BidSheetBidder[];
@@ -191,6 +195,8 @@ export function BidSheetEditor(props: {
   const [mode, setMode] = useState<"estimate" | "leveling">("estimate");
   const [search, setSearch] = useState("");
   const [onlyMissing, setOnlyMissing] = useState(false);
+  const [benchmarkWage, setBenchmarkWage] = useState("");
+  const [benchmarkMwAc, setBenchmarkMwAc] = useState("");
   const [sec, setSec] = useState<Section>("C");
   const [status, setStatus] = useState<{ kind: "saving" | "saved" | "error"; text: string } | null>(null);
 
@@ -330,7 +336,7 @@ export function BidSheetEditor(props: {
     const f: string[] = [];
     const lb = lineBids(l).filter((x) => x.quoted > 0);
     const live = lb.filter((x) => !x.label.reference).length;
-    if (p.status === "missing") f.push(p.basis.replace(/ \+ EPC material$/, ""));
+    if (p.status === "missing" || p.status === "self_pending") f.push(p.basis.replace(/ \+ EPC material$/, ""));
     if (l.required === "review") f.push("Marked Review");
     if (lb.length && !live && !carriedOn(l) && (l.carry ?? sheet.default_carry) !== "ahc") f.push("Priced from a past bid only, no live bid");
     if (live === 1 && (p.amount ?? 0) >= 100000) f.push(`Only one live bid on a ${fmt$(p.amount ?? 0)} line`);
@@ -694,6 +700,24 @@ export function BidSheetEditor(props: {
     );
   }
 
+  function lineHistory(l:BidSheetLine){
+    if(!props.canRunRfp)return null;
+    const eligible=props.benchmarkRates.filter(x=>x.line_code===l.code);
+    const wages=Array.from(new Set(eligible.map(x=>x.wage_basis))).sort();
+    const wage=wages.includes(benchmarkWage)?benchmarkWage:"";
+    const current=prices.get(l.id)?.amount??null;
+    const bases=[{basis:"mwdc",quantity:mwDc??0},{basis:"mwac",quantity:Number(benchmarkMwAc)||0},{basis:"site",quantity:1},{basis:"lf",quantity:l.uom.toUpperCase()==="LF"?num(l.qty):0}];
+    const matches=props.benchmarkState&&wage?bases.flatMap(b=>{const stats=benchmark(eligible,{state:props.benchmarkState!,lineCode:l.code,basis:b.basis,quantity:b.quantity,wageBasis:wage,today:todayIso()});return stats?[{...b,stats}]:[]}):[];
+    return <section className="rounded-xl border bg-muted/20 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-semibold">Historical pricing</h3><Link className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300" href={`/bd/opportunities/${opp}/benchmarks`}>Full benchmark review</Link></div>
+      <p className="mt-1 text-xs text-muted-foreground">Verified same-state and scope-code observations within 12 months. Informational only; never changes the carry basis.</p>
+      {props.benchmarkError?<p className="mt-3 text-sm text-amber-700 dark:text-amber-300">Historical pricing could not be loaded.</p>:!props.benchmarkState?<p className="mt-3 text-sm text-muted-foreground">Set the opportunity state before comparing.</p>:!eligible.length?<p className="mt-3 text-sm text-muted-foreground">No eligible historical observations for this scope.</p>:<>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-muted-foreground">Confirmed wage basis<select className={inputCls} value={wage} onChange={e=>setBenchmarkWage(e.target.value)}><option value="">Select wage basis</option>{wages.map(w=><option key={w}>{w}</option>)}</select></label><label className="grid gap-1 text-xs text-muted-foreground">Verified MW AC (optional)<input type="number" min="0" step="any" className={inputCls} value={benchmarkMwAc} onChange={e=>setBenchmarkMwAc(e.target.value)}/></label></div>
+      {!wage?<p className="mt-3 text-sm text-muted-foreground">Select the confirmed wage basis to compare.</p>:matches.length===0?<p className="mt-3 text-sm text-muted-foreground">No comparable observations at the supplied scale.</p>:<div className="mt-3 grid gap-2">{matches.map(({basis,stats})=><div key={basis} className="rounded-lg border bg-background p-3"><div className="flex flex-wrap justify-between gap-2"><span className="text-sm font-medium">{SCALE_BASES.find(x=>x.value===basis)?.label} ({stats.count} observations)</span><span className="text-xs text-muted-foreground">{current==null?"Unpriced":current<stats.low?"Below range":current>stats.high?"Above range":"In range"}</span></div><div className="mt-2 grid grid-cols-3 gap-2">{[["Low",stats.low],["Median",stats.median],["High",stats.high]].map(([label,value])=><div key={label} className="text-xs text-muted-foreground">{label}<div className="mt-1 font-semibold tabular-nums text-foreground">{fmt$(Number(value))}</div></div>)}</div></div>)}</div>}
+      </>}
+    </section>;
+  }
+
   function lineDetail(l: BidSheetLine) {
     const p = prices.get(l.id)!;
     const isD = l.section === "D";
@@ -856,6 +880,7 @@ export function BidSheetEditor(props: {
           </p>
         )}
 
+        {lineHistory(l)}
         <label className="grid max-w-3xl gap-1 text-xs font-semibold text-muted-foreground">
           Notes
           <NoteBox label={`${l.code} note`} value={l.notes ?? ""} onSave={(v) => lineField(l, "notes", v)} />
@@ -1187,84 +1212,31 @@ export function BidSheetEditor(props: {
   const staff = gc.filter((g) => g.kind === "staff");
   const fac = gc.filter((g) => g.kind === "facility");
   const months = num(sheet.construction_weeks) / 4.333;
-  const gcTab = (
-    <section className="space-y-4 rounded-lg border bg-card p-4">
-      <p className="text-sm text-muted-foreground">
-        The template&apos;s A GC Build: staff are charged a share of each phase&apos;s weeks; facilities run monthly while on
-        site, plus one-time costs. Rates start at the template&apos;s starter rates. Confirm them.
-      </p>
-      <div className="flex flex-wrap gap-4 text-sm">
-        {(["precon_weeks", "construction_weeks", "closeout_weeks"] as const).map((f) => (
-          <label key={f} className="grid gap-1 text-xs text-muted-foreground">
-            {f === "precon_weeks" ? "Preconstruction weeks" : f === "construction_weeks" ? "Construction weeks on site" : "Closeout weeks"}
-            <Cell label={f} className="w-24" value={show(sheet[f])} onLive={(v) => setSheet((s) => ({ ...s, [f]: v }))} onSave={(v) => sheetField(f, v)} />
-          </label>
-        ))}
-        <div className="grid content-end text-xs text-muted-foreground">
-          {(num(sheet.precon_weeks) + num(sheet.construction_weeks) + num(sheet.closeout_weeks)).toFixed(1)} weeks total &middot; {months.toFixed(1)} months on site
-        </div>
-      </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr>
-              <th className={th}>Code</th><th className={th}>Staff</th><th className={cn(th, "text-right")}>Weekly rate</th>
-              <th className={cn(th, "text-right")}>% precon</th><th className={cn(th, "text-right")}>% construction</th><th className={cn(th, "text-right")}>% closeout</th>
-              <th className={cn(th, "text-right")}>Weeks charged</th><th className={cn(th, "text-right")}>Cost</th><th />
-            </tr>
-          </thead>
-          <tbody>
-            {staff.map((g) => {
-              const c = gcRowCost(g, sheet);
-              return (
-                <tr key={g.id} className="border-t align-top">
-                  <td className="px-2 py-1.5"><Cell label="Code" align="left" className="w-16" value={g.code} onSave={(v) => gcField(g, "code", v)} /></td>
-                  <td className="px-2 py-1.5"><Cell label="Item" align="left" className="w-64" value={g.item} onSave={(v) => gcField(g, "item", v)} />{g.notes && <div className="mt-0.5 text-xs text-muted-foreground">{g.notes}</div>}</td>
-                  <td className="px-2 py-1.5 text-right"><Cell label={`${g.item} weekly rate`} className="w-24" value={show(g.weekly_rate)} onLive={(v) => gcField(g, "weekly_rate", v, true)} onSave={(v) => gcField(g, "weekly_rate", v)} /></td>
-                  {(["pct_precon", "pct_construction", "pct_closeout"] as const).map((f) => (
-                    <td key={f} className="px-2 py-1.5 text-right"><Cell label={`${g.item} ${f}`} className="w-16" value={show(g[f])} onLive={(v) => gcField(g, f, v, true)} onSave={(v) => gcField(g, f, v)} /></td>
-                  ))}
-                  <td className="px-2 py-1.5 text-right tabular-nums">{c.weeks.toFixed(1)}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{fmt$(c.cost)}</td>
-                  <td className="px-2 py-1.5"><button type="button" className="text-xs text-muted-foreground hover:text-destructive" onClick={async () => { if (await save(() => removeGcRow(opp, g.id))) setGc((rs) => rs.filter((x) => x.id !== g.id)); }}>Remove</button></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={async () => { const res = await addGcRow(opp, sheet.id, "staff"); if (res.ok) setGc((rs) => [...rs, res.data]); else setStatus({ kind: "error", text: res.error }); }}>Add a role</Button>
-      </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr>
-              <th className={th}>Code</th><th className={th}>Site facilities and services</th><th className={cn(th, "text-right")}>Monthly rate</th>
-              <th className={cn(th, "text-right")}>One-time</th><th className={cn(th, "text-right")}>Months</th><th className={cn(th, "text-right")}>Cost</th><th />
-            </tr>
-          </thead>
-          <tbody>
-            {fac.map((g) => {
-              const c = gcRowCost(g, sheet);
-              return (
-                <tr key={g.id} className="border-t align-top">
-                  <td className="px-2 py-1.5"><Cell label="Code" align="left" className="w-16" value={g.code} onSave={(v) => gcField(g, "code", v)} /></td>
-                  <td className="px-2 py-1.5"><Cell label="Item" align="left" className="w-72" value={g.item} onSave={(v) => gcField(g, "item", v)} />{g.notes && <div className="mt-0.5 text-xs text-muted-foreground">{g.notes}</div>}</td>
-                  <td className="px-2 py-1.5 text-right"><Cell label={`${g.item} monthly rate`} className="w-24" value={show(g.monthly_rate)} onLive={(v) => gcField(g, "monthly_rate", v, true)} onSave={(v) => gcField(g, "monthly_rate", v)} /></td>
-                  <td className="px-2 py-1.5 text-right"><Cell label={`${g.item} one-time`} className="w-24" value={show(g.one_time)} onLive={(v) => gcField(g, "one_time", v, true)} onSave={(v) => gcField(g, "one_time", v)} /></td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{c.months.toFixed(1)}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{fmt$(c.cost)}</td>
-                  <td className="px-2 py-1.5"><button type="button" className="text-xs text-muted-foreground hover:text-destructive" onClick={async () => { if (await save(() => removeGcRow(opp, g.id))) setGc((rs) => rs.filter((x) => x.id !== g.id)); }}>Remove</button></td>
-                </tr>
-              );
-            })}
-            <tr className="border-t bg-muted/50 font-semibold"><td colSpan={5} className="px-2 py-2">Total general conditions (A)</td><td className="px-2 py-2 text-right tabular-nums">{fmt$(r.sections.A)}</td><td /></tr>
-          </tbody>
-        </table>
-        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={async () => { const res = await addGcRow(opp, sheet.id, "facility"); if (res.ok) setGc((rs) => [...rs, res.data]); else setStatus({ kind: "error", text: res.error }); }}>Add a cost</Button>
-      </div>
+  const gcInput=(g:BidSheetGcRow,f:keyof BidSheetGcRow,label:string,numeric=true)=>(
+    <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">{label}<Cell label={g.item+" "+label} align={numeric?"right":"left"} className="w-full" value={numeric?show(g[f]):String(g[f]??"")} onLive={numeric?(v)=>gcField(g,f,v,true):undefined} onSave={(v)=>gcField(g,f,v)}/></label>
+  );
+  const gcGroup=(title:string,description:string,kind:"staff"|"facility",rows:BidSheetGcRow[])=>(
+    <section className="rounded-xl border bg-card p-4">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold">{title}</h3><p className="text-sm text-muted-foreground">{description}</p></div><Button size="sm" variant="outline" type="button" onClick={async()=>{const res=await addGcRow(opp,sheet.id,kind);if(res.ok)setGc(rs=>[...rs,res.data]);else setStatus({kind:"error",text:res.error});}}>Add {kind==="staff"?"role":"cost"}</Button></div>
+      <div className="space-y-2">{rows.map(g=>{const cost=gcRowCost(g,sheet);return <details key={g.id} className="rounded-xl border bg-muted/20">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40"><div className="min-w-0"><div className="text-[11px] text-muted-foreground">{g.code} / {kind==="staff"?cost.weeks.toFixed(1)+" charged weeks":cost.months.toFixed(1)+" months"}</div><div className="font-medium">{g.item}</div><div className="text-xs text-muted-foreground">{kind==="staff"?fmt$(num(g.weekly_rate))+" / week":fmt$(num(g.monthly_rate))+" / month + "+fmt$(num(g.one_time))+" one-time"}</div></div><span className="flex items-center gap-2 font-semibold tabular-nums">{fmt$(cost.cost)} <ChevronRight className="h-4 w-4 text-muted-foreground"/></span></summary>
+        <div className="space-y-3 border-t bg-card p-4"><div className="grid gap-3 sm:grid-cols-[100px_minmax(0,1fr)]">{gcInput(g,"code","Code",false)}{gcInput(g,"item","Description",false)}</div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{kind==="staff"?<>{gcInput(g,"weekly_rate","Weekly rate ($)")}{gcInput(g,"pct_precon","Precon (%)")}{gcInput(g,"pct_construction","Construction (%)")}{gcInput(g,"pct_closeout","Closeout (%)")}</>:<>{gcInput(g,"monthly_rate","Monthly rate ($)")}{gcInput(g,"one_time","One-time cost ($)")}</>}</div>
+        {g.notes&&<p className="text-xs text-muted-foreground">{g.notes}</p>}<button type="button" className="text-xs text-muted-foreground hover:text-destructive" onClick={async()=>{if(await save(()=>removeGcRow(opp,g.id)))setGc(rs=>rs.filter(x=>x.id!==g.id));}}>Remove {kind==="staff"?"role":"cost"}</button>
+        </div></details>})}{!rows.length&&<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No items in this group.</p>}</div>
+      <div className="mt-4 flex justify-between border-t pt-3 font-semibold"><span>{title} subtotal</span><span className="tabular-nums">{fmt$(rows.reduce((sum,g)=>sum+gcRowCost(g,sheet).cost,0))}</span></div>
     </section>
+  );
+  const gcTab = (
+    <div className="space-y-4">
+      <section className="rounded-xl border bg-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Section A</p><h2 className="mt-1 text-2xl font-semibold tracking-tight">General conditions</h2><p className="mt-1 text-sm text-muted-foreground">Schedule-driven staffing, facilities and one-time costs. Confirm template starter rates.</p></div><div className="rounded-xl border bg-muted/30 px-4 py-3"><p className="text-xs text-muted-foreground">Total general conditions</p><p className="mt-1 text-2xl font-semibold tabular-nums">{fmt$(r.sections.A)}</p></div></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">{(["precon_weeks","construction_weeks","closeout_weeks"] as const).map(f=><label key={f} className="grid gap-2 rounded-xl border bg-muted/20 p-4 text-xs font-medium text-muted-foreground">{f==="precon_weeks"?"Preconstruction weeks":f==="construction_weeks"?"On-site construction weeks":"Closeout weeks"}<Cell label={f} className="w-full text-lg" value={show(sheet[f])} onLive={v=>setSheet(s=>({...s,[f]:v}))} onSave={v=>sheetField(f,v)}/></label>)}</div>
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground"><span className="font-semibold text-foreground">{(num(sheet.precon_weeks)+num(sheet.construction_weeks)+num(sheet.closeout_weeks)).toFixed(1)} total weeks</span><span>{months.toFixed(1)} months on site</span></div>
+      </section>
+      {gcGroup("Staffing","Weekly rates multiplied by time allocated to each phase.","staff",staff)}
+      {gcGroup("Facilities & services","Monthly site costs and one-time charges.","facility",fac)}
+    </div>
   );
 
   // ---------------------------------------------------------------- summary tab
