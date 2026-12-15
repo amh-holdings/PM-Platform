@@ -148,6 +148,10 @@ const NOTE_GROUPS: { kind: ProjectionNote["kind"]; title: string }[] = [
     kind: "retainage_release_from_event",
     title: "Retainage dated from the contract's release event",
   },
+  {
+    kind: "cost_plan_from_estimate",
+    title: "Cost codes forecast at their current Estimated cost",
+  },
 ];
 
 export function groupNotes(notes: readonly ProjectionNote[]): NoteGroup[] {

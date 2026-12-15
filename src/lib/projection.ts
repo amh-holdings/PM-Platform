@@ -22,6 +22,7 @@
 //   estimated - row was inferred from schedule progress, no entry yet
 //   none      - genuinely empty (no signal of any kind)
 
+import { planCostForecasts, type PlanCostCode } from "./cost-forecast-plan";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
@@ -150,7 +151,9 @@ export type ProjectionNote = {
     // Imported cash-flow plan that the schedule now dates instead.
     | "planned_billing_reforecast"
     // Retainage dated from the contract's release event.
-    | "retainage_release_from_event";
+    | "retainage_release_from_event"
+    // A cost code's forecast moved to its current Estimated cost.
+    | "cost_plan_from_estimate";
   ref: string;
   message: string;
 };
@@ -343,9 +346,13 @@ export async function buildProjection(
         .eq("project_id", projectId),
       // Only to say which trade a sub or a PO belongs to, through the cost
       // code it is linked to. "*" because category does not exist until 0103.
+      //
+      // Also the source of each code's current Estimated cost, which the cost
+      // forecast follows (cost-forecast-plan.ts), so it carries the same sub
+      // join the cost_forecasts select does.
       supabase
         .from("cost_codes")
-        .select("*")
+        .select("*, subcontractors(payment_terms_days, retainage_pct)")
         .eq("project_id", projectId),
     ]);
 
@@ -383,6 +390,63 @@ export async function buildProjection(
   };
   // Unpaid money whose date has passed is overdue, not history.
   const notPast = (m: string) => (m < todayIso ? todayIso : m);
+
+  // ---- COST PLAN: stored months, current estimates ----
+  //
+  // cost_forecasts is read for timing; the amount is each code's Estimated
+  // cost as it stands now. See cost-forecast-plan.ts. Both loops below that
+  // walk cost forecasts (cost and sub retainage) read this one list, so they
+  // cannot disagree.
+  const codeRows = (costCodesRes.data ?? []) as unknown as (PlanCostCode & Record<string, unknown>)[];
+  const codeById = new Map(codeRows.map((c) => [c.id, c]));
+  const costPlan = planCostForecasts({
+    codes: codeRows,
+    rows: (forecastsRes.data ?? []).map((f) => ({
+      cost_code_id: (f.cost_codes as unknown as { id: string }).id,
+      period_month: f.period_month,
+      planned_amount: f.planned_amount,
+      actual_amount: f.actual_amount,
+    })),
+    tasks: tasksRes.data ?? [],
+    todayIso,
+  });
+  const costForecasts = costPlan.rows.map((r) => ({
+    period_month: r.period_month,
+    planned_amount: r.planned_amount,
+    actual_amount: r.actual_amount,
+    cost_codes:
+      codeById.get(r.cost_code_id) ??
+      (forecastsRes.data ?? []).find(
+        (f) => (f.cost_codes as unknown as { id: string }).id === r.cost_code_id,
+      )?.cost_codes ??
+      null,
+  }));
+  for (const a of costPlan.adjustments) {
+    const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+    const how =
+      a.timing === "stored"
+        ? "same months as the stored plan"
+        : a.timing === "linked_tasks"
+          ? "spread over its linked schedule tasks (no stored plan)"
+          : a.timing === "series_tasks"
+            ? `spread over the tasks the other ${a.code.split(/[-.\s]/)[0]} codes follow (no plan, no links)`
+            : a.timing === "this_month"
+              ? "put in this month - it has no plan and no schedule link"
+              : "nothing left to spend";
+    if (a.timing === "overrun") {
+      notes.push({
+        kind: "cost_plan_from_estimate",
+        ref: a.code,
+        message: `${a.code} ${a.name}: ${usd(a.actual)} spent against a ${usd(a.estimate)} estimate - the estimate is behind, so the stored plan of ${usd(a.storedPlan)} still forecasts the rest. Update the estimate to move it.`,
+      });
+      continue;
+    }
+    notes.push({
+      kind: "cost_plan_from_estimate",
+      ref: a.code,
+      message: `${a.code} ${a.name}: forecast follows the ${usd(a.estimate)} estimate${a.actual ? ` (${usd(a.actual)} spent)` : ""} - plan ${usd(a.storedPlan)} -> ${usd(a.newPlan)}, ${how}`,
+    });
+  }
 
   // Vendor rows only, for the reason given at the query above. Applied once
   // here so both places that walk the payments see the same set.
@@ -874,7 +938,7 @@ export async function buildProjection(
   }
 
   // ---- SUB COSTS -> Cost (accrual) + Cash Out (cash basis) ----
-  for (const f of forecastsRes.data ?? []) {
+  for (const f of costForecasts) {
     const code = f.cost_codes as unknown as {
       subcontractor_id: string | null;
       procurement_order_id: string | null;
@@ -1072,7 +1136,7 @@ export async function buildProjection(
     );
   }
   let totalSubRetainage = forecastSubRetainage;
-  for (const f of forecastsRes.data ?? []) {
+  for (const f of costForecasts) {
     const code = f.cost_codes as unknown as {
       procurement_order_id: string | null;
       commitment_covered?: boolean | null;
