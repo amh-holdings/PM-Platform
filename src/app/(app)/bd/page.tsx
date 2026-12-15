@@ -397,6 +397,7 @@ function JobTable({
             <th className={thClass}>Client</th>
             <th className={thClass}>Stage</th>
             <th className={thClass}>Why</th>
+            <th className={thClass}>Next step</th>
             <th className={thClass}>Date</th>
             <th className={thClass}>Last touch</th>
             <th className={thClass}>Owner</th>
@@ -430,6 +431,7 @@ function JobTable({
                     ))}
                   </div>
                 </td>
+                <td className={cn(tdClass, "max-w-xs", !o.next_step && "text-muted-foreground")}>{o.next_step ?? "-"}</td>
                 <td className={cn(tdClass, "whitespace-nowrap", d !== null && d < 0 && "font-medium text-destructive")}>
                   {date ? formatDate(date) : "-"}
                   {d !== null && d < 0 && <span className="ml-1 text-xs">({-d}d late)</span>}

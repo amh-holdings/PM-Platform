@@ -249,6 +249,32 @@ export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((b - a) / 86_400_000);
 }
 
+export type DueTone = "late" | "today" | "future";
+
+/**
+ * How far off a date is, in words, for the opportunity page. "in" reads
+ * "In 5 days" (bid due, decision); "on" reads "Due Dec 22" (next follow-up).
+ * Past and today read the same either way: "3 days late", "Due today".
+ */
+export function dueText(
+  date: string,
+  today: string,
+  style: "in" | "on" = "in",
+): { text: string; tone: DueTone } {
+  const d = daysBetween(today, date);
+  if (d < 0) return { text: `${-d} day${d === -1 ? "" : "s"} late`, tone: "late" };
+  if (d === 0) return { text: "Due today", tone: "today" };
+  if (style === "in") return { text: `In ${d} day${d === 1 ? "" : "s"}`, tone: "future" };
+  const [y, m, day] = date.slice(0, 10).split("-").map(Number);
+  const label = new Date(Date.UTC(y, m - 1, day)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+    ...(date.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+  });
+  return { text: `Due ${label}`, tone: "future" };
+}
+
 // ------------------------------------------------------------- the math ----
 
 export type BidLite = {

@@ -22,6 +22,7 @@ import {
   addDays,
   costAdjustments,
   dollarsPerWatt,
+  dueText,
   firstBidDateByOpp,
   latestBidByOpp,
   lossReasonMix,
@@ -216,6 +217,14 @@ eq("state codes are normalized, unknown ones dropped", [normalizeState(" va "), 
 }
 eq("gap to winner: 8% over", gapToWinner(1_080_000, 1_000_000), 0.08);
 eq("gap to winner needs both prices", gapToWinner(1_000_000, null), null);
+
+eq("due: late, plural", dueText("2026-12-12", "2026-12-15"), { text: "3 days late", tone: "late" });
+eq("due: late, singular", dueText("2026-12-14", "2026-12-15"), { text: "1 day late", tone: "late" });
+eq("due: today", dueText("2026-12-15", "2026-12-15", "on"), { text: "Due today", tone: "today" });
+eq("due: in N days", dueText("2026-12-20", "2026-12-15"), { text: "In 5 days", tone: "future" });
+eq("due: in 1 day", dueText("2026-12-16", "2026-12-15"), { text: "In 1 day", tone: "future" });
+eq("due: on a date this year", dueText("2026-12-22", "2026-12-15", "on"), { text: "Due Dec 22", tone: "future" });
+eq("due: on a date next year shows the year", dueText("2027-01-05", "2026-12-15", "on").text, "Due Jan 5, 2027");
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
