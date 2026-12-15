@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {isIsoDate,isPreconPhase,phaseLabel,PRECON_PHASES} from "../../src/lib/preconstruction";
+assert.equal(isIsoDate("2026-12-15"),true);
+assert.equal(isIsoDate("2026-02-30"),false);
+assert.equal(isIsoDate("2024-02-29"),true);
+assert.equal(isIsoDate("2025-02-29"),false);
+assert.equal(isIsoDate("not a date"),false);
+assert.equal(isIsoDate("2026-1-01"),false);
+for(const phase of Object.keys(PRECON_PHASES))assert.equal(isPreconPhase(phase),true);
+assert.equal(isPreconPhase("submitted"),false);
+assert.equal(isPreconPhase("toString"),false);
+assert.equal(phaseLabel("bid_decision"),"Bid / no-bid review");
+console.log("Preconstruction workflow checks passed.");
