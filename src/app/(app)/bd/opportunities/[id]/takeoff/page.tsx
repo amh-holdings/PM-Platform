@@ -77,7 +77,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
   return (
     <div className="space-y-6">
       <header><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Quantity development</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">Takeoff workspace</h1><p className="mt-1 text-sm text-muted-foreground">Verify source drawings, quantities and manual overrides before refreshing the estimate.</p></header>
-      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white sm:grid-cols-4">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item).length},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-slate-400">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 text-foreground sm:grid-cols-4">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item).length},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-muted-foreground">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
 
       {notReady ? (
         <Card>
