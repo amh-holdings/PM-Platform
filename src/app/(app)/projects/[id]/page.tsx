@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import {
   DashboardAttention,
   DashboardCashflowCard,
-  DashboardDetail,
   DashboardHeadline,
   DashboardScheduleCard,
 } from "./dashboard-panels";
@@ -16,8 +15,8 @@ import { getEffectiveRole } from "@/lib/roles-server";
 
 type Params = { id: string };
 
-// Headline numbers, then what needs attention, then schedule beside cash flow,
-// then detail on demand. See dashboard-panels.tsx for the rules each follows.
+// Headline numbers, then what needs attention beside cash flow and schedule.
+// See dashboard-panels.tsx for the rules each follows.
 export default async function ProjectDashboardPage({ params }: { params: Params }) {
   const aiEnabled = Boolean(process.env.RELAY_URL && process.env.RELAY_SHARED_SECRET);
 
@@ -54,8 +53,6 @@ export default async function ProjectDashboardPage({ params }: { params: Params 
           <DashboardScheduleCard data={data} projectId={params.id} />
         </div>
       </div>
-
-      <DashboardDetail data={data} projectId={params.id} />
 
       {aiEnabled && <ProjectChat projectId={params.id} />}
     </div>

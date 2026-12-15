@@ -18,8 +18,6 @@ import { firstOfThisMonthIso } from "@/lib/cashflow";
 import { costToDate, deriveContractValue, type CostPeriodRow } from "@/lib/project-financials";
 import { rollUpCostCodes } from "@/lib/ceo-report-financials";
 import { buildProjection, type ProjectionResult } from "@/lib/projection";
-import { scopeByLine } from "@/lib/sov-amendments";
-import { readAmendments } from "@/lib/sov-amendments-db";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 /** RFIs whose answer is needed inside this window are blocking. */
@@ -106,7 +104,6 @@ export type DashboardData = {
     retainageHeld: number;
     retainageAtCompletion: number;
     projection: ProjectionResult;
-    byLineType: { type: string; value: number }[];
   };
   costs: null | {
     margin: number;
@@ -310,7 +307,7 @@ export async function loadDashboard(
   if (!opts.showFinancials) return data;
 
   // ===== Money =====
-  const [projectRes, billingSumRes, linesRes, cosRes, projection, amendments, costCodesRes, costForecastsRes, totalsRes] =
+  const [projectRes, billingSumRes, linesRes, cosRes, projection, costCodesRes, costForecastsRes, totalsRes] =
     await Promise.all([
       // "*" because original_contract_value (0046) is not in the generated types.
       supabase.from("projects").select("*").eq("id", projectId).maybeSingle(),
@@ -323,14 +320,11 @@ export async function loadDashboard(
         .maybeSingle(),
       supabase
         .from("billing_lines")
-        .select("id, item_number, description, type, scheduled_value, change_order_id")
+        .select("scheduled_value")
         .eq("project_id", projectId)
         .limit(2000),
       supabase.from("change_orders").select("co_value, status").eq("project_id", projectId),
       buildProjection(supabase, projectId, { monthsAhead: 18 }),
-      // Where change orders' money belongs (0054). Reads as none on a database
-      // without the table.
-      readAmendments(supabase, projectId).catch(() => ({ rows: [], missing: true })),
       opts.showCosts
         ? supabase
             .from("cost_codes")
@@ -384,25 +378,6 @@ export async function loadDashboard(
   const cashToday =
     (before?.cumulativeCash ?? 0) + (current ? current.cashInActual - current.cashOutActual : 0);
 
-  // By current scope, not contract value: a CO that raised Site Work and
-  // Electrical belongs to those trades, not to a "Change Order" row of its own.
-  // Only scope a CO did not hand to a contract line keeps its own row.
-  const scope = scopeByLine(
-    lines.map((l) => ({
-      id: l.id,
-      item_number: l.item_number,
-      description: l.description ?? "",
-      scheduled_value: l.scheduled_value,
-      change_order_id: l.change_order_id,
-    })),
-    amendments.rows,
-  );
-  const byType = new Map<string, number>();
-  for (const l of lines) {
-    const t = (l.type ?? "Untagged").trim() || "Untagged";
-    byType.set(t, (byType.get(t) ?? 0) + (scope.get(l.id) ?? Number(l.scheduled_value ?? 0)));
-  }
-
   data.money = {
     contractValue,
     sovDrift: contract.sovDisagrees ? contract.sovDrift : 0,
@@ -415,10 +390,6 @@ export async function loadDashboard(
     retainageHeld: rows.reduce((s, r) => s + r.retainageActual, 0),
     retainageAtCompletion: rows.reduce((s, r) => s + r.retainageActual + r.retainageForecast, 0),
     projection,
-    byLineType: Array.from(byType.entries())
-      .map(([type, value]) => ({ type, value }))
-      .filter((d) => d.value > 0)
-      .sort((a, b) => b.value - a.value),
   };
 
   if (!opts.showCosts) return data;

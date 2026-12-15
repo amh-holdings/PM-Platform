@@ -1,10 +1,12 @@
-// The project dashboard, in four parts:
+// The project dashboard, in three parts:
 //
 //   1. Headline   - one row of numbers, one tile style.
 //   2. Attention  - only what is wrong, as a list of sentences with a link each.
 //                   A zero is not news, so it is not drawn.
-//   3. Schedule | Cash flow, side by side.
-//   4. Detail     - everything else, closed until asked for.
+//   3. Cash flow and Schedule.
+//
+// The month-by-month working behind the cash flow is its own page
+// (cash-flow/page.tsx); everything else has a page of its own already.
 //
 // Every figure comes from dashboard-data.ts, worked out once. Colour means a
 // problem: red needs action, amber needs a look, everything else is neutral.
@@ -14,13 +16,9 @@ import { AlertTriangle, ChevronRight, CircleAlert, Info } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatDate, formatMoneyShort } from "@/lib/format";
-import { groupNotes, groupWarnings } from "@/lib/projection-warnings";
 
 import { DashboardCashflowChart, type CashflowDatum } from "./dashboard-cashflow-chart";
-import { DashboardProjection } from "./dashboard-projection";
-import { DashboardTradeBreakdown } from "./dashboard-trade-breakdown";
 import { DPR_STALE_DAYS, RFI_LOOKAHEAD_DAYS, type DashboardData } from "./dashboard-data";
-import { STATUS_TONE, statusLabel } from "./subs-constants";
 
 type Tone = "bad" | "warn" | "neutral";
 
@@ -330,11 +328,11 @@ export function DashboardAttention({ data, projectId }: { data: DashboardData; p
     items.push({ tone: "warn", text: parts.join(", "), href: `${base}/subs` });
   }
 
-  if (m && m.projection.warnings.length > 0) {
+  if (m && c && m.projection.warnings.length > 0) {
     items.push({
       tone: "info",
       text: `${plural(m.projection.warnings.length, "item")} the cash forecast could not account for`,
-      href: "#forecast-gaps",
+      href: `${base}/cash-flow#forecast-gaps`,
     });
   }
   if (f.daysSinceDpr == null) {
@@ -486,197 +484,17 @@ export function DashboardCashflowCard({ data, projectId }: { data: DashboardData
       hrefLabel="Billing"
     >
       <DashboardCashflowChart data={chart} />
-      <p className="mt-2 text-xs text-muted-foreground">
-        Retainage held: {formatMoneyShort(m.retainageHeld)} now, {formatMoneyShort(m.retainageAtCompletion)} by
-        completion. {formatMoneyShort(m.leftToBill)} left to bill.
-      </p>
-    </Card>
-  );
-}
-
-// ============================================================ 4. Detail
-
-function Fold({ id, title, sub, children }: { id?: string; title: string; sub: string; children: React.ReactNode }) {
-  return (
-    <details id={id} className="group scroll-mt-20 border-b last:border-0">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3 text-sm hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-        <span className="font-medium">{title}</span>
-        <span className="truncate text-xs text-muted-foreground">{sub}</span>
-      </summary>
-      <div className="px-5 pb-5 pt-1">{children}</div>
-    </details>
-  );
-}
-
-function Pill({ status }: { status: string | null }) {
-  return (
-    <span className={cn("rounded-full px-2 py-0.5 text-xs", STATUS_TONE[status ?? ""] ?? "bg-muted")}>
-      {statusLabel(status)}
-    </span>
-  );
-}
-
-export function DashboardDetail({ data, projectId }: { data: DashboardData; projectId: string }) {
-  const { money: m, costs: c, subs } = data;
-  const topCodes = c ? [...c.codes].sort((a, b) => b.incurred - a.incurred).slice(0, 10) : [];
-
-  return (
-    <section className="overflow-hidden rounded-lg border bg-card shadow-sm">
-      <div className="border-b px-5 py-3">
-        <h2 className="text-sm font-semibold">Detail</h2>
-      </div>
-
-      {c && m && (
-        <Fold title="Monthly detail" sub="Revenue, cost and margin by work month, exact figures">
-          <DashboardProjection projectId={projectId} embedded />
-        </Fold>
-      )}
-
-      {c && m && (
-        <Fold title="By trade" sub="Billing against cost for each trade">
-          <DashboardTradeBreakdown
-            breakdown={m.projection.byTrade}
-            rows={m.projection.rows.map((r) => ({
-              month: r.month,
-              revenueRecognized: r.revenueRecognized,
-              totalCost: r.totalCost,
-              cashIn: r.cashIn,
-              totalCashOut: r.totalCashOut,
-            }))}
-          />
-        </Fold>
-      )}
-
-      {c && (
-        <Fold title="Cost by code" sub="Top 10 by cost incurred, against budget">
-          {topCodes.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No cost recorded yet.</p>
-          ) : (
-            <table className="w-full text-sm">
-              <thead className="text-xs text-muted-foreground">
-                <tr className="border-b">
-                  <th className="py-2 text-left font-medium">Code</th>
-                  <th className="py-2 text-right font-medium">Budget</th>
-                  <th className="py-2 text-right font-medium">Incurred</th>
-                  <th className="py-2 text-right font-medium">Used</th>
-                </tr>
-              </thead>
-              <tbody>
-                {topCodes.map((r) => (
-                  <tr key={r.code} className="border-b last:border-0">
-                    <td className="py-2">
-                      <span className="font-medium">{r.code}</span>
-                      <span className="ml-2 text-muted-foreground">{r.name}</span>
-                    </td>
-                    <td className="py-2 text-right tabular-nums">{formatCurrency(r.budget)}</td>
-                    <td className="py-2 text-right tabular-nums">{formatCurrency(r.incurred)}</td>
-                    <td className={cn("py-2 text-right tabular-nums", r.variance > 0 && "font-medium text-destructive")}>
-                      {r.budget > 0 ? `${((r.incurred / r.budget) * 100).toFixed(0)}%` : "-"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <Link href={`/projects/${projectId}/costs`} className="mt-3 inline-block text-xs text-muted-foreground hover:text-foreground">
-            All cost codes &rarr;
+      <div className="mt-2 flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+        <p>
+          Retainage held: {formatMoneyShort(m.retainageHeld)} now, {formatMoneyShort(m.retainageAtCompletion)} by
+          completion. {formatMoneyShort(m.leftToBill)} left to bill.
+        </p>
+        {data.costs && (
+          <Link href={`/projects/${projectId}/cash-flow`} className="shrink-0 font-medium hover:text-foreground">
+            Monthly detail &rarr;
           </Link>
-        </Fold>
-      )}
-
-      {m && (
-        <Fold title="Contract by line type" sub={`${formatMoneyShort(m.contractValue)} across ${m.byLineType.length} types`}>
-          <table className="w-full text-sm">
-            <tbody>
-              {m.byLineType.map((d) => (
-                <tr key={d.type} className="border-b last:border-0">
-                  <td className="py-1.5">{d.type}</td>
-                  <td className="w-1/3 py-1.5">
-                    <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-foreground/40"
-                        style={{ width: `${m.contractValue > 0 ? (d.value / m.contractValue) * 100 : 0}%` }}
-                      />
-                    </div>
-                  </td>
-                  <td className="py-1.5 pl-4 text-right tabular-nums">{formatCurrency(d.value)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Fold>
-      )}
-
-      <Fold
-        title="Subcontractor paperwork"
-        sub={
-          subs.length === 0
-            ? "No active subs"
-            : `COI ${subs.filter((x) => x.coi === "received").length}/${subs.length}, W-9 ${subs.filter((x) => x.w9 === "received").length}/${subs.length}`
-        }
-      >
-        {subs.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No active subs.</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr className="border-b">
-                <th className="py-2 text-left font-medium">Sub</th>
-                <th className="py-2 text-left font-medium">COI</th>
-                <th className="py-2 text-left font-medium">W-9/W-8</th>
-              </tr>
-            </thead>
-            <tbody>
-              {subs.map((x) => (
-                <tr key={x.id} className="border-b last:border-0">
-                  <td className="py-2">
-                    <span className="font-medium">{x.name}</span>
-                    {x.trade && <span className="ml-2 text-xs text-muted-foreground">{x.trade}</span>}
-                  </td>
-                  <td className="py-2"><Pill status={x.coi} /></td>
-                  <td className="py-2"><Pill status={x.w9} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         )}
-      </Fold>
-
-      {m && m.projection.notes.length > 0 && (
-        <Fold title="Forecast notes" sub={`${plural(m.projection.notes.length, "call")} the forecast made on its own`}>
-          <div className="max-h-80 space-y-3 overflow-y-auto text-xs">
-            {groupNotes(m.projection.notes).map((g) => (
-              <div key={g.kind}>
-                <div className="font-medium">{g.items.length} {g.title.toLowerCase()}</div>
-                <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                  {g.items.map((n, i) => <li key={`${n.ref}-${i}`}>{n.message}</li>)}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </Fold>
-      )}
-
-      {m && m.projection.warnings.length > 0 && (
-        <Fold
-          id="forecast-gaps"
-          title="Forecast gaps"
-          sub={`${plural(m.projection.warnings.length, "thing")} the forecast could not account for`}
-        >
-          <div className="max-h-96 space-y-3 overflow-y-auto text-xs">
-            {groupWarnings(m.projection.warnings).map((g) => (
-              <div key={g.kind}>
-                <div className="font-medium">{g.items.length} {g.title.toLowerCase()}</div>
-                {g.effect && <div className="text-muted-foreground">{g.effect}</div>}
-                <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                  {g.items.map((w, i) => <li key={`${w.ref}-${i}`}>{w.message}</li>)}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </Fold>
-      )}
-    </section>
+      </div>
+    </Card>
   );
 }
