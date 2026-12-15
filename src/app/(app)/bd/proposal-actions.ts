@@ -31,7 +31,9 @@ export async function createProposalDraft(oppId:string,_prev:BdFormState,fd:Form
   if(r.missing||r.selfPending||!Number.isFinite(r.sell)||r.sell<=0)return {error:"Resolve missing prices and self-perform scope before freezing the proposal."};
   const price=Math.round(r.sell*100)/100;
   const lines=breakdown(r,prices.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0})));
-  const snapshot=JSON.parse(JSON.stringify({opportunity:opp,sheet:s.sheet,lines:s.lines,bidders:s.bidders,bids:s.bids,gc:s.gc,prices,rollup:r})) as Json;
+  const records=await db.from("bd_precon_records").select("*").eq("opportunity_id",oppId).order("created_at");
+  if(records.error)return {error:"Cannot freeze proposal until supporting registers load: "+records.error.message};
+  const snapshot=JSON.parse(JSON.stringify({opportunity:opp,sheet:s.sheet,lines:s.lines,bidders:s.bidders,bids:s.bids,gc:s.gc,prices,rollup:r,records:records.data??[]})) as Json;
   const {error}=await db.from("bd_proposal_drafts").insert({opportunity_id:oppId,revision_type:revision,equipment_basis:basis,expected_decision_date:decision||null,price,margin_pct:Number(s.sheet.profit_pct),exclusions:val(fd,"exclusions")||null,snapshot,breakdown:lines as unknown as Json});
   if(error)return {error:error.message};
   refresh(oppId);return {saved:Date.now()};

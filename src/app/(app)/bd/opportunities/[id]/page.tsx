@@ -365,6 +365,7 @@ export default async function OpportunityPage({
 
         <nav aria-label="Opportunity workspace" className="flex flex-wrap gap-2 rounded-lg border bg-card p-3 text-sm">
           <TextLink href={`/bd/opportunities/${opp.id}/work`}>Work plan &amp; portfolio</TextLink>
+          {(["document","rfi","risk","milestone","assumption","exclusion"] as const).map((kind,i)=><Fragment key={kind}><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/opportunities/${opp.id}/registers?kind=${kind}`}>{["Documents","RFIs","Risks","Schedule","Assumptions","Exclusions"][i]}</TextLink></Fragment>)}
           <span aria-hidden="true" className="text-muted-foreground">/</span>
           <TextLink href={`/bd/opportunities/${opp.id}/proposals`}>Proposal approvals</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>

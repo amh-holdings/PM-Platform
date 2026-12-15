@@ -23,3 +23,21 @@ export function isIsoDate(value: string): boolean {
   const d = new Date(value+"T00:00:00Z");
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === value;
 }
+
+export const REGISTER_KINDS = {
+  document:{label:"Documents",statuses:["missing","received","verified","superseded"]},
+  rfi:{label:"RFIs",statuses:["open","issued","answered","closed"]},
+  risk:{label:"Risks",statuses:["open","mitigating","accepted","closed"]},
+  milestone:{label:"Schedule milestones",statuses:["planned","at_risk","complete"]},
+  assumption:{label:"Assumptions",statuses:["open","verified","superseded"]},
+  exclusion:{label:"Exclusions",statuses:["open","verified","superseded"]},
+} as const;
+export type RegisterKind=keyof typeof REGISTER_KINDS;
+export function isRegisterKind(k:string):k is RegisterKind{return Object.prototype.hasOwnProperty.call(REGISTER_KINDS,k);}
+export function riskScore(likelihood:number|null,impact:number|null):number|null{
+  return likelihood!=null&&impact!=null&&Number.isInteger(likelihood)&&Number.isInteger(impact)&&likelihood>=1&&likelihood<=5&&impact>=1&&impact<=5?likelihood*impact:null;
+}
+export const CONTINGENCY_BANDS=[{label:"Low",percent:3},{label:"Moderate",percent:5},{label:"Elevated",percent:8},{label:"High",percent:12}] as const;
+export function isActiveRecord(kind:string,status:string):boolean{
+  return kind==="risk"?status!=="closed":kind==="rfi"?status!=="closed":kind==="milestone"?status!=="complete":kind==="document"?status==="missing":status==="open";
+}

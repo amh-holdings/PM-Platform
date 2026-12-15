@@ -129,6 +129,13 @@ export type BdPreconTask = {
   updated_at: string;
 };
 
+export type BdPreconRecord = {
+  id:string; opportunity_id:string; kind:string; title:string; status:string;
+  owner_id:string|null; due_date:string|null; actual_date:string|null; reference:string|null;
+  revision:string|null; source_url:string|null; notes:string|null; response:string|null;
+  likelihood:number|null; impact:number|null; allowance:number|null; created_at:string; updated_at:string;
+};
+
 export type BdQuoteImport = {
   id: string; sheet_id: string; source_rfp_bidder_id: string;
   source_confirmed_at: string; source_snapshot: import("@/lib/database.types").Json;
@@ -210,6 +217,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_precon_records: Table<BdPreconRecord, "opportunity_id" | "kind" | "title" | "status">;
       bd_quote_imports: Table<BdQuoteImport, "sheet_id" | "source_rfp_bidder_id" | "source_confirmed_at" | "source_snapshot">;
       bd_proposal_drafts: Table<BdProposalDraft, "opportunity_id" | "revision_type" | "price" | "equipment_basis" | "snapshot" | "breakdown">;
       bd_precon_tasks: Table<BdPreconTask, "opportunity_id" | "phase" | "title" | "due_date">;
