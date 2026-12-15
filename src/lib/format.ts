@@ -23,6 +23,19 @@ export function formatCurrency(value: number | null | undefined): string {
   return currencyFormatter.format(value);
 }
 
+// Headline figures on the dashboard only: $5.97M, $798K, $5,379. A tile is
+// read at a glance, never copied onto a G702, and cents on every tile were most
+// of why the dashboard read as noise. Pair it with a title={formatCurrency(v)}
+// so the exact figure is one hover away. Everywhere else, formatCurrency.
+export function formatMoneyShort(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "-";
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `${sign}$${Number((abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2))}M`;
+  if (abs >= 10_000) return `${sign}$${Math.round(abs / 1000)}K`;
+  return `${sign}$${Math.round(abs).toLocaleString("en-US")}`;
+}
+
 export function formatDate(value: string | null | undefined): string {
   if (!value) return "-";
   // Date-only columns come back as YYYY-MM-DD. Render without timezone shifting.

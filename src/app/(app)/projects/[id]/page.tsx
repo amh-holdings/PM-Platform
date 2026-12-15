@@ -1,15 +1,13 @@
-import { DashboardCashflow } from "./dashboard-cashflow";
-import { DashboardCompliance } from "./dashboard-compliance";
-import { DashboardCost } from "./dashboard-cost";
-import { DashboardFieldStatus } from "./dashboard-field-status";
-import { DashboardFinancial } from "./dashboard-financial";
-import { DashboardKpis } from "./dashboard-kpis";
-import { DashboardMilestones } from "./dashboard-milestones";
-import { DashboardPlanActual } from "./dashboard-plan-actual";
-import { DashboardSchedule } from "./dashboard-schedule";
 import { redirect } from "next/navigation";
 
-import { DashboardToday } from "./dashboard-today";
+import {
+  DashboardAttention,
+  DashboardCashflowCard,
+  DashboardDetail,
+  DashboardHeadline,
+  DashboardScheduleCard,
+} from "./dashboard-panels";
+import { loadDashboard } from "./dashboard-data";
 import { ProjectChat } from "./project-chat";
 import { can } from "@/lib/roles";
 import { ensureWeeklySnapshot, syncScheduleDates } from "@/lib/schedule-sync-server";
@@ -18,19 +16,10 @@ import { getEffectiveRole } from "@/lib/roles-server";
 
 type Params = { id: string };
 
-function SectionHeader({ id, title, sub }: { id: string; title: string; sub: string }) {
-  return (
-    <div id={id} className="scroll-mt-20 border-b pb-1">
-      <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-      <p className="text-xs text-muted-foreground">{sub}</p>
-    </div>
-  );
-}
-
+// Headline numbers, then what needs attention, then schedule beside cash flow,
+// then detail on demand. See dashboard-panels.tsx for the rules each follows.
 export default async function ProjectDashboardPage({ params }: { params: Params }) {
-  const aiEnabled = Boolean(
-    process.env.RELAY_URL && process.env.RELAY_SHARED_SECRET,
-  );
+  const aiEnabled = Boolean(process.env.RELAY_URL && process.env.RELAY_SHARED_SECRET);
 
   const { effective } = await getEffectiveRole();
   // Subs have no dashboard - send them to their field reports so the project
@@ -38,63 +27,35 @@ export default async function ProjectDashboardPage({ params }: { params: Params 
   if (!can(effective, "viewDashboard")) {
     redirect(`/projects/${params.id}/field-reports`);
   }
-  // Construction Manager sees Operations + Compliance only - the entire
-  // Financial section (billing, cash, spend, cost variance) is Phil-only.
+  // Construction Manager sees schedule, field and paperwork only - billing,
+  // cash and the cash flow are Phil-only.
   const showFinancials = can(effective, "viewBilling");
-  // Within the Financial section, cost/profit margin is a further Phil-only cut.
-  const showCosts = can(effective, "viewCosts");
+  // Within that, cost, margin and the cost-by-code detail are a further cut.
+  const showCosts = showFinancials && can(effective, "viewCosts");
 
-  // The schedule panels, milestones and cash-flow projection all read Start and
-  // Finish, which are the live forecast - sync before any of them render.
+  // The schedule and the cash-flow projection both read Start and Finish,
+  // which are the live forecast - sync before anything is worked out.
   const supabase = createClient();
   await syncScheduleDates(supabase, params.id);
   await ensureWeeklySnapshot(supabase, params.id);
 
+  const data = await loadDashboard(supabase, params.id, effective, { showFinancials, showCosts });
+
   return (
-    <div className="space-y-8">
-      <DashboardToday projectId={params.id} />
+    <div className="space-y-6">
+      <DashboardHeadline data={data} />
 
-      <section className="space-y-4">
-        <SectionHeader
-          id="operations"
-          title="Operations"
-          sub="Schedule, field activity, blockers"
-        />
-        <DashboardPlanActual projectId={params.id} />
-        <div className="grid gap-4 md:grid-cols-2">
-          <DashboardFieldStatus projectId={params.id} />
-          <DashboardSchedule projectId={params.id} />
+      <div className="grid items-start gap-6 lg:grid-cols-5">
+        <div className="lg:col-span-2">
+          <DashboardAttention data={data} projectId={params.id} />
         </div>
-        <DashboardMilestones projectId={params.id} />
-      </section>
+        <div className="space-y-6 lg:col-span-3">
+          {data.money && <DashboardCashflowCard data={data} projectId={params.id} />}
+          <DashboardScheduleCard data={data} projectId={params.id} />
+        </div>
+      </div>
 
-      {showFinancials && (
-        <section className="space-y-4">
-          <SectionHeader
-            id="financial"
-            title="Financial"
-            sub="Cash position, billing, spend, cost variance"
-          />
-          <DashboardKpis projectId={params.id} showCosts={showCosts} />
-          {/* One chart where there were three. Margin, billing and cash-out all
-              drew the same projection rows; see dashboard-cashflow.tsx. The
-              month-by-month numbers behind it are the projection table. */}
-          <DashboardCashflow projectId={params.id} showCosts={showCosts} />
-          <div className={showCosts ? "grid gap-4 md:grid-cols-2" : ""}>
-            <DashboardFinancial projectId={params.id} />
-            {showCosts && <DashboardCost projectId={params.id} />}
-          </div>
-        </section>
-      )}
-
-      <section className="space-y-4">
-        <SectionHeader
-          id="compliance"
-          title="Compliance"
-          sub="Sub paperwork, certifications"
-        />
-        <DashboardCompliance projectId={params.id} />
-      </section>
+      <DashboardDetail data={data} projectId={params.id} />
 
       {aiEnabled && <ProjectChat projectId={params.id} />}
     </div>

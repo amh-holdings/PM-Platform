@@ -13,7 +13,7 @@ import {
   YAxis,
 } from "recharts";
 
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatMoneyShort } from "@/lib/format";
 
 // One chart instead of three.
 //
@@ -74,6 +74,9 @@ export function DashboardCashflowChart({ data }: { data: CashflowDatum[] }) {
     );
   }
 
+  // A legend entry for a series with no bars is a key to nothing.
+  const hasRetainage = data.some((d) => d.retainageHeld !== 0);
+
   return (
     <div className="h-80 w-full">
       <ResponsiveContainer width="100%" height="100%">
@@ -82,10 +85,8 @@ export function DashboardCashflowChart({ data }: { data: CashflowDatum[] }) {
           <XAxis dataKey="label" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
           <YAxis
             tick={{ fontSize: 11 }}
-            tickFormatter={(v: number) =>
-              Math.abs(v) >= 1000 ? `${Math.round(v / 1000)}k` : String(v)
-            }
-            width={56}
+            tickFormatter={(v: number) => formatMoneyShort(v)}
+            width={64}
           />
           <ReferenceLine y={0} stroke="hsl(var(--foreground))" strokeWidth={1} />
           <Tooltip
@@ -122,7 +123,7 @@ export function DashboardCashflowChart({ data }: { data: CashflowDatum[] }) {
 
           <Bar dataKey="cashInActual" stackId="in" fill={FILL.cashInActual} />
           <Bar dataKey="cashInForecast" stackId="in" fill={FILL.cashInForecast} />
-          <Bar dataKey="retainageHeld" stackId="in" fill={FILL.retainageHeld} />
+          {hasRetainage && <Bar dataKey="retainageHeld" stackId="in" fill={FILL.retainageHeld} />}
 
           <Bar dataKey="cashOutActual" stackId="out" fill={FILL.cashOutActual} />
           <Bar dataKey="cashOutForecast" stackId="out" fill={FILL.cashOutForecast} />
