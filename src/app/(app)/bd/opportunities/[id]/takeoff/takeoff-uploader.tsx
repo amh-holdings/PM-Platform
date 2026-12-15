@@ -36,13 +36,15 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
     setNotice(null);
     setWarnings([]);
 
-    const file = formData.get("file");
+    const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+    const file = files[0];
     const prj = formData.get("prj");
     const dbf = formData.get("dbf");
     const payload = new FormData();
     payload.set("opportunity_id", opportunityId);
     try {
       if (!(file instanceof File) || file.size === 0) throw new Error("Choose a file.");
+      if(files.length>1&&files.some(f=>f.name.toLowerCase().endsWith(".shp")))throw new Error("Upload shapefiles individually with their sidecars.");
       payload.set("storage_path", await store(file));
       payload.set("file_name", file.name);
       payload.set("file_size", String(file.size));
@@ -55,17 +57,22 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
     }
 
     const result = await uploadTakeoffFile(payload);
-    setBusy(false);
-
     if (!result.ok) {
       setError(result.error);
+      setBusy(false);
       return;
     }
     const parts = [`Read ${result.layers} layer${result.layers === 1 ? "" : "s"}.`];
     if (result.added) parts.push(`${result.added} new line${result.added === 1 ? "" : "s"}.`);
     if (result.updated) parts.push(`${result.updated} updated from the revised file; overrides kept.`);
-    setNotice(parts.join(" "));
-    setWarnings(result.warnings);
+    const notes=[...result.warnings];
+    let done=1;
+    for(const extra of files.slice(1)){
+      try{const next=new FormData();next.set("opportunity_id",opportunityId);next.set("storage_path",await store(extra));next.set("file_name",extra.name);next.set("file_size",String(extra.size));const res=await uploadTakeoffFile(next);if(!res.ok){notes.push(extra.name+": "+res.error);continue;}done++;notes.push(...res.warnings.map(w=>extra.name+": "+w));}catch(e){notes.push(extra.name+": "+(e instanceof Error?e.message:"Upload failed"));}
+    }
+    setNotice(parts.join(" ")+" "+done+" of "+files.length+" files processed. Review all extraction notes and quantities.");
+    setWarnings(notes);
+    setBusy(false);
     formRef.current?.reset();
     setIsShapefile(false);
     startTransition(() => router.refresh());
@@ -75,7 +82,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
     <form ref={formRef} action={onSubmit} className="space-y-3">
       <p className="text-sm text-muted-foreground">
         Site files (KML, KMZ, GeoJSON, shapefile), CAD (DXF; in AutoCAD, Save As DXF for a DWG), a PDF plan set, or a
-        quantity spreadsheet, including a filled-in AHC bid sheet. Nothing is scaled by hand. Upload a revised file the same way: matching lines update and your overrides stay.
+        quantity spreadsheet, including a filled-in AHC bid sheet. Upload multiple plan or quantity files together. Only supported geometry and printed quantities are extracted; review revisions and overrides before refreshing pricing.
       </p>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -84,6 +91,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
           name="file"
           type="file"
           required
+          multiple={!isShapefile}
           accept=".kml,.kmz,.geojson,.json,.shp,.dxf,.pdf,.xlsx,.xlsm,.xls,.csv"
           onChange={(e) => setIsShapefile(e.target.files?.[0]?.name.toLowerCase().endsWith(".shp") ?? false)}
           className="block text-sm text-muted-foreground file:mr-3 file:h-9 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:text-sm file:font-medium hover:file:bg-accent"

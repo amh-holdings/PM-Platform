@@ -51,6 +51,7 @@ async function readPrinted(fileName: string, bytes: Uint8Array): Promise<Awaited
 function paths(opportunityId: string) {
   revalidatePath(`/bd/opportunities/${opportunityId}`);
   revalidatePath(`/bd/opportunities/${opportunityId}/takeoff`);
+  revalidatePath(`/bd/opportunities/${opportunityId}/registers`);
 }
 
 /**
@@ -102,10 +103,12 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     const bytes = new Uint8Array(await (await read(storagePath)).arrayBuffer());
     result = PRINTED_FILE.test(fileName) ? await readPrinted(fileName, bytes) : await ingestGeoFile(fileName, bytes, { dbf, prj });
   } catch (err) {
-    await discard();
-    return { ok: false, error: err instanceof Error ? err.message : "Could not read that file." };
+    if (!PRINTED_FILE.test(fileName)) { await discard(); return { ok: false, error: err instanceof Error ? err.message : "Could not read that file." }; }
+    // Keep unreadable printed bid documents as source files; do not invent quantities.
+    let bytes:Uint8Array;try{bytes=new Uint8Array(await (await read(storagePath)).arrayBuffer());}catch{await discard();return {ok:false,error:"Could not retain uploaded file."};}
+    result={kind:/\.pdf$/i.test(fileName)?"pdf":"spreadsheet",fileName,sha256:createHash("sha256").update(bytes).digest("hex"),sourceCrs:null,rows:[],warnings:["Document retained; extraction failed: "+(err instanceof Error?err.message:"Unreadable file")]};
   }
-  if (result.rows.length === 0) {
+  if (result.rows.length === 0 && !PRINTED_FILE.test(fileName)) {
     await discard();
     return {
       ok: false,
@@ -146,6 +149,8 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     return { ok: false, error: sourceError?.message ?? "Could not record the file." };
   }
 
+  // A printed document without recognized quantities is still a valid source document.
+  if (!result.rows.length) { paths(opportunityId); revalidatePath("/bd/opportunities/"+opportunityId+"/registers"); return {ok:true,layers:0,added:0,updated:0,warnings:[...result.warnings,"Source retained. No quantities verified."]}; }
   // Layers and shapes, recording which layer each measured row came from.
   const incoming = [];
   for (const row of result.rows) {

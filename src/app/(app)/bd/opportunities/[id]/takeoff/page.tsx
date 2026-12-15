@@ -1,3 +1,5 @@
+import Link from "next/link";
+import {SourceLibrary} from "./source-library";
 import { notFound } from "next/navigation";
 
 import { prettyLayerName } from "@/lib/geo/parse";
@@ -85,7 +87,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
         </Card>
       ) : (
         <>
-          <details className="rounded-xl border bg-card p-5" open={!sources.data?.length}><summary className="cursor-pointer text-base font-semibold">Add site files</summary><div className="mt-4"><TakeoffUploader opportunityId={opp.id} /></div></details>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3"><span className="text-sm">Upload plan sets once in Documents & RFIs; supported quantities appear here.</span><Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300" href={"/bd/opportunities/"+opp.id+"/registers?kind=document"}>Open documents</Link></div>
 
           <details className="rounded-xl border bg-card p-5"><summary className="cursor-pointer text-base font-semibold">Estimate from size</summary><div className="mt-4">
             <SizeEstimateForm
@@ -101,29 +103,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
             <TakeoffTable opportunityId={opp.id} items={rows} />
           </Card>
 
-          {(sources.data ?? []).length > 0 && (
-            <Card title={`Source files (${sources.data!.length})`}>
-              <ul className="space-y-2">
-                {sources.data!.map((s) => (
-                  <li key={s.id} className="text-sm">
-                    <span className="font-mono text-xs text-muted-foreground">{s.kind.toUpperCase()}</span>{" "}
-                    {["kml", "kmz", "geojson", "shapefile"].includes(s.kind) ? prettyLayerName(s.file_name) : s.file_name}
-                    <span className="text-muted-foreground">
-                      {" "}
-                      &middot; {formatDate(s.created_at)}
-                      {s.source_crs_label && <> &middot; {s.source_crs_label}</>}
-                    </span>
-                    {Array.isArray(s.warnings) &&
-                      s.warnings.map((w, i) => (
-                        <p key={i} className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
-                          {String(w)}
-                        </p>
-                      ))}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
+          <SourceLibrary opportunityId={opp.id}/>
         </>
       )}
     </div>
