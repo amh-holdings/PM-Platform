@@ -160,6 +160,7 @@ function Seg<T extends string>({
 
 export function BidSheetEditor(props: {
   opportunityId: string;
+  initialSection?: string;
   mwDc: number | null;
   canRunRfp: boolean;
   benchmarkState: string | null;
@@ -191,13 +192,13 @@ export function BidSheetEditor(props: {
   );
   const entryOf = (lineId: string, bidderId: string): Entry | undefined => bids[`${lineId}:${bidderId}`];
   const [gc, setGc] = useState(props.gc);
-  const [tab, setTab] = useState<"overview" | "lines" | "bidders" | "gc" | "summary" | "review">("overview");
+  const [tab, setTab] = useState<"overview" | "lines" | "bidders" | "gc" | "summary" | "review">(props.initialSection==="A"?"gc":props.initialSection?"lines":"overview");
   const [mode, setMode] = useState<"estimate" | "leveling">("estimate");
   const [search, setSearch] = useState("");
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [benchmarkWage, setBenchmarkWage] = useState("");
   const [benchmarkMwAc, setBenchmarkMwAc] = useState("");
-  const [sec, setSec] = useState<Section>("C");
+  const [sec, setSec] = useState<Section>((props.initialSection as Section|undefined)??"C");
   const [status, setStatus] = useState<{ kind: "saving" | "saved" | "error"; text: string } | null>(null);
 
   const save: Saver = async (run) => {

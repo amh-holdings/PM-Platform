@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { prettyLayerName } from "@/lib/geo/parse";
@@ -77,19 +76,8 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link
-          href={`/bd/opportunities/${opp.id}`}
-          className="text-sm text-muted-foreground underline-offset-4 hover:underline"
-        >
-          &larr; {opp.name}
-        </Link>
-        <h1 className="mt-2 text-xl font-semibold">Takeoff</h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Civil quantities from site files, CAD, plan sets and quantity sheets, or estimated from size, each on its
-          AHC bid sheet line. Duplicates, drawing legends and reference lines are caught before they reach the bid.
-        </p>
-      </div>
+      <header><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Quantity development</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">Takeoff workspace</h1><p className="mt-1 text-sm text-muted-foreground">Verify source drawings, quantities and manual overrides before refreshing the estimate.</p></header>
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white sm:grid-cols-4">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item).length},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-slate-400">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
 
       {notReady ? (
         <Card>
@@ -97,11 +85,9 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
         </Card>
       ) : (
         <>
-          <Card title="Add site files">
-            <TakeoffUploader opportunityId={opp.id} />
-          </Card>
+          <details className="rounded-xl border bg-card p-5" open={!sources.data?.length}><summary className="cursor-pointer text-base font-semibold">Add site files</summary><div className="mt-4"><TakeoffUploader opportunityId={opp.id} /></div></details>
 
-          <Card title="Estimate from size">
+          <details className="rounded-xl border bg-card p-5"><summary className="cursor-pointer text-base font-semibold">Estimate from size</summary><div className="mt-4">
             <SizeEstimateForm
               opportunityId={opp.id}
               mwDc={opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)}
@@ -109,7 +95,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
               edits={sizeRules.edits}
               canEditRules={can(effective, "editTakeoffRules")}
             />
-          </Card>
+          </div></details>
 
           <Card title="Bid quantities">
             <TakeoffTable opportunityId={opp.id} items={rows} />
