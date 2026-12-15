@@ -147,5 +147,6 @@ export async function loadBidSheet(db: BidSheetClient, opportunityId: string) {
   ]);
   const lineIds = (lines.data ?? []).map((l) => l.id);
   const bids = lineIds.length ? await db.from("bid_sheet_bids").select("*").in("line_id", lineIds) : { data: [] as BidSheetBid[] };
-  return { sheet, lines: lines.data ?? [], bidders: bidders.data ?? [], bids: bids.data ?? [], gc: gc.data ?? [], error: null };
+  const readError = lines.error ?? bidders.error ?? gc.error ?? ("error" in bids ? bids.error : null);
+  return { sheet, lines: lines.data ?? [], bidders: bidders.data ?? [], bids: bids.data ?? [], gc: gc.data ?? [], error: readError?.message ?? null };
 }

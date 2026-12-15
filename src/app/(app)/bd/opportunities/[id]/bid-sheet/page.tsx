@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { createClient } from "@/lib/supabase/server";
+import { getEffectiveRole } from "@/lib/roles-server";
+import { canWith } from "@/lib/roles";
 import { Card, Empty } from "../../../_components/fields";
 import { BidSheetEditor } from "./bid-sheet-editor";
 import { StartBidSheet } from "./start-bid-sheet";
@@ -15,7 +17,8 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
   if (!opp) notFound();
 
   const s = await loadBidSheet(db, opp.id);
-  const notReady = !!s.error && /bid_sheet|schema cache|does not exist/i.test(s.error);
+  const {effective,grants}=await getEffectiveRole();
+  const notReady = !!s.error;
 
   return (
     <div className="space-y-5">
@@ -24,6 +27,8 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
           &larr; {opp.name}
         </Link>
         <h1 className="mt-2 text-xl font-semibold">Bid sheet</h1>
+        <Link href={`/bd/opportunities/${opp.id}/proposals`} className="mt-2 inline-block text-sm underline">Freeze estimate / proposal approvals</Link>
+        {canWith(effective,grants,"runRfp")&&<Link href={`/bd/opportunities/${opp.id}/benchmarks`} className="ml-4 inline-block text-sm underline">Compare estimate to historical rates</Link>}
         <p className="mt-0.5 text-sm text-muted-foreground">
           AHC&apos;s RFP Bid Leveling template: every line by code, sub prices by bidder, carried low, average, high or
           your own estimate, with the general conditions built from the schedule.
@@ -32,7 +37,7 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
 
       {notReady ? (
         <Card>
-          <Empty>The bid sheet is not set up yet. Run migration 0099_bid_sheets.sql in the Supabase SQL editor.</Empty>
+          <Empty>The bid sheet could not be loaded. Check the database setup and access before editing.</Empty>
         </Card>
       ) : !s.sheet ? (
         <Card>

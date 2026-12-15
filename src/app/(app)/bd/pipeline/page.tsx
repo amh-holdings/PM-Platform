@@ -115,7 +115,8 @@ export default async function PipelinePage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Pipeline</h1>
+          <h1 className="text-2xl font-semibold">Opportunities</h1>
+          <p className="mt-2 text-sm"><TextLink href="/bd/portfolios">Manage portfolios</TextLink></p>
           <p className="text-sm text-muted-foreground">
             {rows.length} {rows.length === 1 ? "opportunity" : "opportunities"}
             {view === "open" &&

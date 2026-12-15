@@ -94,6 +94,7 @@ export type BdOpportunity = {
   updated_at: string;
   // 0104: the job's own next step. Absent before 0104 is applied.
   next_step?: string | null;
+  portfolio_id?: string | null;
 };
 
 /**
@@ -103,6 +104,60 @@ export type BdOpportunity = {
 export function missingNextStepColumn(message: string | null | undefined): boolean {
   return !!message && message.includes("next_step");
 }
+
+export type BdPortfolio = {
+  id: string;
+  company_id: string;
+  name: string;
+  due_date: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BdPreconTask = {
+  id: string;
+  opportunity_id: string;
+  phase: string;
+  title: string;
+  owner_id: string | null;
+  due_date: string;
+  status: string;
+  notes: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BdReferenceRate = {
+ id:string; state:string; line_code:string; scope:string; firm:string; source_project:string;
+ bid_date:string; scale_basis:string; scale_quantity:number; amount:number; wage_basis:string;
+ source_url:string; source_ref:string; in_stats:boolean; notes:string|null; created_at:string; created_by:string|null;
+};
+export type BdProjectHandoff = {
+  project_id:string; opportunity_id:string; awarded_bid_id:string|null; proposal_draft_id:string|null;
+  package:import("@/lib/database.types").Json; budget_applied_at:string|null; milestones_applied_at:string|null; created_at:string;
+};
+export type BdPreconRecord = {
+  id:string; opportunity_id:string; kind:string; title:string; status:string;
+  owner_id:string|null; due_date:string|null; actual_date:string|null; reference:string|null;
+  revision:string|null; source_url:string|null; notes:string|null; response:string|null;
+  likelihood:number|null; impact:number|null; allowance:number|null; created_at:string; updated_at:string;
+};
+
+export type BdQuoteImport = {
+  id: string; sheet_id: string; source_rfp_bidder_id: string;
+  source_confirmed_at: string; source_snapshot: import("@/lib/database.types").Json;
+  imported_by: string; imported_at: string;
+};
+export type BdProposalDraft = {
+  id: string; opportunity_id: string; status: string; revision_type: string;
+  price: number; margin_pct: number | null; equipment_basis: string;
+  expected_decision_date: string | null; exclusions: string | null;
+  snapshot: import("@/lib/database.types").Json; breakdown: import("@/lib/database.types").Json;
+  proposal_url: string | null; created_by: string; created_at: string;
+  approved_by: string | null; approved_at: string | null; submitted_on: string | null; submitted_bid_id: string | null;
+};
 
 export type BdBid = {
   id: string;
@@ -162,9 +217,25 @@ type Table<Row, Required extends keyof Row> = {
 };
 
 export type DatabaseWithBd = Omit<Database, "public"> & {
-  public: Omit<Pub, "Tables"> & {
+  public: Omit<Pub, "Tables" | "Functions"> & {
+    Functions: Pub["Functions"] & {
+      transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };
+      bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
+      apply_bd_handoff_budget: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
+      apply_bd_handoff_milestones: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
+      import_bd_quote: { Args: { p_opp_id: string; p_bidder_id: string; p_mapping: import("@/lib/database.types").Json }; Returns: string };
+      transition_bd_proposal: { Args: { p_draft_id: string; p_action: string; p_submitted_on?: string | null; p_proposal_url?: string | null }; Returns: string };
+      transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
+    };
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
+      bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_reference_rates: Table<BdReferenceRate,"state"|"line_code"|"scope"|"firm"|"source_project"|"bid_date"|"scale_basis"|"scale_quantity"|"amount"|"wage_basis"|"source_url"|"source_ref">;
+      bd_project_handoffs: Table<BdProjectHandoff,"project_id"|"opportunity_id"|"package">;
+      bd_precon_records: Table<BdPreconRecord, "opportunity_id" | "kind" | "title" | "status">;
+      bd_quote_imports: Table<BdQuoteImport, "sheet_id" | "source_rfp_bidder_id" | "source_confirmed_at" | "source_snapshot">;
+      bd_proposal_drafts: Table<BdProposalDraft, "opportunity_id" | "revision_type" | "price" | "equipment_basis" | "snapshot" | "breakdown">;
+      bd_precon_tasks: Table<BdPreconTask, "opportunity_id" | "phase" | "title" | "due_date">;
       bd_companies: Table<BdCompany, "name">;
       bd_contacts: Table<BdContact, "company_id" | "name">;
       bd_opportunities: Table<BdOpportunity, "company_id" | "name">;

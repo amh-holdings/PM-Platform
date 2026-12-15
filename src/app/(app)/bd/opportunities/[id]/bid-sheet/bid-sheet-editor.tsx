@@ -1309,7 +1309,8 @@ export function BidSheetEditor(props: {
             startTransition(() => router.refresh());
           }}
         >
-          <h3 className="text-sm font-semibold">Save as a bid revision</h3>
+          <h3 className="text-sm font-semibold">Record submitted bid revision</h3>
+          <p className="text-sm text-muted-foreground">Estimate changes save separately. This action records a client submission and starts the follow-up clock.</p>
           <div className="flex flex-wrap gap-3">
             <label className="grid gap-1 text-xs text-muted-foreground">Revision
               <select name="revision_type" defaultValue="final" className={inputCls}>
@@ -1336,7 +1337,8 @@ export function BidSheetEditor(props: {
               <input type="checkbox" name="allow_missing" /> Save anyway: {r.missing + r.selfPending} line{r.missing + r.selfPending === 1 ? " has" : "s have"} no price yet
             </label>
           )}
-          <Button type="submit" disabled={savingRev}>{savingRev ? "Saving..." : `Save at ${fmt$(r.sell)}`}</Button>
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_submitted" required className="mt-1"/> I confirm this price was actually sent to the client.</label>
+          <Button type="submit" disabled={savingRev}>{savingRev ? "Saving..." : `Record submission at ${fmt$(r.sell)}`}</Button>
           {saveMsg && (
             <p role={saveMsg.ok ? undefined : "alert"} className={cn("rounded-md px-3 py-2 text-sm", saveMsg.ok ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200")}>
               {saveMsg.text}

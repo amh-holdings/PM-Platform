@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { bdClient, loadBdOwners, missingNextStepColumn, ownerIdForEmail, type BdClient } from "@/lib/bd-db";
 import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
+import { isIsoDate } from "@/lib/preconstruction";
 import {
   ACCOUNT_STAGES,
   ACCOUNT_TIERS,
@@ -504,11 +505,13 @@ export async function deleteOpportunity(oppId: string): Promise<void> {
 export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Promise<BdFormState> {
   const denied = await requireBd();
   if (denied) return { error: denied };
+  if (fd.get("confirm_submitted") !== "on") return { error: "Confirm the proposal was actually sent before recording it." };
   const price = num(fd, "price");
   if (price === null || price === "invalid" || price < 0) return { error: "Enter the bid price." };
   const margin = num(fd, "margin_pct");
   if (margin === "invalid") return { error: "Margin must be a percent." };
-  const submittedOn = str(fd, "submitted_on") ?? todayIso();
+  const submittedOn = str(fd, "submitted_on");
+  if (!submittedOn || !isIsoDate(submittedOn) || submittedOn > todayIso()) return { error: "Enter the actual submission date, no later than today." };
   const revision = oneOf(fd, "revision_type", REVISION_TYPES) ?? "final";
   const decision = str(fd, "expected_decision_date");
   if (revision !== "indicative" && !decision) {
@@ -521,7 +524,8 @@ export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Prom
     .select("company_id, stage")
     .eq("id", oppId)
     .single();
-  if (oppError) return { error: oppError.message };
+  if (oppError || !opp) return { error: oppError?.message ?? "Opportunity not found." };
+  if (!isOpenStage(opp.stage)) return { error: "Reopen the opportunity before recording a new submission." };
 
   const me = await userId();
   const { error } = await db.from("bd_bids").insert({
@@ -749,36 +753,13 @@ export async function transferToProject(
   const mw = num(fd, "dc_capacity_mw");
   if (mw === "invalid") return { error: "Size must be a number." };
 
-  const supabase = createClient();
-  const { data: opp } = await bdClient(supabase)
-    .from("bd_opportunities")
-    .select("project_id")
-    .eq("id", oppId)
-    .single();
-  if (opp?.project_id) redirect(`/projects/${opp.project_id}`);
-
-  const { data: project, error } = await supabase
-    .from("projects")
-    .insert({
-      name,
-      client: str(fd, "client"),
-      status: "Planning",
-      contract_value: contract,
-      ntp_date: str(fd, "ntp_date"),
-      cod_date: str(fd, "cod_date"),
-      zip_code: str(fd, "zip_code"),
-      ...(mw !== null ? { dc_capacity_mw: mw } : {}),
-    })
-    .select("id")
-    .single();
-  if (error) return { error: error.message };
-
-  const { error: linkErr } = await bdClient(supabase)
-    .from("bd_opportunities")
-    .update({ project_id: project.id })
-    .eq("id", oppId);
-  if (linkErr) return { error: `Project created, but linking it back failed: ${linkErr.message}` };
-
+  if (fd.get("confirm_award") !== "on") return {error:"Confirm the executed contract and selected bid basis."};
+  const { data: projectId, error } = await bdClient(createClient()).rpc("transfer_bd_project_with_handoff", {
+    p_opp_id: oppId, p_name: name, p_client: str(fd, "client"),
+    p_contract: contract, p_mw: mw, p_zip: str(fd, "zip_code"),
+    p_ntp: str(fd, "ntp_date"), p_cod: str(fd, "cod_date"), p_bid_id: str(fd,"awarded_bid_id"),
+  });
+  if (error || !projectId) return { error: error?.message ?? "Project transfer failed." };
   bump(`/bd/opportunities/${oppId}`, "/projects", "/");
-  redirect(`/projects/${project.id}`);
+  redirect(`/projects/${projectId}/preconstruction-handoff`);
 }
