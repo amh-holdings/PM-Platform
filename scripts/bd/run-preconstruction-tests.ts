@@ -12,3 +12,18 @@ assert.equal(isPreconPhase("toString"),false);
 assert.equal(phaseLabel("toString"),"toString");
 assert.equal(phaseLabel("bid_decision"),"Bid / no-bid review");
 console.log("Preconstruction workflow checks passed.");
+
+import {benchmark,twelveMonthsBefore} from "../../src/lib/bd-benchmarks";
+import {riskScore,isActiveRecord} from "../../src/lib/preconstruction";
+import {clientProposalFromSnapshot} from "../../src/lib/bd-client-proposal";
+assert.equal(riskScore(4,3),12);
+assert.equal(riskScore(6,1),null);
+assert.equal(isActiveRecord("rfi","closed"),false);
+assert.equal(twelveMonthsBefore("2024-02-29"),"2023-02-28");
+const rate={state:"DE",line_code:"C-1",scale_basis:"mwdc",scale_quantity:2,amount:200,bid_date:"2026-10-01",in_stats:true,wage_basis:"Davis-Bacon"};
+const comparison=benchmark([rate,{...rate,amount:300},{...rate,amount:999,state:"VA"},{...rate,bid_date:"2025-01-01",amount:999}],{state:"DE",lineCode:"C-1",basis:"mwdc",quantity:3,wageBasis:"Davis-Bacon",today:"2026-12-15"});
+assert.deepEqual(comparison,{count:2,low:300,high:450,median:375});
+const client=clientProposalFromSnapshot({clientDocument:{client:"Client",project:"Site",scope:"Scope",validity:"2027-02-01",margin:"SECRET"},bidders:[{name:"SECRET"}],rollup:{profit:123}});
+assert.ok(client);
+assert.ok(!JSON.stringify(client).includes("SECRET"));
+assert.equal(clientProposalFromSnapshot({bidders:[]}),null);

@@ -47,6 +47,8 @@ begin
 end $$;
 revoke all on function public.transfer_bd_project_with_handoff(uuid,text,text,numeric,numeric,text,date,date,uuid) from public,anon;
 grant execute on function public.transfer_bd_project_with_handoff(uuid,text,text,numeric,numeric,text,date,date,uuid) to authenticated;
+-- The old function is an implementation detail once the new handoff route exists.
+revoke execute on function public.transfer_bd_project(uuid,text,text,numeric,numeric,text,date,date) from authenticated;
 
 -- Financial baseline source: frozen buy-side amounts, not the bid's sell
 -- breakdown. Use reviewed explicit chart-of-accounts codes; never guess them.
@@ -92,7 +94,7 @@ begin
  or exists(select 1 from public.bd_handoff_budget_rows(r) x where nullif(btrim(p_mapping->>x.key),'') is null) then raise exception 'Map every nonzero budget bucket'; end if;
  if (select count(distinct lower(btrim(value))) from jsonb_each_text(p_mapping))<>v_count then raise exception 'Cost codes must be unique'; end if;
  insert into public.cost_codes(project_id,code,name,category,estimated_cost,actual_cost,is_change_order,description,sort_order)
- select p_project_id,btrim(p_mapping->>x.key),x.label,x.category,x.amount+case when row_number() over(order by x.key)=1 then v_target-v_total else 0 end,
+ select p_project_id,btrim(p_mapping->>x.key),x.label,x.category,x.amount+case when row_number() over(order by x.amount desc,x.key)=1 then v_target-v_total else 0 end,
   0,false,'Approved preconstruction handoff (buy-side; excludes profit)',row_number() over(order by x.key)::integer*100
  from public.bd_handoff_budget_rows(r) x;
  update public.bd_project_handoffs set budget_applied_at=now() where project_id=p_project_id;

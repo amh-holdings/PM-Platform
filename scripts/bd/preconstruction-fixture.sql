@@ -1,0 +1,24 @@
+-- Isolated integration test fixture. Never use for a live database.
+create role anon; create role authenticated;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.actor',true),'')::uuid$$;
+create function public.current_user_role() returns text language sql stable as $$select current_setting('test.role',true)$$;
+create table public.profiles(id uuid primary key);
+create table public.projects(id uuid primary key default gen_random_uuid(),name text not null,client text,status text,contract_value numeric,dc_capacity_mw numeric,zip_code text,ntp_date date,cod_date date);
+create table public.bd_companies(id uuid primary key default gen_random_uuid(),name text,relationship_stage text default 'qualified',next_touch_date date);
+create table public.bd_owners(id uuid primary key default gen_random_uuid(),name text);
+create table public.bd_opportunities(id uuid primary key default gen_random_uuid(),company_id uuid not null references public.bd_companies(id),name text,stage text default 'lead',project_id uuid references public.projects(id),next_follow_up_date date,expected_decision_date date);
+create table public.bd_bids(id uuid primary key default gen_random_uuid(),opportunity_id uuid not null references public.bd_opportunities(id),revision_type text,submitted_on date,price numeric,margin_pct numeric,equipment_basis text,exclusions text,proposal_url text,notes text,created_by uuid);
+create table public.bd_bid_cost_lines(id uuid primary key default gen_random_uuid(),bid_id uuid not null references public.bd_bids(id),category text,label text,amount numeric,source_file text,source_row integer);
+create table public.bd_activities(id uuid primary key default gen_random_uuid(),company_id uuid,opportunity_id uuid,activity_type text,occurred_on date,notes text,logged_by uuid);
+create table public.bid_sheets(id uuid primary key default gen_random_uuid(),company_id uuid not null,opportunity_id uuid not null unique references public.bd_opportunities(id));
+create table public.bid_sheet_lines(id uuid primary key default gen_random_uuid(),sheet_id uuid not null references public.bid_sheets(id),section text not null);
+create table public.bid_sheet_bidders(id uuid primary key default gen_random_uuid(),company_id uuid not null,sheet_id uuid not null references public.bid_sheets(id),section text not null,name text not null,status text,sort integer,contact text,email text,notes text);
+create table public.bid_sheet_bids(id uuid primary key default gen_random_uuid(),company_id uuid not null,line_id uuid not null references public.bid_sheet_lines(id),bidder_id uuid not null references public.bid_sheet_bidders(id),amount numeric not null check(amount>=0),scope text,unique(line_id,bidder_id));
+create table public.rfp_rounds(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id),label text,created_at timestamptz default now());
+create table public.rfp_bidders(id uuid primary key default gen_random_uuid(),round_id uuid not null references public.rfp_rounds(id),firm text,package text,status text,lines_confirmed_at timestamptz,contact_name text,contact_email text,source_file_name text,printed_total numeric,extracted_at timestamptz,extraction_notes text,defects text[] default '{}',wage_basis text,bond_treatment text,notes text,updated_at timestamptz default now());
+create table public.rfp_bid_lines(id uuid primary key default gen_random_uuid(),bidder_id uuid not null references public.rfp_bidders(id),package text,description text not null,quantity numeric,unit text,amount numeric,source_ref text,sort_order integer);
+create table public.cost_codes(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),code text not null,name text,category text,estimated_cost numeric,actual_cost numeric,is_change_order boolean,description text,sort_order integer,unique(project_id,code));
+create table public.schedule_tasks(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),wbs_code text,task_name text,description text,start_date date,end_date date,duration_days integer,is_milestone boolean,is_internal boolean,status text,pct_complete numeric,level_code integer,sort_order integer,unique(project_id,wbs_code));
+create function public.bd_touch_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;
+create trigger rfp_bidders_touch before update on public.rfp_bidders for each row execute function public.bd_touch_updated_at();

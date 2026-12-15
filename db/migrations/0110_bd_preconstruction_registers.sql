@@ -38,3 +38,20 @@ create policy bd_precon_records_access on public.bd_precon_records for all to au
  using(public.current_user_role() in ('phil','bd')) with check(public.current_user_role() in ('phil','bd'));
 drop trigger if exists bd_precon_records_touch on public.bd_precon_records;
 create trigger bd_precon_records_touch before update on public.bd_precon_records for each row execute function public.bd_touch_updated_at();
+
+-- Enforce revision retention at the database as well as the server action.
+create or replace function public.bd_preserve_document_source()
+returns trigger language plpgsql set search_path=public,pg_temp as $$
+begin
+ if old.kind='document' and old.status in ('verified','superseded') and
+   (new.source_url is distinct from old.source_url or new.revision is distinct from old.revision
+    or new.kind is distinct from old.kind or new.opportunity_id is distinct from old.opportunity_id
+    or (old.status='superseded' and new.status<>'superseded')
+    or new.status not in ('verified','superseded')) then
+    raise exception 'Verified document source must be retained; add a new revision';
+ end if;
+ return new;
+end $$;
+drop trigger if exists bd_preserve_document_source on public.bd_precon_records;
+create trigger bd_preserve_document_source before update on public.bd_precon_records
+ for each row execute function public.bd_preserve_document_source();

@@ -2,7 +2,7 @@
 This branch expands the existing BD/RFP/estimate routes. It does not replace the commercial opportunity stages or existing historical bid records.
 
 ## Migration order
-Apply migrations 0107_bd_preconstruction_work.sql, 0108_bd_proposal_approval_and_transfer.sql and 0109_bd_quote_estimate_import.sql in sequence **in a staging database first**. Do not deploy the updated transfer action before 0108 is available. Verify the migration tracker and current schema first. No production credentials or data are required for code-level checks.
+Apply migrations 0107 through 0113 in numeric order **in a staging database first**. Do not deploy the updated transfer action before 0108 is available. Verify the migration tracker and current schema first. No production credentials or data are required for code-level checks.
 
 ## Acceptance checks
 - An unauthorized user cannot open the new routes or call the new write functions. BD users retain their existing rights; RFP intake/import and the project transfer retain the existing full-access restrictions.
@@ -14,4 +14,12 @@ Apply migrations 0107_bd_preconstruction_work.sql, 0108_bd_proposal_approval_and
 - Verify existing project schedule, cost, billing and document routes remain unchanged.
 
 ## Remaining scope
-Dedicated document revision, RFI, risk and milestone registers; full construction cost-code and schedule baseline import; master historical rate library and benchmark rules; proposal document generation; automated recurring updates; external product readiness. Historical pricing currently reads confirmed RFP lines, not the entire historic Master Bid Sheet. The legacy manual submission path is retained for already-sent proposals.
+Document/RFI/risk/milestone registers, a verified pricing library, an award forecast, a printable client proposal summary, quote revision archives and reviewed handoff imports are now implemented in code. The original Master Bid Sheet data and exact approved reference-rate rules, full owner breakout/presentation template, auto-risk inputs, detailed logic-linked construction schedule, line-level chart-of-accounts mapping, signed subcontracts/PO release, workflow automation and commercialization still require source validation and implementation. The legacy manual submission path is retained for already-sent proposals. No existing production records are automatically overwritten.
+
+## New checks
+- Verify the document revision guard, RFI answer validation, risk evidence and milestone completion rules.
+- Verify frozen proposal summaries contain only client-facing fields, and check the required owner form separately.
+- Record verified reference rates; match state, template code, scale and wage basis, and exclude out-of-window records.
+- Test confirmed quote revisions and transactional replacement failure; ensure the previous confirmed price is preserved.
+- Inspect the handoff, map cost codes explicitly, verify the imported buy-side budget excludes profit, import selected planned milestones and validate schedule dependencies before baselining. The import refuses existing cost/schedule records.
+- Run the isolated PGlite integration test in addition to the TypeScript and unit checks; it uses a minimal fixture, not the live schema. Staging Supabase integration tests remain mandatory.

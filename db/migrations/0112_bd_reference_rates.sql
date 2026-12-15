@@ -30,3 +30,15 @@ create policy bd_reference_rates_insert on public.bd_reference_rates for insert 
 -- Existing observations are immutable. An eligibility correction retains the source.
 drop policy if exists bd_reference_rates_update on public.bd_reference_rates;
 create policy bd_reference_rates_update on public.bd_reference_rates for update to authenticated using(public.current_user_role()='phil') with check(public.current_user_role()='phil');
+
+create or replace function public.bd_reference_rate_immutable()
+returns trigger language plpgsql set search_path=public,pg_temp as $$
+begin
+ if (to_jsonb(new)-'in_stats') is distinct from (to_jsonb(old)-'in_stats') then
+   raise exception 'Preserve the original pricing observation; only benchmark eligibility can change';
+ end if;
+ return new;
+end $$;
+drop trigger if exists bd_reference_rate_immutable on public.bd_reference_rates;
+create trigger bd_reference_rate_immutable before update on public.bd_reference_rates
+ for each row execute function public.bd_reference_rate_immutable();
