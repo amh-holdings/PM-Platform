@@ -366,7 +366,9 @@ export default async function OpportunityPage({
         <nav aria-label="Opportunity workspace" className="flex flex-wrap gap-2 rounded-lg border bg-card p-3 text-sm">
           <TextLink href={`/bd/opportunities/${opp.id}/work`}>Work plan &amp; portfolio</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href="#bids">Bid prep &amp; proposals</TextLink>
+          <TextLink href={`/bd/opportunities/${opp.id}/proposals`}>Proposal approvals</TextLink>
+          <span aria-hidden="true" className="text-muted-foreground">/</span>
+          <TextLink href="#bids">Submitted proposals</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>
           <TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>Takeoff</TextLink>
           <span aria-hidden="true" className="text-muted-foreground">/</span>

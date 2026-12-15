@@ -750,36 +750,12 @@ export async function transferToProject(
   const mw = num(fd, "dc_capacity_mw");
   if (mw === "invalid") return { error: "Size must be a number." };
 
-  const supabase = createClient();
-  const { data: opp } = await bdClient(supabase)
-    .from("bd_opportunities")
-    .select("project_id")
-    .eq("id", oppId)
-    .single();
-  if (opp?.project_id) redirect(`/projects/${opp.project_id}`);
-
-  const { data: project, error } = await supabase
-    .from("projects")
-    .insert({
-      name,
-      client: str(fd, "client"),
-      status: "Planning",
-      contract_value: contract,
-      ntp_date: str(fd, "ntp_date"),
-      cod_date: str(fd, "cod_date"),
-      zip_code: str(fd, "zip_code"),
-      ...(mw !== null ? { dc_capacity_mw: mw } : {}),
-    })
-    .select("id")
-    .single();
-  if (error) return { error: error.message };
-
-  const { error: linkErr } = await bdClient(supabase)
-    .from("bd_opportunities")
-    .update({ project_id: project.id })
-    .eq("id", oppId);
-  if (linkErr) return { error: `Project created, but linking it back failed: ${linkErr.message}` };
-
+  const { data: projectId, error } = await bdClient(createClient()).rpc("transfer_bd_project", {
+    p_opp_id: oppId, p_name: name, p_client: str(fd, "client"),
+    p_contract: contract, p_mw: mw, p_zip: str(fd, "zip_code"),
+    p_ntp: str(fd, "ntp_date"), p_cod: str(fd, "cod_date"),
+  });
+  if (error || !projectId) return { error: error?.message ?? "Project transfer failed." };
   bump(`/bd/opportunities/${oppId}`, "/projects", "/");
-  redirect(`/projects/${project.id}`);
+  redirect(`/projects/${projectId}`);
 }

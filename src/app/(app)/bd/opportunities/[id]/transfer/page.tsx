@@ -21,7 +21,7 @@ export default async function TransferPage({ params }: { params: { id: string } 
   await guardCapability("transferBdToProject");
   const db = bdClient(createClient());
   const { data: opp } = await db.from("bd_opportunities").select("*").eq("id", params.id).maybeSingle();
-  if (!opp) notFound();
+  if (!opp || opp.stage !== "won") notFound();
   if (opp.project_id) redirect(`/projects/${opp.project_id}`);
 
   const [{ data: company }, { data: bids }] = await Promise.all([

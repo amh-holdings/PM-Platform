@@ -129,6 +129,15 @@ export type BdPreconTask = {
   updated_at: string;
 };
 
+export type BdProposalDraft = {
+  id: string; opportunity_id: string; status: string; revision_type: string;
+  price: number; margin_pct: number | null; equipment_basis: string;
+  expected_decision_date: string | null; exclusions: string | null;
+  snapshot: import("@/lib/database.types").Json; breakdown: import("@/lib/database.types").Json;
+  proposal_url: string | null; created_by: string; created_at: string;
+  approved_by: string | null; approved_at: string | null; submitted_on: string | null; submitted_bid_id: string | null;
+};
+
 export type BdBid = {
   id: string;
   opportunity_id: string;
@@ -187,10 +196,15 @@ type Table<Row, Required extends keyof Row> = {
 };
 
 export type DatabaseWithBd = Omit<Database, "public"> & {
-  public: Omit<Pub, "Tables"> & {
+  public: Omit<Pub, "Tables" | "Functions"> & {
+    Functions: Pub["Functions"] & {
+      transition_bd_proposal: { Args: { p_draft_id: string; p_action: string; p_submitted_on?: string | null; p_proposal_url?: string | null }; Returns: string };
+      transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
+    };
     Tables: T & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
+      bd_proposal_drafts: Table<BdProposalDraft, "opportunity_id" | "revision_type" | "price" | "equipment_basis" | "snapshot" | "breakdown">;
       bd_precon_tasks: Table<BdPreconTask, "opportunity_id" | "phase" | "title" | "due_date">;
       bd_companies: Table<BdCompany, "name">;
       bd_contacts: Table<BdContact, "company_id" | "name">;
