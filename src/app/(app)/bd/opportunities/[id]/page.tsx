@@ -1,5 +1,5 @@
 import OpportunityWorkPage from "./work/assignments";
-import { ArrowRight, CalendarDays, ChevronRight, ClipboardList, FileText, Layers3, MessageSquare, ShieldAlert, TrendingUp, Users } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronRight, FileText, Layers3, ShieldAlert, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -57,7 +57,7 @@ import {
 } from "../../actions";
 import { ActionForm } from "../../_components/action-form";
 import { BidFields } from "../../_components/bid-fields";
-import { Card, Empty, Field, Select, StagePill, TextArea, TextLink } from "../../_components/fields";
+import { Card, Empty, Field, Select, TextArea, TextLink } from "../../_components/fields";
 import { LogTouchFields } from "../../_components/log-touch-fields";
 import { OpportunityFields } from "../../_components/opportunity-fields";
 import {
@@ -137,7 +137,6 @@ export default async function OpportunityPage({
   const lite = oppLite(opp);
   const open = isOpenStage(opp.stage);
   const stageLabel = STAGE_LABEL[opp.stage as BdStage] ?? opp.stage;
-  const lastTouch = activities.data?.[0]?.occurred_on ?? null;
   const { data: costLines } = latest
     ? await db.from("bd_bid_cost_lines").select("*").eq("bid_id", latest.id).order("source_row")
     : { data: null };

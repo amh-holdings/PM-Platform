@@ -1,3 +1,4 @@
+import {CompanyTemplate} from "./company-template";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { bdClient } from "@/lib/bd-db";
@@ -13,6 +14,7 @@ export default async function ProposalPrintPage({params}:{params:{id:string;draf
  if(!doc)return <div className="space-y-3"><Link href={`/bd/opportunities/${params.id}/proposals`} className="underline">Back to approvals</Link><p>This older snapshot has no frozen client-facing text. Use the original proposal file or prepare a new revision.</p></div>;
  return <div className="space-y-4">
  <div className="flex flex-wrap items-center justify-between gap-3 print:hidden"><Link className="underline text-sm" href={`/bd/opportunities/${params.id}/proposals`}>Back to approvals</Link><PrintButton/></div>
+ <CompanyTemplate approved={approved} fields={{PROJECT:doc.project,CLIENT:doc.client,LOCATION:doc.location,MW_DC:doc.mwDc==null?"":String(doc.mwDc),PRICE:formatCurrency(Number(d.price)),VALID_UNTIL:formatDate(doc.validity),SCOPE:doc.scope,SCHEDULE:doc.schedule,CLARIFICATIONS:doc.clarifications,EXCLUSIONS:doc.exclusions}}/>
  <p className="rounded-md border p-3 text-sm print:hidden">Price summary only. Use the client&apos;s required bid breakout and approved commercial terms before sending; the summary does not replace the governing proposal template.</p>
  <style>{`@media print { body * {visibility:hidden;} #bd-proposal-print, #bd-proposal-print * {visibility:visible;} #bd-proposal-print {position:absolute;left:0;top:0;width:100%;margin:0;padding:14mm;box-shadow:none;border:none;color:#111;background:white;} @page {size:letter;margin:0;} }`}</style>
  <article id="bd-proposal-print" className="mx-auto max-w-4xl rounded-lg border bg-white p-8 text-slate-900 shadow-sm sm:p-12">

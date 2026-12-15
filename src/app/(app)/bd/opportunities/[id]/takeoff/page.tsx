@@ -2,17 +2,14 @@ import Link from "next/link";
 import {SourceLibrary} from "./source-library";
 import { notFound } from "next/navigation";
 
-import { prettyLayerName } from "@/lib/geo/parse";
 import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
 import { createClient } from "@/lib/supabase/server";
-import { formatDate } from "@/lib/format";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { loadSizeRules } from "@/lib/takeoff-rules";
 import { can } from "@/lib/roles";
 import { getEffectiveRole } from "@/lib/roles-server";
 import { Card, Empty } from "../../../_components/fields";
 import { TakeoffTable, type TakeoffRow } from "./takeoff-table";
-import { TakeoffUploader } from "./takeoff-uploader";
 import { SizeEstimateForm } from "./size-estimate-form";
 
 export const metadata = { title: "Takeoff - Business Development" };

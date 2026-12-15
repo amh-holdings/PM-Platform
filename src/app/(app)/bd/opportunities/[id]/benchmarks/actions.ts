@@ -17,6 +17,7 @@ export async function applyHistoricalPricing(oppId:string,wage:string,mwAc:numbe
  const state=normalizeState(opp?.state??null);if(!opp||!state||!isOpenStage(opp.stage))return {error:"Open opportunity and confirmed state required."};
  const [s,h]=await Promise.all([loadBidSheet(bid,oppId),db.from("bd_reference_rates").select("*").eq("state",state).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).limit(1000)]);
  if(!s.sheet||s.error||h.error)return {error:"Estimate or historical records unavailable."};
+ if(s.sheet.default_carry==="ahc")return {error:"The estimate uses internal pricing as its default carry. Review the carry basis before importing references."};
  const entries=new Map(s.bids.map(b=>[`${b.line_id}:${b.bidder_id}`,b])),prices=priceLines(s.lines,s.bidders,(l,b)=>entries.get(l+":"+b),s.sheet.default_carry as Carry);
  const selected=new Set(fd.getAll("line").map(String));
  if(!selected.size)return {error:"Select at least one reviewed historical line."};
