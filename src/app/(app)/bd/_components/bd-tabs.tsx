@@ -28,6 +28,7 @@ const TABS = [
 
 export function BdTabs({ canRunRfp = false }: { canRunRfp?: boolean }) {
   const pathname = usePathname() ?? "";
+  if (pathname.startsWith("/bd/opportunities/")) return null;
   return (
     <nav className="-mx-1 flex gap-1 overflow-x-auto border-b pb-px text-sm">
       {TABS.filter((t) => !t.restricted || canRunRfp).map((t) => (

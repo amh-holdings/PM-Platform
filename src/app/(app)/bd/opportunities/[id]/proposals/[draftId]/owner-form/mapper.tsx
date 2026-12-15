@@ -1,0 +1,43 @@
+"use client";
+import {useState} from "react";
+import type {SellLine} from "@/lib/owner-sell-allocation";
+import {unzipSync,zipSync,strFromU8,strToU8} from "fflate";
+type Mapping=Record<string,{sheet:string;cell:string}>;
+type Workbook={files:Record<string,Uint8Array>;sheets:Record<string,string>;name:string};
+const parse=(xml:Uint8Array)=>{const d=new DOMParser().parseFromString(strFromU8(xml),"application/xml");if(d.getElementsByTagName("parsererror").length)throw Error("Invalid workbook XML.");return d;};
+const nodes=(d:Document|Element,name:string)=>Array.from(d.getElementsByTagNameNS("*",name));
+const cash=(c:number)=>(c/100).toLocaleString("en-US",{style:"currency",currency:"USD"});
+function readWorkbook(bytes:Uint8Array,name:string):Workbook{
+ const files=unzipSync(bytes);
+ if(Object.keys(files).some(k=>/externalLinks|vbaProject|embeddings\//i.test(k)))throw Error("Use a plain XLSX without macros, embedded objects or external workbook links.");
+ const doc=parse(files["xl/workbook.xml"]),rels=parse(files["xl/_rels/workbook.xml.rels"]);
+ const ids=new Map(nodes(rels,"Relationship").map(n=>[n.getAttribute("Id"),n.getAttribute("Target")]));
+ const sheets:Record<string,string>=Object.create(null);
+ for(const s of nodes(doc,"sheet")){const title=s.getAttribute("name"),raw=ids.get(s.getAttribute("r:id"));if(!title||!raw)continue;const path=raw.startsWith("/")?raw.slice(1):"xl/"+raw;if(!/^xl\/worksheets\/[^/]+\.xml$/.test(path)||!files[path])continue;sheets[title]=path;}
+ if(!Object.keys(sheets).length)throw Error("No supported worksheets found.");return {files,sheets,name};
+}
+function download(data:Blob,name:string){const u=URL.createObjectURL(data),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),5000);}
+export function OwnerFormMapper({lines,total,approved}:{lines:SellLine[];total:number;approved:boolean}){
+ const [workbook,setWorkbook]=useState<Workbook|null>(null),[mapping,setMapping]=useState<Mapping>({}),[confirm,setConfirm]=useState(false),[error,setError]=useState(""),[search,setSearch]=useState("");
+ const valid=(m:Mapping[string]|undefined)=>!!(m&&workbook?.sheets[m.sheet]&&/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(m.cell));
+ const mapped=lines.filter(l=>valid(mapping[l.code])).reduce((s,l)=>s+l.cents,0);
+ const remaining=lines.filter(l=>!valid(mapping[l.code]));
+ function patch(code:string,value:Partial<Mapping[string]>){setMapping(m=>({...m,[code]:{sheet:m[code]?.sheet??Object.keys(workbook?.sheets??{})[0]??"",cell:m[code]?.cell??"",...value}}));setConfirm(false)}
+ async function load(file:File){setError("");setConfirm(false);try{if(!/\.xlsx$/i.test(file.name)||file.size>20*1024*1024)throw Error("Choose a plain XLSX under 20 MB.");setWorkbook(readWorkbook(new Uint8Array(await file.arrayBuffer()),file.name));}catch(e){setWorkbook(null);setError(e instanceof Error?e.message:"Unable to read workbook.");}}
+ function exportFile(){setError("");try{if(!workbook||!approved||!confirm||remaining.length||total!==mapped)throw Error("Review all mappings and approve the frozen price first.");
+ const groups=new Map<string,Map<string,number>>();for(const l of lines){const m=mapping[l.code];const row=groups.get(m.sheet)??new Map<string,number>();row.set(m.cell,(row.get(m.cell)??0)+l.cents);groups.set(m.sheet,row);}
+ const files={...workbook.files},serializer=new XMLSerializer();
+ for(const [sheet,targets] of Array.from(groups.entries())){const path=workbook.sheets[sheet],doc=parse(files[path]);const cells=new Map(nodes(doc,"c").map(n=>[n.getAttribute("r"),n]));
+ for(const [ref,cents] of Array.from(targets.entries())){const cell=cells.get(ref);if(!cell)throw Error(sheet+"!"+ref+" is not an existing formatted input cell. Format the blank cell in the original workbook and reload.");
+ if(nodes(cell,"f").length||!["","n"].includes(cell.getAttribute("t")??""))throw Error(sheet+"!"+ref+" contains a formula or nonnumeric content. Choose an input cell.");
+ for(const v of nodes(cell,"v"))v.remove();const v=doc.createElementNS(cell.namespaceURI,"v");v.textContent=(cents/100).toFixed(2);cell.appendChild(v);}
+ files[path]=strToU8(serializer.serializeToString(doc));}
+ const doc=parse(files["xl/workbook.xml"]);let calc=nodes(doc,"calcPr")[0];if(!calc){calc=doc.createElementNS(doc.documentElement.namespaceURI,"calcPr");doc.documentElement.appendChild(calc);}calc.setAttribute("fullCalcOnLoad","1");calc.setAttribute("forceFullCalc","1");files["xl/workbook.xml"]=strToU8(serializer.serializeToString(doc));
+ const zip=zipSync(files);download(new Blob([new Uint8Array(zip)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),workbook.name.replace(/\.xlsx$/i,"")+"-reviewed.xlsx");
+ }catch(e){setError(e instanceof Error?e.message:"Export failed.");}}
+ return <section className="space-y-4 rounded-xl border bg-card p-4"><div className="grid gap-3 sm:grid-cols-3">{[{l:"Frozen sell",v:cash(total)},{l:"Mapped",v:cash(mapped)},{l:"Unmapped",v:cash(total-mapped)}].map(x=><div key={x.l} className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">{x.l}</p><p className="text-lg font-semibold tabular-nums">{x.v}</p></div>)}</div><label className="block text-sm font-medium">Original owner XLSX<input type="file" accept=".xlsx" className="mt-1 block text-sm" onChange={e=>{const f=e.target.files?.[0];if(f)void load(f)}}/></label><p className="text-xs text-muted-foreground">Files stay in this browser. Existing cells, worksheet styles and formulas are retained; formulas are recalculated by Excel when opened. Mapping totals are checked here, but verify the completed workbook totals, clarifications, alternates and contract requirements before sending.</p>
+ <div className="flex flex-wrap gap-3 text-sm"><button className="rounded border px-3 py-2" onClick={()=>download(new Blob([JSON.stringify(mapping,null,2)],{type:"application/json"}),"owner-mapping.json")}>Save reusable mapping</button><label className="rounded border px-3 py-2">Load mapping <input type="file" accept=".json" className="max-w-[200px] text-xs" onChange={async e=>{try{const f=e.target.files?.[0];if(!f)return;const raw=JSON.parse(await f.text());const next:Mapping=Object.create(null);for(const l of lines){const m=raw[l.code];if(m&&typeof m.sheet==="string"&&typeof m.cell==="string")next[l.code]={sheet:m.sheet,cell:m.cell.toUpperCase().trim()};}setMapping(next);setConfirm(false);}catch{setError("Invalid mapping file.");}}}/></label></div>
+ <input aria-label="Find scope code" className="w-full rounded border bg-background p-2 text-sm" placeholder="Find scope code or description" value={search} onChange={e=>setSearch(e.target.value)}/>
+ <div className="max-h-[55vh] overflow-auto"><table className="w-full min-w-[620px] text-sm"><thead className="sticky top-0 bg-card"><tr className="border-b text-left text-xs text-muted-foreground"><th className="p-2">Scope</th><th className="p-2 text-right">Sell allocation</th><th className="p-2">Owner worksheet</th><th className="p-2">Cell</th></tr></thead><tbody>{lines.filter(l=>(l.code+" "+l.label).toLowerCase().includes(search.toLowerCase())).map(l=><tr key={l.code} className="border-b"><td className="p-2"><span className="font-medium">{l.code}</span> {l.label}</td><td className="p-2 text-right tabular-nums">{cash(l.cents)}</td><td className="p-2"><select aria-label={l.code+" worksheet"} className="w-full rounded border bg-background p-2" value={mapping[l.code]?.sheet??""} onChange={e=>patch(l.code,{sheet:e.target.value})}><option value="">Choose</option>{Object.keys(workbook?.sheets??{}).map(s=><option key={s}>{s}</option>)}</select></td><td className="p-2"><input aria-label={l.code+" cell"} className="w-20 rounded border bg-background p-2" placeholder="D12" value={mapping[l.code]?.cell??""} onChange={e=>patch(l.code,{cell:e.target.value.toUpperCase().trim()})}/></td></tr>)}</tbody></table></div>
+ <p className="text-sm">{remaining.length} scope allocations still need a valid target. Multiple scope lines may map to one owner cell; their amounts are summed.</p><label className="flex gap-2 text-sm"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> I reviewed the proposed allocation, target cells and original owner file.</label><button disabled={!approved||!workbook||!confirm||!!remaining.length||mapped!==total} onClick={exportFile} className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">Export populated owner XLSX</button>{!approved&&<p className="text-xs text-muted-foreground">Map and review the draft now; export requires approved or submitted status.</p>}{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}</section>;
+}

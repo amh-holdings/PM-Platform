@@ -1,16 +1,15 @@
+import Link from "next/link";
+import {SourceLibrary} from "./source-library";
 import { notFound } from "next/navigation";
 
-import { prettyLayerName } from "@/lib/geo/parse";
 import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
 import { createClient } from "@/lib/supabase/server";
-import { formatDate } from "@/lib/format";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { loadSizeRules } from "@/lib/takeoff-rules";
 import { can } from "@/lib/roles";
 import { getEffectiveRole } from "@/lib/roles-server";
 import { Card, Empty } from "../../../_components/fields";
 import { TakeoffTable, type TakeoffRow } from "./takeoff-table";
-import { TakeoffUploader } from "./takeoff-uploader";
 import { SizeEstimateForm } from "./size-estimate-form";
 
 export const metadata = { title: "Takeoff - Business Development" };
@@ -77,7 +76,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
   return (
     <div className="space-y-6">
       <header><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Quantity development</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">Takeoff workspace</h1><p className="mt-1 text-sm text-muted-foreground">Verify source drawings, quantities and manual overrides before refreshing the estimate.</p></header>
-      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-800 bg-slate-950 p-5 text-white sm:grid-cols-4">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item).length},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-slate-400">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 text-foreground sm:grid-cols-4">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item).length},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-muted-foreground">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
 
       {notReady ? (
         <Card>
@@ -85,7 +84,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
         </Card>
       ) : (
         <>
-          <details className="rounded-xl border bg-card p-5" open={!sources.data?.length}><summary className="cursor-pointer text-base font-semibold">Add site files</summary><div className="mt-4"><TakeoffUploader opportunityId={opp.id} /></div></details>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3"><span className="text-sm">Upload plan sets once in Documents & RFIs; supported quantities appear here.</span><Link className="text-sm font-semibold text-blue-700 underline dark:text-blue-300" href={"/bd/opportunities/"+opp.id+"/registers?kind=document"}>Open documents</Link></div>
 
           <details className="rounded-xl border bg-card p-5"><summary className="cursor-pointer text-base font-semibold">Estimate from size</summary><div className="mt-4">
             <SizeEstimateForm
@@ -101,29 +100,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
             <TakeoffTable opportunityId={opp.id} items={rows} />
           </Card>
 
-          {(sources.data ?? []).length > 0 && (
-            <Card title={`Source files (${sources.data!.length})`}>
-              <ul className="space-y-2">
-                {sources.data!.map((s) => (
-                  <li key={s.id} className="text-sm">
-                    <span className="font-mono text-xs text-muted-foreground">{s.kind.toUpperCase()}</span>{" "}
-                    {["kml", "kmz", "geojson", "shapefile"].includes(s.kind) ? prettyLayerName(s.file_name) : s.file_name}
-                    <span className="text-muted-foreground">
-                      {" "}
-                      &middot; {formatDate(s.created_at)}
-                      {s.source_crs_label && <> &middot; {s.source_crs_label}</>}
-                    </span>
-                    {Array.isArray(s.warnings) &&
-                      s.warnings.map((w, i) => (
-                        <p key={i} className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">
-                          {String(w)}
-                        </p>
-                      ))}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
+          <SourceLibrary opportunityId={opp.id}/>
         </>
       )}
     </div>

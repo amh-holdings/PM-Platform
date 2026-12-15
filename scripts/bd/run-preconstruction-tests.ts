@@ -27,3 +27,15 @@ const client=clientProposalFromSnapshot({clientDocument:{client:"Client",project
 assert.ok(client);
 assert.ok(!JSON.stringify(client).includes("SECRET"));
 assert.equal(clientProposalFromSnapshot({bidders:[]}),null);
+
+import {planBid,offsetDate,escalationAllowance} from "../../src/lib/bid-planning";
+const planning=planBid({engineering:8,permitReview:4,permitCycles:2,trackerOrder:6,trackerLead:16,electricalOrder:6,electricalLead:30,civil:4,mechanical:8,electrical:8,commissioning:2,closeout:2,electricalLag:6});
+if(planning.pricing.precon!==30||planning.owner.precon!==30||planning.pricing.cod!==46||planning.pricing.finish!==48)throw new Error("Schedule dependencies failed");
+if(offsetDate("2027-01-01",2)!=="2027-01-15")throw new Error("Schedule date math failed");
+if(escalationAllowance({oldIndex:100,newIndex:105,months:6,exposureMonths:6,exposedCost:2000000}).allowance!==100000)throw new Error("Escalation projection failed");
+console.log("Bid schedule and escalation scenarios passed");
+
+import {ownerSellLines} from "../../src/lib/owner-sell-allocation";
+const sell=ownerSellLines({sheet:{precon_weeks:0,construction_weeks:0,closeout_weeks:0},gc:[],lines:[{code:"C-1",name:"Civil"},{code:"F-1",name:"Electrical"}],prices:[{code:"C-1",price:{amount:100}},{code:"F-1",price:{amount:200}}],rollup:{direct:300,insurance:3,bond:7}},410);
+if(!sell||sell.reduce((sum,x)=>sum+x.cents,0)!==41000||sell.find(x=>x.code==="H-INS")?.cents!==300)throw Error("Owner sell allocation did not reconcile.");
+console.log("Owner allocation cents tie-out passed");

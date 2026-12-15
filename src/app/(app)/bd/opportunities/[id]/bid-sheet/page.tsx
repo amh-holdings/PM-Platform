@@ -35,11 +35,11 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"><Link href={`/bd/opportunities/${opp.id}`} className="inline-flex items-center gap-1 hover:text-foreground"><ArrowLeft className="h-3 w-3"/> {opp.name}</Link><ChevronRight className="h-3 w-3"/> Estimating</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Estimate workspace</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Estimating</h1>
           <p className="mt-1 text-sm text-muted-foreground">{opp.name}{opp.size_mw_dc!=null?` | ${Number(opp.size_mw_dc).toLocaleString("en-US")} MWdc`:""}{opp.bid_due_date?` | Bid due ${opp.bid_due_date}`:""}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canWith(effective,grants,"runRfp")&&<Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/benchmarks`}>Historical pricing</Link></Button>}
+          {canWith(effective,grants,"runRfp")&&<Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/benchmarks`}>Preliminary pricing</Link></Button>}
           <Button asChild size="sm"><Link href={`/bd/opportunities/${opp.id}/proposals`}>Review proposal</Link></Button>
         </div>
       </header>

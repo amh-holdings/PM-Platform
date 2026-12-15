@@ -344,9 +344,11 @@ export function priceLines<L extends LineLite>(
   for (const b of bidders) if (b.carried) sectionCarried.set(b.section, b);
   const byId = new Map(bidders.map((b) => [b.id, b]));
   for (const l of lines) {
-    const amounts = bidders
-      .filter((b) => b.section === l.section)
-      .map((b) => leveledAmount(entryOf(l.id, b.id)) ?? 0);
+    const candidates = bidders.filter(b=>b.section===l.section).map(b=>({reference:isReferenceBidder(b.name),amount:leveledAmount(entryOf(l.id,b.id))??0}));
+    // A current-project price replaces historical comparison candidates for this line.
+    // Explicit carry decisions remain visible and are never silently changed.
+    const live=candidates.filter(b=>!b.reference&&b.amount>0);
+    const amounts=(live.length?live:candidates).map(b=>b.amount);
     const pick = l.carry_bidder_id ? byId.get(l.carry_bidder_id) : undefined;
     const b = pick ?? sectionCarried.get(l.section);
     const carried: CarriedBidder | null = b

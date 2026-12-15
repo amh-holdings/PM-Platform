@@ -1,4 +1,5 @@
-import { ArrowRight, CalendarDays, ChevronRight, ClipboardList, FileText, Layers3, MessageSquare, ShieldAlert, TrendingUp, Users } from "lucide-react";
+import OpportunityWorkPage from "./work/assignments";
+import { ArrowRight, CalendarDays, ChevronRight, FileText, Layers3, ShieldAlert, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -56,7 +57,7 @@ import {
 } from "../../actions";
 import { ActionForm } from "../../_components/action-form";
 import { BidFields } from "../../_components/bid-fields";
-import { Card, Empty, Field, Select, StagePill, TextArea, TextLink } from "../../_components/fields";
+import { Card, Empty, Field, Select, TextArea, TextLink } from "../../_components/fields";
 import { LogTouchFields } from "../../_components/log-touch-fields";
 import { OpportunityFields } from "../../_components/opportunity-fields";
 import {
@@ -136,7 +137,6 @@ export default async function OpportunityPage({
   const lite = oppLite(opp);
   const open = isOpenStage(opp.stage);
   const stageLabel = STAGE_LABEL[opp.stage as BdStage] ?? opp.stage;
-  const lastTouch = activities.data?.[0]?.occurred_on ?? null;
   const { data: costLines } = latest
     ? await db.from("bd_bid_cost_lines").select("*").eq("bid_id", latest.id).order("source_row")
     : { data: null };
@@ -179,7 +179,7 @@ export default async function OpportunityPage({
       body: (
         <>
           {!open && (
-            <p className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+            <p className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300">
               Saving here reopens the job and clears the recorded outcome.
             </p>
           )}
@@ -268,8 +268,11 @@ export default async function OpportunityPage({
     if(bs.error)attention.push({label:"Estimate unavailable",detail:"Check estimate access and data.",href:workspace+"/bid-sheet",urgent:true});
     else if(!bidSheet)attention.push({label:"Start the estimate",detail:"Set up pricing for the opportunity.",href:workspace+"/bid-sheet"});
     else if(pendingPrice)attention.push({label:pendingPrice+" scope items need pricing",detail:"Resolve missing or self-perform pending costs.",href:workspace+"/bid-sheet",urgent:true});
-    if(!taskResult.error&&overdue.length)attention.push({label:overdue.length+" overdue deliverables",detail:"Review assignments and due dates.",href:workspace+"/work",urgent:true});
-    if(!taskResult.error&&blocked.length)attention.push({label:blocked.length+" blocked deliverables",detail:"Resolve dependencies in the work plan.",href:workspace+"/work",urgent:true});
+    if(!taskResult.error&&overdue.length)attention.push({label:overdue.length+" overdue deliverables",detail:"Review assignments and due dates.",href:workspace+"#assignments",urgent:true});
+    if(!taskResult.error&&blocked.length)attention.push({label:blocked.length+" blocked deliverables",detail:"Resolve blocked assignments.",href:workspace+"#assignments",urgent:true});
+    if(!recordResult.error&&!docs.length)attention.push({label:"No registered bid documents",detail:"Confirm the current plan set and owner requirements.",href:workspace+"/registers?kind=document"});
+    if(!takeoff.error&&!takeoffCount)attention.push({label:"No takeoff pay items",detail:"Review plan quantities or import site files.",href:workspace+"/takeoff"});
+    if(!recordResult.error&&!records.some(r=>r.kind==="milestone"))attention.push({label:"No schedule milestones recorded",detail:"Build and review the bid schedule.",href:workspace+"/schedule"});
     if(!recordResult.error&&activeRecords("document").length)attention.push({label:activeRecords("document").length+" missing documents",detail:"Confirm drawing and reference files.",href:workspace+"/registers?kind=document"});
     if(!recordResult.error&&activeRecords("rfi").length)attention.push({label:activeRecords("rfi").length+" open RFIs",detail:"Resolve scope questions before pricing approval.",href:workspace+"/registers?kind=rfi"});
     if(!recordResult.error&&activeRecords("risk").length)attention.push({label:activeRecords("risk").length+" active risks",detail:"Review evidence, allowances and contingency basis.",href:workspace+"/registers?kind=risk"});
@@ -282,8 +285,8 @@ export default async function OpportunityPage({
       <div className="min-w-0 space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Opportunity overview</p>
-            <div className="mt-2 flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{opp.name}</h1><StagePill stage={opp.stage} label={stageLabel}/></div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3"><h1 className="text-2xl font-semibold tracking-tight">Bid overview</h1></div>
             <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">{company?<TextLink href={`/bd/clients/${company.id}`}>{company.name}</TextLink>:"No client"}{[opp.county,opp.state].filter(Boolean).length>0&&<span>{[opp.county,opp.state].filter(Boolean).join(", ")}</span>}{opp.bd_owner_id&&<span>Owner: {ownerLabel(opp.bd_owner_id,ownerName)}</span>}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -327,13 +330,13 @@ export default async function OpportunityPage({
             />
           </div>
         </header>
-        <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-sm">
+        <section className="overflow-hidden rounded-2xl border border-border bg-card text-foreground">
           <div className="grid gap-5 p-5 sm:p-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">{open?(estimate?"Working EPC estimate":"Opportunity value"):"Final submitted price"}</p>
-              <p className="mt-2 break-words text-3xl font-semibold tracking-tight tabular-nums text-sky-200 sm:text-4xl">{open&&estimate?formatWholeUsd(estimate.sell):latest?formatWholeUsd(latest.price):open&&lite.est_value!==null?formatWholeUsd(lite.est_value):"Not set"}</p>
-              <p className="mt-2 text-sm text-slate-400">{open&&estimate?(pendingPrice?pendingPrice+" unpriced or pending scope items | Working total, not submitted":"Line pricing complete | Review required before submission"):latest?"Submitted "+formatDate(latest.submitted_on):"No submitted price on record"}</p>
-              {open&&<div className="mt-5"><Link href={dateIsDecision?workspace+"#activity":workspace+"/bid-sheet"} className="inline-flex items-center gap-2 rounded-lg bg-sky-300 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-200">{dateIsDecision?"View communications":estimate?"Open estimate":"Start estimate"}<ArrowRight className="h-4 w-4"/></Link></div>}
+              <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{open?(estimate?"Working EPC estimate":"Opportunity value"):"Final submitted price"}</p>
+              <p className="mt-2 break-words text-3xl font-semibold tracking-tight tabular-nums text-blue-700 dark:text-blue-300 sm:text-4xl">{open&&estimate?formatWholeUsd(estimate.sell):latest?formatWholeUsd(latest.price):open&&lite.est_value!==null?formatWholeUsd(lite.est_value):"Not set"}</p>
+              <p className="mt-2 text-sm text-muted-foreground">{open&&estimate?(pendingPrice?pendingPrice+" unpriced or pending scope items | Working total, not submitted":"Line pricing complete | Review required before submission"):latest?"Submitted "+formatDate(latest.submitted_on):"No submitted price on record"}</p>
+              {open&&<div className="mt-5"><Link href={dateIsDecision?workspace+"#activity":workspace+"/bid-sheet"} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90">{dateIsDecision?"View communications":estimate?"Open estimate":"Start estimate"}<ArrowRight className="h-4 w-4"/></Link></div>}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <HeroMetric label={open&&estimate?"Total cost":"Size"} value={open&&estimate?formatWholeUsd(estimate.sell-estimate.profit):lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"} />
@@ -342,14 +345,14 @@ export default async function OpportunityPage({
               <HeroMetric label={open?(dateIsDecision?"Expected decision":"Bid due"):"Decided"} value={open?(keyDate?formatDate(keyDate):"Not set"):opp.outcome_date?formatDate(opp.outcome_date):"Not set"} sub={open?keyDue?.text:undefined} urgent={keyDue?.tone==="late"||keyDue?.tone==="today"}/>
             </div>
           </div>
-          <div className="grid gap-3 border-t border-white/10 px-5 py-3 text-xs text-slate-300 sm:grid-cols-2 lg:grid-cols-4 sm:px-6">
-            <span>System: <strong className="text-white">{lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"}{mwh?" / "+fmtNum(mwh)+" MWh":""}</strong></span>
-            <span>Latest submitted: <strong className="text-white">{latest?formatCompactUsd(latest.price):"None"}</strong></span>
-            <span>Probability: <strong className="text-white">{open?probabilityOf(lite)+"%":"Closed"}</strong></span>
-            <span>Weighted pipeline: <strong className="text-white">{open&&value!==null?formatCompactUsd(weighted):"-"}</strong></span>
+          <div className="grid gap-3 border-t border-border px-5 py-3 text-xs text-muted-foreground sm:grid-cols-2 lg:grid-cols-4 sm:px-6">
+            <span>System: <strong className="text-foreground">{lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"}{mwh?" / "+fmtNum(mwh)+" MWh":""}</strong></span>
+            <span>Latest submitted: <strong className="text-foreground">{latest?formatCompactUsd(latest.price):"None"}</strong></span>
+            <span>Probability: <strong className="text-foreground">{open?probabilityOf(lite)+"%":"Closed"}</strong></span>
+            <span>Weighted pipeline: <strong className="text-foreground">{open&&value!==null?formatCompactUsd(weighted):"-"}</strong></span>
           </div>
         </section>
-        {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
+        {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
         {open&&<section className="overflow-hidden rounded-xl border bg-card">
           <div className="flex flex-wrap items-start justify-between gap-3 p-5"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial progression</p><h2 className="mt-1 text-xl font-semibold">Where the bid stands</h2></div><PanelButton panel="edit" variant="outline">Update details</PanelButton></div>
           <StageTracker stage={opp.stage}/>
@@ -363,25 +366,24 @@ export default async function OpportunityPage({
             <div className="mt-3 flex justify-between border-t pt-3 text-sm font-semibold"><span>Direct cost</span><span className="tabular-nums">{formatWholeUsd(estimate.direct)}</span></div></>:<div className="mt-4 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">{bs.error?"Estimate unavailable.":"No working estimate yet. Start pricing to see costs, margin and completeness here."}</div>}
           </section>
           <section className="min-w-0 rounded-xl border bg-card p-5">
-            <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Priority queue</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Needs attention</h2></div><span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold",attention.length?"bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200":"bg-muted text-muted-foreground")}>{attention.length}</span></div>
+            <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Priority queue</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Needs attention</h2></div><span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold",attention.length?"bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300":"bg-muted text-muted-foreground")}>{attention.length}</span></div>
             <div className="mt-4 space-y-2">{attention.length?attention.map(a=><Link key={a.label} href={a.href} className="flex items-start gap-3 rounded-xl border p-3 hover:bg-muted/40"><span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full",a.urgent?"bg-amber-500":"bg-blue-500")}/><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{a.label}</span><span className="mt-1 block text-xs text-muted-foreground">{a.detail}</span></span><ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"/></Link>):<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{dataIssue?"Check unavailable records before assessing readiness.":open?"No issues flagged by the current records. Review the bid requirements separately.":"This opportunity is closed. Review its outcome and submitted record below."}</p>}</div>
-            {open&&<div className="mt-4 flex items-center justify-between border-t pt-4"><span className="text-sm text-muted-foreground">Next deliverables</span><TextLink href={workspace+"/work"}>Open work plan</TextLink></div>}
-            {open&&openTasks.slice(0,3).map(t=><Link key={t.id} href={workspace+"/work"} className="mt-2 block rounded-lg bg-muted/25 p-3 hover:bg-muted/50"><span className="block text-xs text-muted-foreground">{phaseLabel(t.phase)} / {formatDate(t.due_date)}</span><span className="text-sm font-medium">{t.title}</span></Link>)}
+            {open&&<div className="mt-4 flex items-center justify-between border-t pt-4"><span className="text-sm text-muted-foreground">Next deliverables</span><TextLink href={workspace+"#assignments"}>Manage assignments</TextLink></div>}
+            {open&&openTasks.slice(0,3).map(t=><Link key={t.id} href={workspace+"#assignments"} className="mt-2 block rounded-lg bg-muted/25 p-3 hover:bg-muted/50"><span className="block text-xs text-muted-foreground">{phaseLabel(t.phase)} / {formatDate(t.due_date)}</span><span className="text-sm font-medium">{t.title}</span></Link>)}
           </section>
         </div>
         <section className="space-y-3">
-          <div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Preconstruction workflow</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Workspaces</h2><p className="mt-1 text-sm text-muted-foreground">Open any part of the bid without losing the opportunity context.</p></div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <WorkspaceTile icon={<ClipboardList className="h-5 w-5"/>} title="Work plan" metric={taskResult.error?"Unavailable":taskRows.filter(t=>t.status==="done").length+" / "+taskRows.length+" complete"} detail={taskResult.error?"Check access":overdue.length+" overdue / "+blocked.length+" blocked"} href={workspace+"/work"}/>
-            <WorkspaceTile icon={<FileText className="h-5 w-5"/>} title="Documents & scope" metric={recordResult.error?"Unavailable":docs.filter(r=>r.status==="verified").length+" / "+docs.length+" verified"} detail={recordResult.error?"Check access":activeRecords("document").length+" missing / "+activeRecords("rfi").length+" open RFIs"} href={workspace+"/registers?kind=document"}/>
+          <div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Bid readiness</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Readiness by workspace</h2><p className="mt-1 text-sm text-muted-foreground">Live checks, not an approval to submit.</p></div>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            <WorkspaceTile icon={<FileText className="h-5 w-5"/>} title="Documents & RFIs" metric={recordResult.error?"Unavailable":docs.filter(r=>r.status==="verified").length+" / "+docs.length+" verified"} detail={recordResult.error?"Check access":activeRecords("document").length+" missing / "+activeRecords("rfi").length+" open RFIs"} href={workspace+"/registers?kind=document"}/>
             <WorkspaceTile icon={<Layers3 className="h-5 w-5"/>} title="Takeoff" metric={takeoff.error?"Unavailable":takeoffCount+" pay items"} detail="Quantities and source drawings" href={workspace+"/takeoff"}/>
-            {canRunRfp&&<WorkspaceTile icon={<Users className="h-5 w-5"/>} title="RFPs & vendor quotes" metric={roundResult?.error||quoteResult?.error?"Unavailable":rounds.length+" rounds / "+quotes.length+" bidder records"} detail={roundResult?.error||quoteResult?.error?"Check access":quotes.filter(q=>q.lines_confirmed_at).length+" confirmed quotes"} href={workspace+"/sourcing"}/>}
-            <WorkspaceTile icon={<CalendarDays className="h-5 w-5"/>} title="Schedule" metric={recordResult.error?"Unavailable":records.filter(r=>r.kind==="milestone").length+" milestones"} detail={recordResult.error?"Check access":activeRecords("milestone").length+" incomplete milestones"} href={workspace+"/registers?kind=milestone"}/>
-            <WorkspaceTile icon={<ShieldAlert className="h-5 w-5"/>} title="Risk & clarifications" metric={recordResult.error?"Unavailable":activeRecords("risk").length+" active risks"} detail={recordResult.error?"Check access":activeRecords("assumption").length+" open assumptions / "+activeRecords("exclusion").length+" open exclusions"} href={workspace+"/registers?kind=risk"}/>
-            <WorkspaceTile icon={<TrendingUp className="h-5 w-5"/>} title="Proposal approvals" metric={draftResult.error?"Unavailable":currentDraft?currentDraft.status.replaceAll("_"," "):"No active draft"} detail={bids.error?"Submission records unavailable":bidRows.length+" submitted revisions"} href={workspace+"/proposals"}/>
-            <WorkspaceTile icon={<MessageSquare className="h-5 w-5"/>} title="Communications" metric={activities.error?"Unavailable":(activities.data?.length??0)+" logged touches"} detail={lastTouch?"Last touch "+formatDate(lastTouch):"No touch recorded"} href={workspace+"#activity"}/>
+            {canRunRfp&&<WorkspaceTile icon={<Users className="h-5 w-5"/>} title="Sourcing" metric={roundResult?.error||quoteResult?.error?"Unavailable":rounds.length+" rounds / "+quotes.length+" bidder records"} detail={roundResult?.error||quoteResult?.error?"Check access":quotes.filter(q=>q.lines_confirmed_at).length+" confirmed quotes"} href={workspace+"/sourcing"}/>}
+            <WorkspaceTile icon={<CalendarDays className="h-5 w-5"/>} title="Schedule" metric={recordResult.error?"Unavailable":records.filter(r=>r.kind==="milestone").length+" milestones"} detail={recordResult.error?"Check access":activeRecords("milestone").length+" incomplete milestones"} href={workspace+"/schedule"}/>
+            <WorkspaceTile icon={<ShieldAlert className="h-5 w-5"/>} title="Risk & Scope" metric={recordResult.error?"Unavailable":activeRecords("risk").length+" active risks"} detail={recordResult.error?"Check access":activeRecords("assumption").length+" open assumptions / "+activeRecords("exclusion").length+" open exclusions"} href={workspace+"/registers?kind=risk"}/>
+            <WorkspaceTile icon={<TrendingUp className="h-5 w-5"/>} title="Proposals" metric={draftResult.error?"Unavailable":currentDraft?currentDraft.status.replaceAll("_"," "):"No active draft"} detail={bids.error?"Submission records unavailable":bidRows.length+" submitted revisions"} href={workspace+"/proposals"}/>
           </div>
         </section>
+        {open&&<details id="assignments" open={openTasks.length>0} className="rounded-xl border bg-card p-4"><summary className="cursor-pointer text-sm font-semibold">Assignments & portfolio ({openTasks.length} open)</summary><div className="mt-4"><OpportunityWorkPage params={params} embedded /></div></details>}
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
             {!open && (
@@ -583,15 +585,15 @@ function formatWholeUsd(n: number): string {
 
 const TONE_TEXT: Record<DueTone, string> = {
   late: "text-destructive",
-  today: "text-amber-800 dark:text-amber-200",
+  today: "text-amber-800 dark:text-amber-700 dark:text-amber-300",
   future: "text-muted-foreground",
 };
 
 function HeroMetric({label,value,sub,urgent}:{label:string;value:string;sub?:string;urgent?:boolean}){
-  return <div className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-3 sm:p-4"><p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">{label}</p><p className="mt-1 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</p>{sub&&<p className={cn("mt-1 text-xs",urgent?"font-semibold text-amber-200":"text-slate-400")}>{sub}</p>}</div>;
+  return <div className="min-w-0 rounded-xl border border-border bg-muted/30 p-3 sm:p-4"><p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</p><p className="mt-1 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</p>{sub&&<p className={cn("mt-1 text-xs",urgent?"font-semibold text-amber-700 dark:text-amber-300":"text-muted-foreground")}>{sub}</p>}</div>;
 }
 function WorkspaceTile({title,metric,detail,href,icon}:{title:string;metric:string;detail:string;href:string;icon:React.ReactNode}){
-  return <Link href={href} className="group flex min-w-0 flex-col rounded-xl border bg-card p-4 transition-colors hover:border-blue-400 hover:bg-muted/20"><span className="flex items-center justify-between gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">{icon}</span><ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-600"/></span><span className="mt-4 text-sm font-semibold">{title}</span><span className="mt-1 text-lg font-semibold tracking-tight tabular-nums">{metric}</span><span className="mt-1 text-xs text-muted-foreground">{detail}</span></Link>;
+  return <Link href={href} className="group flex min-w-0 flex-col rounded-lg border bg-card p-3 transition-colors hover:border-blue-400 hover:bg-muted/20"><span className="flex items-center justify-between gap-3"><span className="grid h-8 w-8 place-items-center rounded-md bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">{icon}</span><ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-600"/></span><span className="mt-2 text-sm font-semibold">{title}</span><span className="mt-1 text-sm font-semibold tracking-tight tabular-nums">{metric}</span><span className="mt-1 text-xs text-muted-foreground">{detail}</span></Link>;
 }
 
 function StageTracker({ stage }: { stage: string }) {
