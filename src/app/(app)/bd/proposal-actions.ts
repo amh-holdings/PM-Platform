@@ -16,10 +16,12 @@ function refresh(oppId:string){for(const p of ["/bd","/bd/dashboard","/bd/pipeli
 export async function createProposalDraft(oppId:string,_prev:BdFormState,fd:FormData):Promise<BdFormState>{
   if(!can(toEffectiveRole(await readDbRole()),"viewBD"))return {error:"Not authorized."};
   const revision=val(fd,"revision_type"),basis=val(fd,"equipment_basis"),decision=val(fd,"expected_decision_date");
+  const scope=val(fd,"client_scope"),schedule=val(fd,"client_schedule"),validity=val(fd,"valid_until"),clarifications=val(fd,"client_clarifications");
+  if(!scope||!isIsoDate(validity)||validity<todayIso())return {error:"Provide the client-facing scope and a current proposal validity date."};
   if(!(REVISION_TYPES as readonly string[]).includes(revision)||!(EQUIPMENT_BASES as readonly string[]).includes(basis))return {error:"Choose valid revision and equipment basis."};
   if((decision&&!isIsoDate(decision))||(!decision&&revision!=="indicative"))return {error:"Enter the expected decision date."};
   const supabase=createClient(),db=bdClient(supabase);
-  const {data:opp,error:oppError}=await db.from("bd_opportunities").select("id,stage,name,size_mw_dc,state,county").eq("id",oppId).single();
+  const {data:opp,error:oppError}=await db.from("bd_opportunities").select("id,stage,name,size_mw_dc,state,county,company_id").eq("id",oppId).single();
   if(oppError||!opp||!isOpenStage(opp.stage))return {error:"An open opportunity is required."};
   const s=await loadBidSheet(bidSheetClient(supabase),oppId);
   if(s.error||!s.sheet)return {error:s.error??"Start the bid sheet first."};
@@ -33,7 +35,10 @@ export async function createProposalDraft(oppId:string,_prev:BdFormState,fd:Form
   const lines=breakdown(r,prices.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0})));
   const records=await db.from("bd_precon_records").select("*").eq("opportunity_id",oppId).order("created_at");
   if(records.error)return {error:"Cannot freeze proposal until supporting registers load: "+records.error.message};
-  const snapshot=JSON.parse(JSON.stringify({opportunity:opp,sheet:s.sheet,lines:s.lines,bidders:s.bidders,bids:s.bids,gc:s.gc,prices,rollup:r,records:records.data??[]})) as Json;
+  const {data:company,error:companyError}=await db.from("bd_companies").select("name").eq("id",opp.company_id).single();
+  if(companyError||!company)return {error:"Client record could not be loaded."};
+  const clientDocument={client:company.name,project:opp.name,location:[opp.county,opp.state].filter(Boolean).join(", "),mwDc:opp.size_mw_dc,scope,schedule,validity,clarifications,exclusions:val(fd,"exclusions")};
+  const snapshot=JSON.parse(JSON.stringify({opportunity:opp,sheet:s.sheet,lines:s.lines,bidders:s.bidders,bids:s.bids,gc:s.gc,prices,rollup:r,records:records.data??[],clientDocument})) as Json;
   const {error}=await db.from("bd_proposal_drafts").insert({opportunity_id:oppId,revision_type:revision,equipment_basis:basis,expected_decision_date:decision||null,price,margin_pct:Number(s.sheet.profit_pct),exclusions:val(fd,"exclusions")||null,snapshot,breakdown:lines as unknown as Json});
   if(error)return {error:error.message};
   refresh(oppId);return {saved:Date.now()};

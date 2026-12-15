@@ -94,6 +94,8 @@ export type RfpBidLine = {
   created_at: string;
 };
 
+export type RfpBidVersion = { id:string;bidder_id:string;round_id:string;opportunity_id:string|null;confirmed_at:string;snapshot:import("@/lib/database.types").Json;created_at:string };
+
 export type RfpRoundPackage = {
   id: string;
   round_id: string;
@@ -129,10 +131,12 @@ type Table<Row, Required extends keyof Row> = {
 };
 
 export type DatabaseWithRfp = Omit<DatabaseWithBd, "public"> & {
-  public: Omit<Pub, "Tables"> & {
+  public: Omit<Pub, "Tables"|"Functions"> & {
+    Functions:Pub["Functions"]&{replace_rfp_quote_lines:{Args:{p_bidder_id:string;p_round_id:string;p_expected_updated_at:string;p_lines:import("@/lib/database.types").Json;p_metadata:import("@/lib/database.types").Json};Returns:number}};
     Tables: T & {
       bd_state_profiles: Table<StateProfile, "state">;
       rfp_rounds: Table<RfpRound, "label">;
+      rfp_bid_versions: Table<RfpBidVersion,"bidder_id"|"round_id"|"confirmed_at"|"snapshot">;
       rfp_bidders: Table<RfpBidder, "round_id" | "firm" | "package">;
       rfp_bid_lines: Table<RfpBidLine, "bidder_id" | "package" | "description">;
       rfp_round_packages: Table<RfpRoundPackage, "round_id" | "package">;

@@ -17,7 +17,6 @@ import {
   ROUND_KINDS,
   STATE_FIELDS,
   cleanExtractedLines,
-  isAwaitingBid,
   stateCode,
 } from "@/lib/rfp";
 import { rfpClient } from "@/lib/rfp-db";
@@ -342,30 +341,18 @@ export async function uploadBid(bidderId: string, roundId: string, _p: BdFormSta
 
   const lines = cleanExtractedLines(data.lines, bidder.package);
   if (!lines.length) return { error: "Claude found no priced lines in that file. Check it is the bid, not a cover letter." };
-  const printed = typeof data.printed_total === "number" ? data.printed_total : Number(data.printed_total);
+  const printed = data.printed_total == null || data.printed_total === "" ? NaN : Number(data.printed_total);
   const defects = Array.isArray(data.defects) ? data.defects.filter((d): d is string => typeof d === "string").slice(0, 30) : [];
 
-  await db.from("rfp_bid_lines").delete().eq("bidder_id", bidderId);
-  const { error: insertError } = await db
-    .from("rfp_bid_lines")
-    .insert(lines.map((l, i) => ({ ...l, bidder_id: bidderId, sort_order: i })));
-  if (insertError) return { error: insertError.message };
-
-  await db
-    .from("rfp_bidders")
-    .update({
-      source_file_name: file.name,
-      printed_total: Number.isFinite(printed) ? printed : null,
-      extracted_at: new Date().toISOString(),
-      extraction_notes: typeof data.notes === "string" ? data.notes.slice(0, 4000) : null,
-      defects,
-      lines_confirmed_at: null,
-      status: isAwaitingBid(bidder.status) ? "received" : bidder.status,
-      wage_basis: bidder.wage_basis ?? data.wage_basis ?? null,
-      bond_treatment: bidder.bond_treatment ?? data.bond_treatment ?? null,
-      notes: bidder.notes ?? (data.validity ? `Validity as written: ${data.validity}` : null),
-    })
-    .eq("id", bidderId);
+  const {error:replaceError}=await db.rpc("replace_rfp_quote_lines",{
+    p_bidder_id:bidderId,p_round_id:roundId,p_expected_updated_at:bidder.updated_at,
+    p_lines:lines,
+    p_metadata:{source_file_name:file.name,printed_total:Number.isFinite(printed)?printed:null,
+      extraction_notes:typeof data.notes==="string"?data.notes.slice(0,4000):null,defects,
+      wage_basis:data.wage_basis??null,bond_treatment:data.bond_treatment??null,
+      notes:data.validity?`Validity as written: ${data.validity}`:null}
+  });
+  if(replaceError)return {error:replaceError.message};
 
   bump(roundId);
   redirect(`/rfp/${roundId}?lines=${bidderId}#bidder-${bidderId}`);
