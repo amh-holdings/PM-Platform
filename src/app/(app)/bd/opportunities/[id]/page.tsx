@@ -34,7 +34,7 @@ import {
 } from "@/lib/bd";
 import { bdClient, loadBdOwners, loadBdPeople, ownerLabel } from "@/lib/bd-db";
 import { oppLite } from "@/lib/bd-load";
-import { linePrice, perWatt, rollup, type Carry } from "@/lib/bid-sheet";
+import { priceLines, perWatt, rollup, type Carry } from "@/lib/bid-sheet";
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -116,9 +116,9 @@ export default async function OpportunityPage({
   const bs = await loadBidSheet(bidSheetClient(supabase), opp.id);
   let bidSheet: { sell: number; perW: number | null; missing: number } | null = null;
   if (bs.sheet) {
-    const byLine = new Map<string, number[]>();
-    for (const b of bs.bids) byLine.set(b.line_id, [...(byLine.get(b.line_id) ?? []), Number(b.amount)]);
-    const r = rollup(bs.sheet, bs.gc, bs.lines.map((l) => ({ section: l.section, price: linePrice(l, byLine.get(l.id) ?? [], bs.sheet!.default_carry as Carry) })));
+    const entries = new Map(bs.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, b]));
+    const priced = priceLines(bs.lines, bs.bidders, (lineId, bidderId) => entries.get(`${lineId}:${bidderId}`), bs.sheet.default_carry as Carry);
+    const r = rollup(bs.sheet, bs.gc, bs.lines.map((l) => ({ section: l.section, price: priced.get(l.id)! })));
     bidSheet = { sell: r.sell, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), missing: r.missing };
   }
 

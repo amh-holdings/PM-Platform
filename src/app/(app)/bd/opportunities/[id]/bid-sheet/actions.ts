@@ -8,9 +8,11 @@ import {
   CATALOG,
   GC_SEED,
   breakdown,
-  linePrice,
+  BID_SCOPES,
+  priceLines,
   quantitiesFromTakeoff,
   rollup,
+  type BidScope,
   type Carry,
 } from "@/lib/bid-sheet";
 import {
@@ -46,8 +48,14 @@ function money(v: unknown): number | null {
   return s === "" ? null : Number(s);
 }
 const notMissingError = /bid_sheet|schema cache|does not exist/i;
+/** A column 0105 adds, named in a "column does not exist" / schema cache error. */
+const levelingMissing = /\b(scope|plug|carried|carry_bidder_id|exclusions|proposal_url)\b/;
 const migrationHint = (m: string) =>
-  notMissingError.test(m) ? "The bid sheet needs migration 0099_bid_sheets.sql run in Supabase first." : m;
+  levelingMissing.test(m) && /column|schema cache/i.test(m)
+    ? "Bid leveling needs migration 0105_bid_sheet_leveling.sql run in Supabase first."
+    : notMissingError.test(m)
+      ? "The bid sheet needs migration 0099_bid_sheets.sql run in Supabase first."
+      : m;
 
 // ------------------------------------------------------------------ create
 
@@ -155,28 +163,79 @@ export async function updateLine(oppId: string, lineId: string, field: LineField
   } else {
     patch.notes = value.trim() || null;
   }
-  const { error } = await db().from("bid_sheet_lines").update(patch).eq("id", lineId);
+  const client = db();
+  const { error } = await client.from("bid_sheet_lines").update(patch).eq("id", lineId);
   if (error) return fail(error.message);
+  // A line carries one thing: picking a basis drops a bidder the line had picked. Before
+  // 0105 there is no such column and nothing to drop, so that error is not an error.
+  if (field === "carry" && value) {
+    const { error: e2 } = await client.from("bid_sheet_lines").update({ carry_bidder_id: null }).eq("id", lineId);
+    if (e2 && !levelingMissing.test(e2.message)) return fail(e2.message);
+  }
   paths(oppId);
   return { ok: true, data: true };
 }
 
-/** One bidder's price on one line. Blank removes it. */
-export async function setBid(oppId: string, lineId: string, bidderId: string, value: string): Promise<Result> {
+/**
+ * One bidder's price on one line, with what it covers (0105). An included price left
+ * blank removes the entry; an exclusion or "in another line" is kept with no price, since
+ * that is exactly what leveling needs to know.
+ */
+export async function setBidEntry(
+  oppId: string,
+  lineId: string,
+  bidderId: string,
+  entry: { amount: string; scope: string; plug: string },
+): Promise<Result> {
   const denied = await requireBd();
   if (denied) return fail(denied);
-  const v = money(value);
+  if (!(BID_SCOPES as string[]).includes(entry.scope)) return fail("Unknown scope.");
+  const scope = entry.scope as BidScope;
+  const amount = money(entry.amount);
+  const plug = money(entry.plug);
+  if (amount !== null && (!Number.isFinite(amount) || amount < 0)) return fail("Enter the bid as a dollar amount.");
+  if (plug !== null && (!Number.isFinite(plug) || plug < 0)) return fail("Enter the plug as a dollar amount.");
   const client = db();
-  if (v === null || v === 0) {
+  if (scope === "included" && !amount) {
     const { error } = await client.from("bid_sheet_bids").delete().eq("line_id", lineId).eq("bidder_id", bidderId);
     if (error) return fail(error.message);
   } else {
-    if (!Number.isFinite(v) || v < 0) return fail("Enter the bid as a dollar amount.");
-    const { error } = await client
-      .from("bid_sheet_bids")
-      .upsert({ line_id: lineId, bidder_id: bidderId, amount: v }, { onConflict: "line_id,bidder_id" });
-    if (error) return fail(error.message);
+    const row: { line_id: string; bidder_id: string; amount: number; scope: string; plug: number | null } = {
+      line_id: lineId,
+      bidder_id: bidderId,
+      amount: amount ?? 0,
+      scope,
+      plug: scope === "excluded" ? plug : null,
+    };
+    const { error } = await client.from("bid_sheet_bids").upsert(row, { onConflict: "line_id,bidder_id" });
+    if (error) return fail(migrationHint(error.message));
   }
+  paths(oppId);
+  return { ok: true, data: true };
+}
+
+/** Carries one bidder across a section, or none (null) to go back to the carry basis. */
+export async function carryBidder(oppId: string, sheetId: string, section: string, bidderId: string | null): Promise<Result> {
+  const denied = await requireBd();
+  if (denied) return fail(denied);
+  const client = db();
+  const { error } = await client.from("bid_sheet_bidders").update({ carried: false }).eq("sheet_id", sheetId).eq("section", section).eq("carried", true);
+  if (error) return fail(migrationHint(error.message));
+  if (bidderId) {
+    const { error: e2 } = await client.from("bid_sheet_bidders").update({ carried: true }).eq("id", bidderId).eq("sheet_id", sheetId).eq("section", section);
+    if (e2) return fail(migrationHint(e2.message));
+  }
+  paths(oppId);
+  return { ok: true, data: true };
+}
+
+/** One line carries one bidder of its own, or none (null) to follow its section again. */
+export async function carryLineBidder(oppId: string, lineId: string, bidderId: string | null): Promise<Result> {
+  const denied = await requireBd();
+  if (denied) return fail(denied);
+  const patch = bidderId ? { carry_bidder_id: bidderId, carry: null } : { carry_bidder_id: null };
+  const { error } = await db().from("bid_sheet_lines").update(patch).eq("id", lineId);
+  if (error) return fail(migrationHint(error.message));
   paths(oppId);
   return { ok: true, data: true };
 }
@@ -199,14 +258,30 @@ export async function addBidder(oppId: string, sheetId: string, section: string,
 }
 
 const BIDDER_STATUSES = ["invited", "intent", "received", "at_risk", "declined", "awarded"];
-export async function updateBidder(oppId: string, bidderId: string, field: "name" | "status", value: string): Promise<Result> {
+export async function updateBidder(
+  oppId: string,
+  bidderId: string,
+  field: "name" | "status" | "exclusions" | "proposal_url",
+  value: string,
+): Promise<Result> {
   const denied = await requireBd();
   if (denied) return fail(denied);
-  if (field === "name" && !value.trim()) return fail("A bidder needs a name.");
-  if (field === "status" && !BIDDER_STATUSES.includes(value)) return fail("Unknown status.");
-  const patch: Partial<BidSheetBidder> = field === "name" ? { name: value.trim() } : { status: value };
+  const v = value.trim();
+  let patch: Partial<BidSheetBidder>;
+  if (field === "name") {
+    if (!v) return fail("A bidder needs a name.");
+    patch = { name: v };
+  } else if (field === "status") {
+    if (!BIDDER_STATUSES.includes(value)) return fail("Unknown status.");
+    patch = { status: value };
+  } else if (field === "exclusions") {
+    patch = { exclusions: v || null };
+  } else if (field === "proposal_url") {
+    if (v && !/^https?:\/\//i.test(v)) return fail("Paste the full link to the proposal, starting with https://");
+    patch = { proposal_url: v || null };
+  } else return fail("That field cannot be changed here.");
   const { error } = await db().from("bid_sheet_bidders").update(patch).eq("id", bidderId);
-  if (error) return fail(error.message);
+  if (error) return fail(migrationHint(error.message));
   paths(oppId);
   return { ok: true, data: true };
 }
@@ -309,9 +384,9 @@ export async function saveAsBidRevision(oppId: string, formData: FormData): Prom
   const basis = String(formData.get("equipment_basis") ?? "epc_furnished");
   if (!(EQUIPMENT_BASES as readonly string[]).includes(basis)) return fail("Choose the equipment basis.");
 
-  const bidsByLine = new Map<string, number[]>();
-  for (const b of s.bids) bidsByLine.set(b.line_id, [...(bidsByLine.get(b.line_id) ?? []), Number(b.amount)]);
-  const prices = s.lines.map((l) => ({ code: l.code, section: l.section, price: linePrice(l, bidsByLine.get(l.id) ?? [], s.sheet!.default_carry as Carry) }));
+  const entries = new Map(s.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, b]));
+  const priced = priceLines(s.lines, s.bidders, (lineId, bidderId) => entries.get(`${lineId}:${bidderId}`), s.sheet.default_carry as Carry);
+  const prices = s.lines.map((l) => ({ code: l.code, section: l.section, price: priced.get(l.id)! }));
   const r = rollup(s.sheet, s.gc, prices);
   if ((r.missing || r.selfPending) && formData.get("allow_missing") !== "on") {
     return fail(`${r.missing + r.selfPending} line${r.missing + r.selfPending === 1 ? " has" : "s have"} no price yet. Price them, mark them not in scope, or tick "Save anyway".`);

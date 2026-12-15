@@ -231,7 +231,40 @@ export type LineLite = {
   carry: string | null;
   ahc_estimate: number | string | null;
   epc_material_amount: number | string | null;
+  /** 0105: this line carries one bidder's price, whatever the section carries. */
+  carry_bidder_id?: string | null;
 };
+
+// ------------------------------------------------------------------ leveling (0105)
+
+/**
+ * What a bidder's price on a line covers. A blank cell says nothing, so leveling asks:
+ *   included  - the price covers this line
+ *   excluded  - the bidder left it out; AHC levels it with a plug (its own number)
+ *   elsewhere - the bidder covers it inside another line's price, so it adds $0 here
+ */
+export type BidScope = "included" | "excluded" | "elsewhere";
+export const BID_SCOPES: BidScope[] = ["included", "excluded", "elsewhere"];
+export const BID_SCOPE_LABEL: Record<BidScope, string> = { included: "Included", excluded: "Excluded", elsewhere: "In another line" };
+
+export type BidEntry = { amount: number | string | null; scope?: string | null; plug?: number | string | null };
+
+/**
+ * What taking this bidder would cost on this line, leveled: their price, $0 when they
+ * carry it in another line, the plug when they excluded it. null = a hole: no price, or
+ * an exclusion with no plug yet.
+ */
+export function leveledAmount(e: BidEntry | undefined | null): number | null {
+  if (!e) return null;
+  const scope = (e.scope ?? "included") as BidScope;
+  if (scope === "elsewhere") return 0;
+  if (scope === "excluded") return e.plug == null || e.plug === "" ? null : n(e.plug);
+  const a = n(e.amount);
+  return a > 0 ? a : null;
+}
+
+/** The bidder a line is carried on: its own pick first, then its section's. */
+export type CarriedBidder = { id: string; who: string; entry: BidEntry | null; fromLine: boolean };
 
 export type LinePrice = {
   /** null = no price yet: the line is in scope but nothing to carry. */
@@ -250,7 +283,7 @@ export type LinePrice = {
  * with no bids it falls back to AHC's estimate, and with neither it is flagged missing.
  * EPC-furnished material is added on top of the sub's (labor) price.
  */
-export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry): LinePrice {
+export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry, carried?: CarriedBidder | null): LinePrice {
   const bids = bidAmounts.filter((a) => a > 0);
   const low = bids.length ? Math.min(...bids) : null;
   const high = bids.length ? Math.max(...bids) : null;
@@ -260,11 +293,29 @@ export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry
   if (l.material === "owner" && l.section === "D") return { ...base, amount: 0, basis: "Owner furnished", status: "excluded" };
   if (l.install === "self") return { ...base, amount: null, basis: "Self-perform (priced in phase 2)", status: "self_pending" };
 
-  const carry = (l.carry as Carry | null) ?? defaultCarry;
   const ahc = l.ahc_estimate == null || l.ahc_estimate === "" ? null : Number(l.ahc_estimate);
   let amount: number | null;
   let basis: string;
-  if (carry === "ahc" || !bids.length) {
+  // A bidder is carried when the line picks one, or when the line has no carry of its own
+  // and its section carries one. A line's own low / average / high / AHC still wins over
+  // the section's bidder.
+  const useBidder = carried && (carried.fromLine || !l.carry) ? carried : null;
+  const carry = (l.carry as Carry | null) ?? defaultCarry;
+  if (useBidder) {
+    const e = useBidder.entry;
+    const scope = (e?.scope ?? "included") as BidScope;
+    amount = leveledAmount(e);
+    basis =
+      scope === "elsewhere"
+        ? `${useBidder.who}: in another line`
+        : scope === "excluded"
+          ? amount == null
+            ? `${useBidder.who} excludes it, no plug yet`
+            : `${useBidder.who} excludes it, plugged`
+          : amount == null
+            ? `${useBidder.who} has no price here`
+            : useBidder.who;
+  } else if (carry === "ahc" || !bids.length) {
     amount = ahc;
     basis = carry === "ahc" ? "AHC estimate" : ahc != null ? "AHC estimate (no bids yet)" : "No price yet";
   } else {
@@ -276,6 +327,53 @@ export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry
     basis += " + EPC material";
   }
   return { ...base, amount, basis, status: amount == null ? "missing" : "priced" };
+}
+
+/**
+ * Prices every line the one way the page, the save and the tests all use. bidders carry
+ * their section; carried marks the one bidder a section is carried on (0105).
+ */
+export function priceLines<L extends LineLite>(
+  lines: L[],
+  bidders: { id: string; section: string; name: string; carried?: boolean | null }[],
+  entryOf: (lineId: string, bidderId: string) => BidEntry | undefined,
+  defaultCarry: Carry,
+): Map<string, LinePrice> {
+  const out = new Map<string, LinePrice>();
+  const sectionCarried = new Map<string, { id: string; name: string }>();
+  for (const b of bidders) if (b.carried) sectionCarried.set(b.section, b);
+  const byId = new Map(bidders.map((b) => [b.id, b]));
+  for (const l of lines) {
+    const amounts = bidders
+      .filter((b) => b.section === l.section)
+      .map((b) => leveledAmount(entryOf(l.id, b.id)) ?? 0);
+    const pick = l.carry_bidder_id ? byId.get(l.carry_bidder_id) : undefined;
+    const b = pick ?? sectionCarried.get(l.section);
+    const carried: CarriedBidder | null = b
+      ? { id: b.id, who: bidderLabel(b.name).who, entry: entryOf(l.id, b.id) ?? null, fromLine: !!pick }
+      : null;
+    out.set(l.id, linePrice(l, amounts, defaultCarry, carried));
+  }
+  return out;
+}
+
+/** One bidder across a section, leveled: what they quoted, what AHC plugged, and the holes left. */
+export type BidderLevel = { quoted: number; plugs: number; total: number; covered: number; gaps: number; lines: number };
+export function levelBidder(lineIds: string[], entryOf: (lineId: string) => BidEntry | undefined): BidderLevel {
+  const r: BidderLevel = { quoted: 0, plugs: 0, total: 0, covered: 0, gaps: 0, lines: lineIds.length };
+  for (const id of lineIds) {
+    const e = entryOf(id);
+    const v = leveledAmount(e);
+    if (v == null) {
+      r.gaps++;
+      continue;
+    }
+    r.covered++;
+    if ((e?.scope ?? "included") === "excluded") r.plugs += v;
+    else r.quoted += v;
+    r.total += v;
+  }
+  return r;
 }
 
 // ------------------------------------------------------------------ the sheet

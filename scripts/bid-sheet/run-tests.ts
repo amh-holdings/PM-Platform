@@ -6,8 +6,8 @@
  */
 import { describe, it, expect, run } from "../takeoff/mini-test";
 import {
-  CATALOG, GC_SEED, bidderLabel, breakdown, coverage, gcRowCost, isReferenceBidder, isSubOverhead, linePrice, perWatt, quantitiesFromTakeoff, rollup,
-  type GcRow, type LineLite, type SheetLite,
+  CATALOG, GC_SEED, bidderLabel, breakdown, coverage, gcRowCost, isReferenceBidder, isSubOverhead, levelBidder, leveledAmount, linePrice, perWatt, priceLines, quantitiesFromTakeoff, rollup,
+  type BidEntry, type GcRow, type LineLite, type SheetLite,
 } from "../../src/lib/bid-sheet";
 
 const sched = { precon_weeks: 6, construction_weeks: 16, closeout_weeks: 4 };
@@ -150,6 +150,96 @@ describe("quantities from takeoff", () => {
   it("an LS line stays 1 and shows what was measured behind it", () => {
     expect(q.get("C-10")?.qty).toBe(1);
     expect(q.get("C-10")?.note).toBe("Measured: 2,675.47 LF over 2 takeoff lines");
+  });
+});
+
+describe("leveling (0105)", () => {
+  // Civil: SCS bids every line, Hercules bids the fence only. Low on each line would mix them.
+  const lines = [
+    line({ id: "fence", code: "C-13" }),
+    line({ id: "grade", code: "C-6" }),
+    line({ id: "roads", code: "C-7" }),
+  ];
+  const bidders = [
+    { id: "scs", section: "C", name: "SCS (Farmcrest 12/1/26 REV4)", carried: false },
+    { id: "herc", section: "C", name: "Hercules (Farmcrest 11/16/26)", carried: false },
+  ];
+  const entries: Record<string, BidEntry> = {
+    "fence:scs": { amount: 300000 },
+    "grade:scs": { amount: 900000 },
+    "roads:scs": { amount: 0, scope: "excluded", plug: 120000 },
+    "fence:herc": { amount: 250000 },
+  };
+  const of = (l: string, b: string) => entries[`${l}:${b}`];
+
+  it("levels each kind of entry", () => {
+    expect(leveledAmount({ amount: 5 })).toBe(5);
+    expect(leveledAmount({ amount: 0, scope: "elsewhere" })).toBe(0);
+    expect(leveledAmount({ amount: 0, scope: "excluded", plug: 7 })).toBe(7);
+    expect(leveledAmount({ amount: 9, scope: "excluded", plug: null })).toBe(null);
+    expect(leveledAmount(undefined)).toBe(null);
+    expect(leveledAmount({ amount: 0 })).toBe(null);
+  });
+
+  it("a plug counts toward low / average / high, as the cost of taking that sub", () => {
+    const p = priceLines(lines, bidders, of, "low");
+    expect(p.get("roads")!.amount).toBe(120000);
+    expect(p.get("fence")!.amount).toBe(250000);
+  });
+
+  it("an existing sheet with no carried bidder prices exactly as before", () => {
+    const before = linePrice(lines[0], [300000, 250000], "avg");
+    expect(priceLines(lines, bidders, (l, b) => (entries[`${l}:${b}`]?.scope ? undefined : entries[`${l}:${b}`]), "avg").get("fence")).toEqual(before);
+  });
+
+  it("carrying a sub prices the section on that sub, plugs included", () => {
+    const p = priceLines(lines, bidders.map((b) => ({ ...b, carried: b.id === "scs" })), of, "low");
+    expect([p.get("fence")!.amount, p.get("grade")!.amount, p.get("roads")!.amount]).toEqual([300000, 900000, 120000]);
+    expect(p.get("roads")!.basis).toBe("SCS excludes it, plugged");
+  });
+
+  it("a line can carry its own sub over the section's", () => {
+    const withPick = lines.map((l) => (l.id === "fence" ? { ...l, carry_bidder_id: "herc" } : l));
+    const p = priceLines(withPick, bidders.map((b) => ({ ...b, carried: b.id === "scs" })), of, "low");
+    expect(p.get("fence")!.amount).toBe(250000);
+    expect(p.get("grade")!.amount).toBe(900000);
+  });
+
+  it("a line's own basis wins over the section's sub", () => {
+    const own = lines.map((l) => (l.id === "fence" ? { ...l, carry: "high" } : l));
+    const p = priceLines(own, bidders.map((b) => ({ ...b, carried: b.id === "scs" })), of, "low");
+    expect(p.get("fence")!.amount).toBe(300000);
+  });
+
+  it("a carried sub with no price on a line leaves it missing, never $0", () => {
+    const p = priceLines(lines, bidders.map((b) => ({ ...b, carried: b.id === "herc" })), of, "low");
+    expect(p.get("grade")!.status).toBe("missing");
+    expect(p.get("grade")!.basis).toBe("Hercules has no price here");
+  });
+
+  it("an exclusion with no plug is missing, and says so", () => {
+    const e: Record<string, BidEntry> = { ...entries, "roads:scs": { amount: 0, scope: "excluded", plug: null } };
+    const p = priceLines(lines, bidders.map((b) => ({ ...b, carried: b.id === "scs" })), (l, b) => e[`${l}:${b}`], "low");
+    expect(p.get("roads")!.status).toBe("missing");
+    expect(p.get("roads")!.basis).toBe("SCS excludes it, no plug yet");
+  });
+
+  it("in another line carries $0 and is not a missing price", () => {
+    const e: Record<string, BidEntry> = { ...entries, "roads:scs": { amount: 0, scope: "elsewhere" } };
+    const p = priceLines(lines, bidders.map((b) => ({ ...b, carried: b.id === "scs" })), (l, b) => e[`${l}:${b}`], "low");
+    expect([p.get("roads")!.amount, p.get("roads")!.status]).toEqual([0, "priced"]);
+  });
+
+  it("levels a sub across a section: quoted, plugs, holes", () => {
+    const ids = lines.map((l) => l.id);
+    expect(levelBidder(ids, (id) => of(id, "scs"))).toEqual({ quoted: 1200000, plugs: 120000, total: 1320000, covered: 3, gaps: 0, lines: 3 });
+    expect(levelBidder(ids, (id) => of(id, "herc"))).toEqual({ quoted: 250000, plugs: 0, total: 250000, covered: 1, gaps: 2, lines: 3 });
+  });
+
+  it("EPC material still adds on top of a carried sub", () => {
+    const m = [line({ id: "fence", material: "epc", epc_material_amount: 10000 })];
+    const p = priceLines(m, [{ ...bidders[0], carried: true }], of, "low");
+    expect(p.get("fence")!.amount).toBe(310000);
   });
 });
 

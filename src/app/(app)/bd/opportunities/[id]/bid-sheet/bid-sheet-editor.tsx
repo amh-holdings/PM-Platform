@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { EQUIPMENT_BASES, EQUIPMENT_LABEL, REVISION_LABEL, REVISION_TYPES, todayIso } from "@/lib/bd";
 import {
+  BID_SCOPE_LABEL,
   CARRY_LABEL,
   SECTIONS,
   SECTION_NAME,
@@ -13,9 +14,12 @@ import {
   coverage,
   gcRowCost,
   isSubOverhead,
-  linePrice,
+  leveledAmount,
+  levelBidder,
   perWatt,
+  priceLines,
   rollup,
+  type BidScope,
   type Carry,
   type Coverage,
   type LinePrice,
@@ -26,11 +30,13 @@ import { cn } from "@/lib/utils";
 import {
   addBidder,
   addGcRow,
+  carryBidder,
+  carryLineBidder,
   refreshFromTakeoff,
   removeBidder,
   removeGcRow,
   saveAsBidRevision,
-  setBid,
+  setBidEntry,
   updateBidder,
   updateGcRow,
   updateLine,
@@ -53,9 +59,16 @@ const BIDDER_STATUS: Record<string, string> = {
   awarded: "Awarded",
 };
 
+/** Carry choices on one row at desktop width, however many there are (4 to 6). */
+const BOX_COLS: Record<number, string> = { 4: "lg:grid-cols-4", 5: "lg:grid-cols-5", 6: "lg:grid-cols-6" };
+
 /** "Worth a look": spreads count only on lines at least this big; the list shows this many before "Show all". */
 const SPREAD_MIN = 50_000;
 const NEEDS_SHOWN = 12;
+
+/** One bidder's price on one line as the page holds it: typed text, saved on leave. */
+type Entry = { amount: string; scope: BidScope; plug: string };
+const BLANK: Entry = { amount: "", scope: "included", plug: "" };
 
 type Saver =(run: () => Promise<{ ok: boolean; error?: string }>) => Promise<boolean>;
 
@@ -157,9 +170,19 @@ export function BidSheetEditor(props: {
   const [sheet, setSheet] = useState(props.sheet);
   const [lines, setLines] = useState(props.lines);
   const [bidders, setBidders] = useState(props.bidders);
-  const [bids, setBids] = useState<Record<string, string>>(() =>
-    Object.fromEntries(props.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, String(Number(b.amount))])),
+  const [bids, setBids] = useState<Record<string, Entry>>(() =>
+    Object.fromEntries(
+      props.bids.map((b) => [
+        `${b.line_id}:${b.bidder_id}`,
+        {
+          amount: Number(b.amount) ? String(Number(b.amount)) : "",
+          scope: ((b.scope as BidScope | undefined) ?? "included"),
+          plug: b.plug == null || b.plug === "" ? "" : String(Number(b.plug)),
+        },
+      ]),
+    ),
   );
+  const entryOf = (lineId: string, bidderId: string): Entry | undefined => bids[`${lineId}:${bidderId}`];
   const [gc, setGc] = useState(props.gc);
   const [tab, setTab] = useState<"overview" | "lines" | "bidders" | "gc" | "summary">("overview");
   const [sec, setSec] = useState<Section>("C");
@@ -177,14 +200,10 @@ export function BidSheetEditor(props: {
   };
 
   // ---------------------------------------------------------------- pricing, live
-  const prices = useMemo(() => {
-    const m = new Map<string, LinePrice>();
-    for (const l of lines) {
-      const amounts = bidders.filter((b) => b.section === l.section).map((b) => num(bids[`${l.id}:${b.id}`]));
-      m.set(l.id, linePrice(l, amounts, sheet.default_carry as Carry));
-    }
-    return m;
-  }, [lines, bidders, bids, sheet.default_carry]);
+  const prices = useMemo(
+    () => priceLines(lines, bidders, (lineId, bidderId) => bids[`${lineId}:${bidderId}`], sheet.default_carry as Carry),
+    [lines, bidders, bids, sheet.default_carry],
+  );
   const r = useMemo(
     () => rollup(sheet, gc, lines.map((l) => ({ section: l.section, price: prices.get(l.id)! }))),
     [sheet, gc, lines, prices],
@@ -193,8 +212,40 @@ export function BidSheetEditor(props: {
 
   const patchLine = (id: string, p: Partial<BidSheetLine>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...p } : l)));
   const lineField = (l: BidSheetLine, field: "qty" | "install" | "material" | "epc_material_amount" | "carry" | "ahc_estimate" | "notes", v: string) => {
-    patchLine(l.id, { [field]: v === "" ? null : v, ...(field === "qty" ? { qty_source: v === "" ? null : "entered" } : {}) } as Partial<BidSheetLine>);
+    patchLine(l.id, {
+      [field]: v === "" ? null : v,
+      ...(field === "qty" ? { qty_source: v === "" ? null : "entered" } : {}),
+      // A basis picked on the line replaces a bidder picked on the line.
+      ...(field === "carry" && v ? { carry_bidder_id: null } : {}),
+    } as Partial<BidSheetLine>);
     void save(() => updateLine(opp, l.id, field, v));
+  };
+
+  // ---------------------------------------------------------------- leveling
+  const putEntry = (l: BidSheetLine, b: BidSheetBidder, patch: Partial<Entry>, persist = true) => {
+    const k = `${l.id}:${b.id}`;
+    const next = { ...(bids[k] ?? BLANK), ...patch };
+    setBids((m) => ({ ...m, [k]: next }));
+    if (persist) void save(() => setBidEntry(opp, l.id, b.id, next));
+  };
+  /** The bidder a section is carried on, if any. */
+  const sectionPick = (section: string) => bidders.find((b) => b.section === section && b.carried);
+  const pickSection = async (section: string, b: BidSheetBidder | null) => {
+    const before = bidders;
+    setBidders((bs) => bs.map((x) => (x.section === section ? { ...x, carried: !!b && x.id === b.id } : x)));
+    if (!(await save(() => carryBidder(opp, sheet.id, section, b?.id ?? null)))) setBidders(before);
+  };
+  const pickLine = async (l: BidSheetLine, b: BidSheetBidder | null) => {
+    const before = { carry: l.carry, carry_bidder_id: l.carry_bidder_id ?? null };
+    patchLine(l.id, b ? { carry_bidder_id: b.id, carry: null } : { carry_bidder_id: null });
+    if (!(await save(() => carryLineBidder(opp, l.id, b?.id ?? null)))) patchLine(l.id, before);
+  };
+  /** Who this line is carried on, and why: its own pick, its section's, or none (a basis). */
+  const carriedOn = (l: BidSheetLine): { b: BidSheetBidder; from: "line" | "section" } | null => {
+    const own = l.carry_bidder_id ? bidders.find((b) => b.id === l.carry_bidder_id) : undefined;
+    if (own) return { b: own, from: "line" };
+    const sec = !l.carry ? sectionPick(l.section) : undefined;
+    return sec ? { b: sec, from: "section" } : null;
   };
   const sheetField = (field: keyof BidSheet, v: string) => {
     setSheet((s) => ({ ...s, [field]: v }));
@@ -210,13 +261,21 @@ export function BidSheetEditor(props: {
   const [showBidders, setShowBidders] = useState(false);
   const [allNeeds, setAllNeeds] = useState(false);
   const [newBidder, setNewBidder] = useState("");
+  const [openBidder, setOpenBidder] = useState<string | null>(null);
 
-  /** Every bidder on the line's section with the price they gave (blank if none). */
+  /**
+   * Every bidder on the line's section: amount is their leveled price (their bid, $0 when
+   * it is in another line, the plug when excluded), quoted is what they actually bid.
+   */
   const lineBids = (l: BidSheetLine) =>
     bidders
       .filter((b) => b.section === l.section)
-      .map((b) => ({ b, label: bidderLabel(b.name), amount: num(bids[`${l.id}:${b.id}`]) }));
-  const liveCount = (l: BidSheetLine) => lineBids(l).filter((x) => x.amount > 0 && !x.label.reference).length;
+      .map((b) => {
+        const e = entryOf(l.id, b.id);
+        const scope = e?.scope ?? "included";
+        return { b, e, scope, label: bidderLabel(b.name), amount: leveledAmount(e) ?? 0, quoted: scope === "included" ? num(e?.amount) : 0 };
+      });
+  const liveCount = (l: BidSheetLine) => lineBids(l).filter((x) => x.quoted > 0 && !x.label.reference).length;
   const inScope = (l: BidSheetLine) => prices.get(l.id)!.status !== "excluded";
 
   const COVER: Record<Coverage, { label: string; chip: string; edge: string; dot: string }> = {
@@ -237,11 +296,11 @@ export function BidSheetEditor(props: {
     const p = prices.get(l.id)!;
     if (p.status === "excluded") return [];
     const f: string[] = [];
-    const lb = lineBids(l).filter((x) => x.amount > 0);
+    const lb = lineBids(l).filter((x) => x.quoted > 0);
     const live = lb.filter((x) => !x.label.reference).length;
-    if (p.status === "missing") f.push("No price yet");
+    if (p.status === "missing") f.push(p.basis.replace(/ \+ EPC material$/, ""));
     if (l.required === "review") f.push("Marked Review");
-    if (lb.length && !live && (l.carry ?? sheet.default_carry) !== "ahc") f.push("Priced from a past bid only, no live bid");
+    if (lb.length && !live && !carriedOn(l) && (l.carry ?? sheet.default_carry) !== "ahc") f.push("Priced from a past bid only, no live bid");
     if (live === 1 && (p.amount ?? 0) >= 100000) f.push(`Only one live bid on a ${fmt$(p.amount ?? 0)} line`);
     // A wide spread only matters on a line big enough to move the price.
     if (!isSubOverhead(l.code) && (p.amount ?? 0) >= SPREAD_MIN && p.bidCount >= 2 && p.low && p.high && p.high / p.low >= 2) f.push(`Bids ${(p.high / p.low).toFixed(1)}x apart (${fmt$(p.low)} to ${fmt$(p.high)})`);
@@ -287,7 +346,7 @@ export function BidSheetEditor(props: {
             const ls = lines.filter((l) => l.section === s.code);
             const priced = ls.filter(inScope);
             const live = new Set<string>();
-            for (const l of priced) for (const x of lineBids(l)) if (x.amount > 0 && !x.label.reference) live.add(x.label.who);
+            for (const l of priced) for (const x of lineBids(l)) if (x.quoted > 0 && !x.label.reference) live.add(x.label.who);
             const sub =
               s.code === "A"
                 ? `Built from the schedule: ${show(sheet.precon_weeks) || 0} wk precon, ${show(sheet.construction_weeks) || 0} wk on site, ${show(sheet.closeout_weeks) || 0} wk closeout`
@@ -401,37 +460,202 @@ export function BidSheetEditor(props: {
   const ns = secLines.filter((l) => !inScope(l));
   const nsOpen = showNs || ns.some((l) => l.id === open);
 
+  // ---------------------------------------------------------------- leveling table
+  const levelIds = secLines.filter((l) => !["excluded", "self_pending"].includes(prices.get(l.id)!.status)).map((l) => l.id);
+  const levelRows = secBidders
+    .map((b) => ({ b, label: bidderLabel(b.name), lv: levelBidder(levelIds, (id) => entryOf(id, b.id)) }))
+    .filter((x) => x.lv.covered > 0 || x.b.carried)
+    .sort((a, b) => Number(a.label.reference) - Number(b.label.reference) || a.lv.gaps - b.lv.gaps || a.lv.total - b.lv.total);
+  const mixedLow = levelIds.reduce((t, id) => t + (prices.get(id)!.low ?? 0), 0);
+  const secCarried = sectionPick(sec);
+  const secHoles = secCarried ? levelIds.filter((id) => prices.get(id)!.status === "missing").length : 0;
+  const unit = sec === "D" ? "vendor" : "sub";
+  const levelTable = secBidders.length > 0 && (
+    <div className="mx-4 mb-4 rounded-lg border">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 px-3 pb-1 pt-3">
+        <h3 className="text-sm font-semibold">Level the {unit}s</h3>
+        <span className="text-xs text-muted-foreground">
+          {secCarried ? `Section carried on ${bidderLabel(secCarried.name).who}` : "No single " + unit + " carried: each line takes its carry basis"}
+        </span>
+      </div>
+      <p className="px-3 pb-2 text-xs text-muted-foreground">
+        Each {unit}&apos;s price over the {levelIds.length} lines in scope, with what they excluded plugged at our number. Carry one to price the whole section on what you would actually sign.
+        {sec === "D" ? " Vendors usually quote one item each, so carry them line by line instead." : ""}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50">
+            <tr>
+              <th className={th}>{sec === "D" ? "Vendor" : "Sub"}</th>
+              <th className={cn(th, "text-right")}>Covers</th>
+              <th className={cn(th, "text-right")}>Quoted</th>
+              <th className={cn(th, "text-right")}>Our plugs</th>
+              <th className={cn(th, "text-right")}>Leveled total</th>
+              <th className={th} />
+            </tr>
+          </thead>
+          <tbody>
+            {levelRows.map(({ b, label, lv }) => {
+              const partial = lv.covered < lv.lines / 2;
+              const isOpen = openBidder === b.id;
+              return (
+                <Fragment key={b.id}>
+                  <tr className={cn("border-t", b.carried && "bg-blue-50/60 dark:bg-blue-950/30")}>
+                    <td className="px-2 py-2">
+                      <span className="font-medium">{label.who}</span>
+                      {label.reference && <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-semibold uppercase">Past bid</span>}
+                      {b.carried && <span className="ml-1.5 rounded bg-foreground px-1 py-0.5 text-[10px] font-semibold uppercase text-background">Carried</span>}
+                      <span className="block text-xs text-muted-foreground">
+                        {[label.detail, BIDDER_STATUS[b.status] ?? b.status].filter(Boolean).join(" - ")}
+                        {b.proposal_url && (
+                          <>
+                            {" - "}
+                            <a href={b.proposal_url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline dark:text-blue-300">
+                              Proposal
+                            </a>
+                          </>
+                        )}
+                      </span>
+                      {b.exclusions && <span className="block max-w-md truncate text-xs text-amber-800 dark:text-amber-300" title={b.exclusions}>Excludes: {b.exclusions}</span>}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">
+                      {lv.covered} of {lv.lines}
+                      {lv.gaps > 0 && <span className="block text-xs text-amber-800 dark:text-amber-300">{lv.gaps} with no price</span>}
+                    </td>
+                    <td className="px-2 py-2 text-right tabular-nums">{fmt$(lv.quoted)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums">{lv.plugs ? fmt$(lv.plugs) : "-"}</td>
+                    <td className="px-2 py-2 text-right font-semibold tabular-nums">
+                      {fmt$(lv.total)}
+                      {partial && <span className="block text-xs font-normal text-muted-foreground">Partial scope</span>}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right">
+                      <button type="button" className="mr-3 text-xs text-muted-foreground hover:text-foreground hover:underline" aria-expanded={isOpen} onClick={() => setOpenBidder(isOpen ? null : b.id)}>
+                        {isOpen ? "Close" : "Exclusions"}
+                      </button>
+                      {b.carried ? (
+                        <Button type="button" size="sm" variant="outline" className="h-7" onClick={() => void pickSection(sec, null)}>
+                          Stop carrying
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7"
+                          title={partial ? `${label.who} priced ${lv.covered} of ${lv.lines} lines. Carry them on their own lines instead, from each line.` : undefined}
+                          variant={partial ? "outline" : "default"}
+                          onClick={() => void pickSection(sec, b)}
+                        >
+                          Carry
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                  {isOpen && (
+                    <tr className="border-t bg-muted/30">
+                      <td colSpan={6} className="px-3 py-3">
+                        <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                          <label className="grid gap-1 text-xs font-semibold text-muted-foreground">
+                            Exclusions and qualifications, as their proposal states them
+                            <NoteBox
+                              label={`${label.who} exclusions`}
+                              placeholder="Paste their exclusions and qualifications"
+                              value={b.exclusions ?? ""}
+                              onSave={(v) => {
+                                setBidders((bs) => bs.map((x) => (x.id === b.id ? { ...x, exclusions: v.trim() || null } : x)));
+                                void save(() => updateBidder(opp, b.id, "exclusions", v));
+                              }}
+                            />
+                          </label>
+                          <label className="grid content-start gap-1 text-xs font-semibold text-muted-foreground">
+                            Link to their proposal (Drive)
+                            <Cell
+                              label={`${label.who} proposal link`}
+                              align="left"
+                              className="w-full"
+                              placeholder="https://drive.google.com/..."
+                              value={b.proposal_url ?? ""}
+                              onSave={async (v) => {
+                                if (await save(() => updateBidder(opp, b.id, "proposal_url", v))) setBidders((bs) => bs.map((x) => (x.id === b.id ? { ...x, proposal_url: v.trim() || null } : x)));
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+            <tr className="border-t bg-muted/40 text-muted-foreground">
+              <td className="px-2 py-2" colSpan={4}>
+                Lowest leveled price on every line, mixed {unit}s. A floor to compare against, not a price anyone signs.
+              </td>
+              <td className="px-2 py-2 text-right tabular-nums">{fmt$(mixedLow)}</td>
+              <td />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {secHoles > 0 && (
+        <p className="border-t px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          {secHoles} line{secHoles === 1 ? "" : "s"} in this section {secHoles === 1 ? "has" : "have"} no price from {bidderLabel(secCarried!.name).who}. Open {secHoles === 1 ? "it" : "them"} below to enter their price, plug what they excluded, or carry another {unit} on that line.
+        </p>
+      )}
+    </div>
+  );
+
   function carryBoxes(l: BidSheetLine, p: LinePrice) {
     const current = (l.carry as Carry | null) ?? (sheet.default_carry as Carry);
     const value: Record<Carry, number | null> = { low: p.low, avg: p.avg, high: p.high, ahc: l.ahc_estimate == null || l.ahc_estimate === "" ? null : Number(l.ahc_estimate) };
+    const on = carriedOn(l);
+    const secPick = sectionPick(l.section);
+    const box = (key: string, title: string, amount: number | null, isOn: boolean, onClick: () => void, disabled = false) => (
+      <button
+        key={key}
+        type="button"
+        aria-pressed={isOn}
+        disabled={disabled}
+        onClick={onClick}
+        className={cn(
+          "rounded-lg border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          isOn ? "border-foreground bg-foreground text-background" : disabled ? "cursor-not-allowed border-dashed text-muted-foreground opacity-60" : "bg-background hover:bg-accent",
+        )}
+      >
+        <span className="block text-xs opacity-80">{title}</span>
+        <span className="block text-base font-bold tabular-nums">{amount == null ? (isOn ? "No price" : "n/a") : fmt$(amount)}</span>
+      </button>
+    );
+    const leveledFor = (b: BidSheetBidder) => leveledAmount(entryOf(l.id, b.id));
     return (
       <div className="space-y-2">
         <div className="text-sm font-semibold">Which price goes in our bid</div>
-        <div role="group" aria-label={`${l.code} carry`} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {(Object.keys(CARRY_LABEL) as Carry[]).map((c) => {
-            const on = current === c;
-            const off = value[c] == null;
-            return (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={on}
-                disabled={off}
-                onClick={() => lineField(l, "carry", c === sheet.default_carry ? "" : c)}
-                className={cn(
-                  "rounded-lg border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  on ? "border-foreground bg-foreground text-background" : off ? "cursor-not-allowed border-dashed text-muted-foreground opacity-60" : "bg-background hover:bg-accent",
-                )}
-              >
-                <span className="block text-xs opacity-80">
-                  {CARRY_LABEL[c]}
-                  {on ? " (carried)" : c === sheet.default_carry ? " (sheet default)" : ""}
-                </span>
-                <span className="block text-base font-bold tabular-nums">{off ? "n/a" : fmt$(value[c]!)}</span>
-              </button>
-            );
-          })}
+        <div role="group" aria-label={`${l.code} carry`} className={cn("grid grid-cols-2 gap-2 sm:grid-cols-3", BOX_COLS[4 + (on?.from === "line" ? 1 : 0) + (secPick ? 1 : 0)])}>
+          {on?.from === "line" && box("line", `${bidderLabel(on.b.name).who}, picked on this line (carried)`, leveledFor(on.b), true, () => void pickLine(l, null))}
+          {secPick &&
+            box(
+              "section",
+              `${bidderLabel(secPick.name).who}, the section's sub${on?.from === "section" ? " (carried)" : ""}`,
+              leveledFor(secPick),
+              on?.from === "section",
+              () => {
+                if (on?.from === "line") void pickLine(l, null);
+                if (l.carry) lineField(l, "carry", "");
+              },
+            )}
+          {(Object.keys(CARRY_LABEL) as Carry[]).map((c) =>
+            box(
+              c,
+              `${CARRY_LABEL[c]}${!on && current === c ? " (carried)" : !secPick && c === sheet.default_carry ? " (sheet default)" : ""}`,
+              value[c],
+              !on && current === c,
+              // With a section sub, the sheet default has to be written out, or the line
+              // would fall back to following the sub.
+              () => lineField(l, "carry", !secPick && c === sheet.default_carry ? "" : c),
+              value[c] == null,
+            ),
+          )}
         </div>
+        {on?.from === "line" && <p className="text-xs text-muted-foreground">Click it to go back to {secPick ? `the section's sub, ${bidderLabel(secPick.name).who}` : "the carry basis"}.</p>}
         {l.material === "epc" && l.section !== "D" && <p className="text-xs text-muted-foreground">Plus AHC-bought material of {fmt$(num(l.epc_material_amount))}, already in the carried price.</p>}
       </div>
     );
@@ -443,6 +667,7 @@ export function BidSheetEditor(props: {
     const lb = lineBids(l);
     const current = (l.carry as Carry | null) ?? (sheet.default_carry as Carry);
     const priced = lb.filter((x) => x.amount > 0);
+    const carriedHere = carriedOn(l);
     return (
       <div className="space-y-5 pb-5 pl-4 pr-4 pt-1 sm:pl-[94px]">
         {p.status !== "excluded" && p.status !== "self_pending" && carryBoxes(l, p)}
@@ -450,46 +675,97 @@ export function BidSheetEditor(props: {
         <div className="space-y-2">
           <div className="text-sm font-semibold">{isD ? "Vendor quotes" : "Bids"}{secBidders.length ? "" : `: no ${isD ? "vendors" : "bidders"} on this section yet`}</div>
           {lb.length > 0 && (
-            <div className="max-w-2xl overflow-x-auto rounded-lg border">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th className={th}>{isD ? "Vendor" : "Bidder"}</th>
-                    <th className={th}>Bid date</th>
-                    <th className={cn(th, "text-right")}>Price</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...lb]
-                    .sort((a, b) => (a.amount || Infinity) - (b.amount || Infinity))
-                    .map(({ b, label, amount }) => {
-                      const carried = amount > 0 && ((current === "low" && amount === p.low) || (current === "high" && amount === p.high) || (priced.length === 1 && current !== "ahc"));
-                      const low = !carried && priced.length > 1 && amount > 0 && amount === p.low;
-                      return (
-                        <tr key={b.id} className="border-t">
-                          <td className="px-2 py-1.5">
-                            <span className="font-medium">{label.who}</span>
-                            {label.reference && <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-semibold uppercase">Past bid</span>}
-                            {carried && <span className="ml-1.5 rounded bg-foreground px-1 py-0.5 text-[10px] font-semibold uppercase text-background">Carried</span>}
-                            {low && <span className="ml-1.5 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-semibold uppercase text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Low</span>}
-                          </td>
-                          <td className="px-2 py-1.5 text-xs text-muted-foreground">{label.detail || "-"}</td>
-                          <td className="px-2 py-1.5 text-right">
-                            <Cell
-                              label={`${b.name} price for ${l.code}`}
-                              className={cn("w-32", carried && "font-semibold")}
-                              placeholder="No bid"
-                              value={bids[`${l.id}:${b.id}`] ?? ""}
-                              onLive={(v) => setBids((m) => ({ ...m, [`${l.id}:${b.id}`]: v.replace(/[$,\s]/g, "") }))}
-                              onSave={(v) => void save(() => setBid(opp, l.id, b.id, v))}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <p className="text-xs text-muted-foreground">
+                Say what each price covers. Excluded: they left it out, so enter what it would cost us (the plug). In another line: they carry it inside another line&apos;s price.
+              </p>
+              <div className="max-w-4xl overflow-x-auto rounded-lg border">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/50">
+                    <tr>
+                      <th className={th}>{isD ? "Vendor" : "Bidder"}</th>
+                      <th className={th}>Bid date</th>
+                      <th className={th}>Covers</th>
+                      <th className={cn(th, "text-right")}>Price</th>
+                      <th className={cn(th, "text-right")}>Leveled</th>
+                      <th className={th} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...lb]
+                      .sort((a, b) => (a.amount || Infinity) - (b.amount || Infinity))
+                      .map(({ b, e, scope, label, amount }) => {
+                        const k = `${l.id}:${b.id}`;
+                        const carried = carriedHere
+                          ? carriedHere.b.id === b.id
+                          : amount > 0 && ((current === "low" && amount === p.low) || (current === "high" && amount === p.high) || (priced.length === 1 && current !== "ahc"));
+                        const low = !carried && priced.length > 1 && amount > 0 && amount === p.low;
+                        const hole = leveledAmount(e) == null;
+                        return (
+                          <tr key={b.id} className="border-t align-top">
+                            <td className="px-2 py-1.5">
+                              <span className="font-medium">{label.who}</span>
+                              {label.reference && <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-semibold uppercase">Past bid</span>}
+                              {carried && <span className="ml-1.5 rounded bg-foreground px-1 py-0.5 text-[10px] font-semibold uppercase text-background">Carried</span>}
+                              {low && <span className="ml-1.5 rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-semibold uppercase text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Low</span>}
+                            </td>
+                            <td className="px-2 py-1.5 text-xs text-muted-foreground">{label.detail || "-"}</td>
+                            <td className="px-2 py-1.5">
+                              <select
+                                aria-label={`What ${label.who}'s price covers on ${l.code}`}
+                                className={cn(inputCls, "h-8 text-xs", scope !== "included" && "border-amber-400 dark:border-amber-600")}
+                                value={scope}
+                                onChange={(ev) => putEntry(l, b, { scope: ev.target.value as BidScope })}
+                              >
+                                {(Object.keys(BID_SCOPE_LABEL) as BidScope[]).map((sc) => (
+                                  <option key={sc} value={sc}>{BID_SCOPE_LABEL[sc]}</option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-2 py-1.5 text-right">
+                              {scope === "included" ? (
+                                <Cell
+                                  label={`${b.name} price for ${l.code}`}
+                                  className={cn("w-32", carried && "font-semibold")}
+                                  placeholder="No bid"
+                                  value={bids[k]?.amount ?? ""}
+                                  onLive={(v) => putEntry(l, b, { amount: v.replace(/[$,\s]/g, "") }, false)}
+                                  onSave={(v) => putEntry(l, b, { amount: v.replace(/[$,\s]/g, "") })}
+                                />
+                              ) : scope === "excluded" ? (
+                                <Cell
+                                  label={`Plug for ${b.name} on ${l.code}`}
+                                  className="w-32 border-amber-400 dark:border-amber-600"
+                                  placeholder="Our plug $"
+                                  value={bids[k]?.plug ?? ""}
+                                  onLive={(v) => putEntry(l, b, { plug: v.replace(/[$,\s]/g, "") }, false)}
+                                  onSave={(v) => putEntry(l, b, { plug: v.replace(/[$,\s]/g, "") })}
+                                />
+                              ) : (
+                                <span className="inline-block py-1.5 text-xs text-muted-foreground">In their other lines</span>
+                              )}
+                            </td>
+                            <td className={cn("px-2 py-1.5 text-right tabular-nums", hole && "text-amber-800 dark:text-amber-300")}>
+                              {hole ? (scope === "excluded" ? "Needs a plug" : "No price") : fmt$(leveledAmount(e)!)}
+                            </td>
+                            <td className="px-2 py-1.5 text-right">
+                              {carriedHere?.from === "line" && carriedHere.b.id === b.id ? (
+                                <button type="button" className="whitespace-nowrap text-xs text-blue-700 hover:underline dark:text-blue-300" onClick={() => void pickLine(l, null)}>
+                                  Stop carrying
+                                </button>
+                              ) : (
+                                <button type="button" className="whitespace-nowrap text-xs text-blue-700 hover:underline dark:text-blue-300" onClick={() => void pickLine(l, b)}>
+                                  Carry on this line
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
 
@@ -559,9 +835,14 @@ export function BidSheetEditor(props: {
     const p = prices.get(l.id)!;
     const isOpen = open === l.id;
     const excluded = p.status === "excluded";
-    const lb = lineBids(l).filter((x) => x.amount > 0);
+    // Bids actually quoted on this line. A plug is our number and "in another line" is $0
+    // here; neither is a bid, so neither counts toward coverage.
+    const lb = lineBids(l).filter((x) => x.quoted > 0);
     const live = lb.filter((x) => !x.label.reference);
     const cov = COVER[coverage(live.length)];
+    const scopeNotes = lineBids(l)
+      .filter((x) => x.e && x.scope !== "included")
+      .map((x) => `${x.label.who} ${x.scope === "excluded" ? "excludes it" : "has it in another line"}`);
     const current = (l.carry as Carry | null) ?? (sheet.default_carry as Carry);
     const summary = excluded
       ? p.basis
@@ -571,8 +852,15 @@ export function BidSheetEditor(props: {
           ? `Priced from a past bid (${lb[0].label.who.replace(/^Past bids: /, "")})`
           : lb.length === 1
             ? `Bid by ${lb[0].label.who}`
-            : `${lb.length} bids, ${fmt$(p.low!)} to ${fmt$(p.high!)}${live.length < lb.length ? " (includes a past bid)" : ""}`;
-    const how = p.status === "priced" ? (!lb.length || current === "ahc" ? "AHC estimate" : lb.length === 1 ? "The only bid" : CARRY_LABEL[current]) + (l.material === "epc" && l.section !== "D" ? " + material" : "") : "";
+            : `${lb.length} bids, ${fmt$(Math.min(...lb.map((x) => x.quoted)))} to ${fmt$(Math.max(...lb.map((x) => x.quoted)))}${live.length < lb.length ? " (includes a past bid)" : ""}`;
+    const summaryText = excluded || !scopeNotes.length ? summary : `${summary}. ${scopeNotes.join(", ")}`;
+    const carriedHere = carriedOn(l);
+    const how =
+      p.status !== "priced"
+        ? ""
+        : carriedHere
+          ? `${carriedHere.from === "line" ? "Picked: " : ""}${p.basis.replace(/ \+ EPC material$/, "")}${l.material === "epc" && l.section !== "D" ? " + material" : ""}`
+          : (!lb.length || current === "ahc" ? "AHC estimate" : lb.length === 1 ? "The only bid" : CARRY_LABEL[current]) + (l.material === "epc" && l.section !== "D" ? " + material" : "");
     return (
       <div key={l.id} id={`line-${l.id}`} className={cn("border-b", !excluded && cov.edge, isOpen && "bg-blue-50/50 dark:bg-blue-950/20")}>
         <button
@@ -588,11 +876,11 @@ export function BidSheetEditor(props: {
               {!excluded && <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", cov.chip)}>{cov.label}</span>}
               {l.required === "review" && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-950 dark:text-amber-200">Review</span>}
             </span>
-            <span className="block text-sm text-muted-foreground">{summary}</span>
+            <span className="block text-sm text-muted-foreground">{summaryText}</span>
           </span>
           <span className="text-right">
             {p.status === "missing" ? (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">No price yet</span>
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">{carriedHere ? p.basis.replace(/ \+ EPC material$/, "") : "No price yet"}</span>
             ) : p.status === "self_pending" ? (
               <span className="text-xs text-muted-foreground">Phase 2</span>
             ) : excluded ? (
@@ -736,6 +1024,7 @@ export function BidSheetEditor(props: {
           </div>
         </div>
         {showBidders && <div className="px-4 pb-3">{biddersAdmin}</div>}
+        {levelTable}
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
           <div role="group" aria-label="Show lines" className="flex flex-wrap gap-1.5">
@@ -805,16 +1094,16 @@ export function BidSheetEditor(props: {
     const m = new Map<string, { who: string; reference: boolean; details: Set<string>; sections: Set<string>; lines: number; lows: number; total: number; statuses: Set<string> }>();
     for (const l of lines) {
       if (!inScope(l)) continue;
-      const lb = lineBids(l).filter((x) => x.amount > 0);
-      const low = lb.length > 1 ? Math.min(...lb.map((x) => x.amount)) : null;
+      const lb = lineBids(l).filter((x) => x.quoted > 0);
+      const low = lb.length > 1 ? Math.min(...lb.map((x) => x.quoted)) : null;
       for (const x of lb) {
         const c = m.get(x.label.who) ?? { who: x.label.who, reference: x.label.reference, details: new Set<string>(), sections: new Set<string>(), lines: 0, lows: 0, total: 0, statuses: new Set<string>() };
         if (x.label.detail) c.details.add(x.label.detail);
         c.sections.add(l.section);
         c.statuses.add(BIDDER_STATUS[x.b.status] ?? x.b.status);
         c.lines++;
-        c.total += x.amount;
-        if (low != null && x.amount === low) c.lows++;
+        c.total += x.quoted;
+        if (low != null && x.quoted === low) c.lows++;
         m.set(x.label.who, c);
       }
     }
@@ -1128,7 +1417,7 @@ export function BidSheetEditor(props: {
 }
 
 /** A multi-line note that keeps its own text while typing and saves when you leave it. */
-function NoteBox({ value, onSave, label }: { value: string; onSave: (v: string) => void; label: string }) {
+function NoteBox({ value, onSave, label, placeholder }: { value: string; onSave: (v: string) => void; label: string; placeholder?: string }) {
   const [v, setV] = useState(value);
   const focused = useRef(false);
   const atFocus = useRef(value);
@@ -1139,7 +1428,7 @@ function NoteBox({ value, onSave, label }: { value: string; onSave: (v: string) 
       rows={Math.min(8, Math.max(2, Math.ceil(v.length / 110)))}
       className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm font-normal leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       value={v}
-      placeholder="Anything worth remembering about this line"
+      placeholder={placeholder ?? "Anything worth remembering about this line"}
       onFocus={() => {
         focused.current = true;
         atFocus.current = v;

@@ -54,6 +54,8 @@ export type BidSheetLine = {
   /** 0100: yes / review / no (template "Required?"). */
   required: string;
   notes: string | null;
+  /** 0105: this line carries one bidder, whatever its section carries. */
+  carry_bidder_id?: string | null;
   updated_at: string;
 };
 
@@ -69,6 +71,10 @@ export type BidSheetBidder = {
   contact: string | null;
   email: string | null;
   notes: string | null;
+  // 0105. Optional: a sheet read before the migration has none of them.
+  carried?: boolean;
+  exclusions?: string | null;
+  proposal_url?: string | null;
   created_at: string;
 };
 
@@ -78,6 +84,9 @@ export type BidSheetBid = {
   line_id: string;
   bidder_id: string;
   amount: number | string;
+  /** 0105: included / excluded / elsewhere. Missing before the migration = included. */
+  scope?: string;
+  plug?: number | string | null;
   updated_at: string;
 };
 
