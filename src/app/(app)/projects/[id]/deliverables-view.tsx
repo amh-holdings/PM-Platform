@@ -1620,30 +1620,43 @@ function UploadSlot({ label, file, onFile }: { label: string; file: File | null;
     setBad(null);
     onFile(f);
   };
+  // It read as a line of text and nobody saw it was the upload. A dashed
+  // drop box with a real button looks like what it is.
   return (
     <label
       onDragOver={(e) => { e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files?.[0]); }}
       className={cn(
-        "flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-background px-3 py-2 text-xs",
-        over && "border-foreground ring-1 ring-foreground",
-        file && "border-emerald-400 bg-emerald-50",
+        "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-5 text-center text-sm transition-colors",
+        file
+          ? "border-emerald-500 bg-emerald-50"
+          : over
+            ? "border-foreground bg-muted"
+            : "border-foreground/30 bg-background hover:border-foreground/60 hover:bg-muted/40",
       )}
     >
       <input type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => take(e.target.files?.[0])} />
-      <code className="break-all font-medium">{label}</code>
       {file ? (
-        <span className="text-emerald-800">
-          {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB){" "}
-          <button type="button" className="ml-1 underline" onClick={(e) => { e.preventDefault(); onFile(null); }}>
-            remove
-          </button>
-        </span>
+        <>
+          <span className="font-medium text-emerald-800">&#10003; {file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)</span>
+          <span className="text-xs text-muted-foreground">
+            Files as <code>{label}</code>{" "}
+            <button type="button" className="ml-1 underline" onClick={(e) => { e.preventDefault(); onFile(null); }}>
+              remove
+            </button>
+          </span>
+        </>
       ) : (
-        <span className="text-muted-foreground">Drop the PDF here, or click to choose it</span>
+        <>
+          <span className="rounded-md bg-foreground px-4 py-1.5 text-sm font-medium text-background">Choose PDF</span>
+          <span className="text-xs text-muted-foreground">or drag the PDF here</span>
+          <span className="text-xs text-muted-foreground">
+            for <code>{label}</code>
+          </span>
+        </>
       )}
-      {bad && <span className="text-destructive">{bad}</span>}
+      {bad && <span className="text-xs text-destructive">{bad}</span>}
     </label>
   );
 }
