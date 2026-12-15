@@ -236,9 +236,9 @@ export async function buildProjection(
     await Promise.all([
       supabase
         .from("projects")
-        .select(
-          "owner_payment_terms_days, retainage_pct_default, retainage_release_event, cod_date, guaranteed_substantial_completion_date",
-        )
+        // "*" because sub_pay_when_paid does not exist until 0105 runs, and a
+        // named select on a missing column errors the whole projection.
+        .select("*")
         .eq("id", projectId)
         .maybeSingle(),
       supabase
@@ -424,7 +424,11 @@ export async function buildProjection(
   for (const a of costPlan.adjustments) {
     const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
     const how =
-      a.timing === "stored"
+      a.timing === "schedule"
+        ? "spread over what is left of its linked schedule tasks"
+        : a.timing === "schedule_lump"
+          ? "in one month, when its linked task starts"
+          : a.timing === "stored"
         ? "same months as the stored plan"
         : a.timing === "linked_tasks"
           ? "spread over its linked schedule tasks (no stored plan)"
@@ -1185,12 +1189,18 @@ export async function buildProjection(
       // after it, because Net 30 applies to the retainage invoice like any
       // other - which is what makes the tail of the job a real squeeze: you
       // let go of sub retainage before the owner's reaches you.
+      //
+      // Unless the subcontracts are pay-when-paid (0105, Sussex 2026-12-15):
+      // then sub retainage goes out when the owner's comes in, not before.
       const ownerMonth = ownerReleaseMonth(releaseMonth, ownerTermsDays);
+      const payWhenPaid =
+        (projectRes.data as { sub_pay_when_paid?: boolean | null } | null)?.sub_pay_when_paid === true;
+      const subReleaseMonth = payWhenPaid ? ownerMonth : releaseMonth;
       get(ownerMonth).cashIn += totalOwnerRetainage;
       for (const [t, amt] of Array.from(ownerRetByTrade.entries())) tally.add(t, ownerMonth, "cashIn", amt);
-      for (const [t, amt] of Array.from(subRetByTrade.entries())) tally.add(t, releaseMonth, "cashOut", amt);
+      for (const [t, amt] of Array.from(subRetByTrade.entries())) tally.add(t, subReleaseMonth, "cashOut", amt);
 
-      const subBucket = get(releaseMonth);
+      const subBucket = get(subReleaseMonth);
       subBucket.subCashOut += totalSubRetainage;
       // The release is money moving, so it belongs in the actual/forecast split
       // as well. Leaving it out made the Cash Out timeline read $86,490 against
@@ -1201,7 +1211,11 @@ export async function buildProjection(
         notes.push({
           kind: "retainage_release_from_event",
           ref: `${Math.round(totalOwnerRetainage).toLocaleString()} owner / ${Math.round(totalSubRetainage).toLocaleString()} sub`,
-          message: describeRelease(at, ownerTermsDays),
+          message:
+            describeRelease(at, ownerTermsDays) +
+            (payWhenPaid && subReleaseMonth !== releaseMonth
+              ? ` Subs are pay-when-paid, so their retainage goes out ${subReleaseMonth.slice(0, 7)}, with the owner's.`
+              : ""),
         });
       } else {
         warnings.push({

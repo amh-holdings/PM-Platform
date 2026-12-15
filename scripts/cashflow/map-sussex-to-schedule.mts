@@ -1,5 +1,11 @@
 // Put Sussex's cost and billing on the schedule, 2026-10-08.
 //
+// 2026-12-15: the app now times cost from each code's linked tasks on every
+// page load (src/lib/cost-forecast-plan.ts), so cost no longer needs this
+// re-run when the schedule moves - only the links matter. Amounts come from
+// Estimated cost. 200-1050 is the switchgear (delivery 3.5.3) and 800-1160 is
+// a fixed date, to match sussex-2026-12-15-cost-timing.mts.
+//
 // Procurement placements are Phil's (2026-10-08): switchgear PO and module
 // delivery at the start of Electrical, racking delivery and racking material
 // at the start of Mechanical - via the zero-day milestones 3.1-3.3, which are
@@ -93,7 +99,10 @@ const COST: Record<string, CostRule> = {
   "200-1030": { tasks: ["3.4.3"], how: "lump_end" },
   // Cable is bought by the electrical sub (Phil, 2026-10-14), so it is sub
   // material at Electrical start on sub terms, not a PO of ours.
-  "200-1050": { tasks: ["4.4"], how: "lump_start" },
+  // 2026-12-15: 200-1050 is the GridPower switchboards + MV switchgear (bid
+  // sheet D-8, D-11), paid at delivery like the owner's 5.06. Cable is in the
+  // electrical sub's price.
+  "200-1050": { tasks: ["3.5.3"], how: "lump_start" },
   // EPCA - construction
   "300-1010": { tasks: ["4.2"], how: "spread" },
   "300-1020": { tasks: ["4.2"], how: "spread" },
@@ -119,7 +128,9 @@ const COST: Record<string, CostRule> = {
   // Paid in full Nov 2026 (Phil, 2026-10-14), not at EPC execution.
   "800-1150": { tasks: [], how: "fixed", fixed: [["2026-11-01", 120000]] },
   // Billed one month before mobilization (Phil, 2026-10-14), so it follows 4.1.
-  "800-1160": { tasks: ["4.1"], how: "lump_start", monthsBefore: 1 },
+  // Unlinked since 2026-12-15 so the app keeps this month rather than moving it
+  // to mobilization.
+  "800-1160": { tasks: [], how: "fixed", fixed: [["2026-12-01", 90979.3]] },
 };
 
 // [item, task it earns on, stand-in note]

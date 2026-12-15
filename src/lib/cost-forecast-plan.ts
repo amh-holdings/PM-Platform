@@ -6,18 +6,30 @@
 // moved the budget and left the cash flow exactly where it was (Sussex,
 // 2026-12-15: budget $5.08M -> $5.58M, cash flow unchanged).
 //
-// The stored plan is now read for its TIMING only. For every code:
+// The amount is Estimated cost less actuals. The months come from the LIVE
+// schedule, as billing's do (2026-12-15, second pass): the stored months were
+// the schedule of the day the script ran, and on Sussex they had drifted a
+// month or two ahead of the work - racking, DC and AC install all paid before
+// the work they pay for, and before the billing that funds them, which was
+// most of a -$745k low point that was never real. For every code:
 //
 //   actual rows   - kept exactly as recorded. Money that moved is a fact.
-//   planned rows  - rescaled so actuals + plan = Estimated cost, keeping each
-//                   month's share of the stored plan. Same months, same shape,
-//                   new total. The last month takes the rounding, so a code
-//                   ties to its estimate to the cent.
-//   no plan rows  - spread over the code's linked schedule tasks by calendar
-//                   day, the rule the mapping script uses. With no links, over
-//                   the task set most codes in the same series share (Sussex
-//                   800-1080 -> construction, like the other 800 codes). With
-//                   neither, this month, and a note says so.
+//   linked tasks  - the remaining amount is spread over the calendar days of
+//                   the code's linked tasks still ahead (this month on), the
+//                   rule the mapping script uses. A code whose stored plan is
+//                   ONE month is a lump - a bond, a delivery, a fence - and
+//                   lands in the month its first linked task starts. Work that
+//                   should have finished and has money left is overdue: this
+//                   month. Move the schedule and the cost moves with it.
+//   no links      - the stored months, rescaled so actuals + plan = Estimated
+//                   cost, each month keeping its share. This is how a fixed
+//                   schedule is kept (Sussex 800-1010 Annex A staffing, 800-1150
+//                   bond, 800-1160 insurance): leave the code unlinked.
+//   neither       - over the task set most codes in the same series share
+//                   (Sussex 800-1080 -> construction, like the other 800
+//                   codes); failing that, this month. A note says so.
+// The last month always takes the rounding, so a code ties to its estimate to
+// the cent.
 //   estimate $0   - no plan. Actuals still count.
 //   overspent     - actuals already past a non-zero estimate: the estimate is
 //                   behind the job, so the stored plan stands and a note says
@@ -72,7 +84,7 @@ export type PlanAdjustment = {
   storedPlan: number;
   actual: number;
   newPlan: number;
-  timing: "stored" | "linked_tasks" | "series_tasks" | "this_month" | "none" | "overrun";
+  timing: "schedule" | "schedule_lump" | "stored" | "linked_tasks" | "series_tasks" | "this_month" | "none" | "overrun";
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -95,13 +107,23 @@ export function spreadByWeight(amount: number, weights: Map<string, number>): Ma
   return out;
 }
 
-/** Calendar days per month across the union of the tasks' date ranges. */
-function dayWeights(wbs: string[], taskByWbs: Map<string, PlanTask>): Map<string, number> {
+/**
+ * Calendar days per month across the union of the tasks' date ranges, from
+ * `fromIso` on. What is left of a code is spent on what is left of its work,
+ * so the days already behind us carry none of it. A task wholly in the past
+ * gives nothing here; the caller treats that as overdue.
+ */
+function dayWeights(
+  wbs: string[],
+  taskByWbs: Map<string, PlanTask>,
+  fromIso?: string,
+): Map<string, number> {
   const days = new Set<number>();
+  const from = fromIso ? utc(fromIso) : Number.NEGATIVE_INFINITY;
   for (const w of wbs) {
     const t = taskByWbs.get(w);
     if (!t?.start_date || !t?.end_date) continue;
-    const a = utc(t.start_date);
+    const a = Math.max(utc(t.start_date), from);
     const b = utc(t.end_date);
     for (let x = a; x <= b; x += DAY) days.add(x);
   }
@@ -111,6 +133,13 @@ function dayWeights(wbs: string[], taskByWbs: Map<string, PlanTask>): Map<string
 }
 
 const seriesOf = (code: string) => code.split(/[-.\s]/)[0];
+
+/** Whether any of these tasks carries both dates. */
+const hasDatedTask = (wbs: string[], taskByWbs: Map<string, PlanTask>) =>
+  wbs.some((w) => {
+    const t = taskByWbs.get(w);
+    return !!t?.start_date && !!t?.end_date;
+  });
 
 export function planCostForecasts(input: {
   codes: PlanCostCode[];
@@ -223,12 +252,28 @@ export function planCostForecasts(input: {
         const v = Number(r.planned_amount ?? 0);
         if (v > 0) stored.set(r.period_month, (stored.get(r.period_month) ?? 0) + v);
       }
-      if (stored.size > 0) {
+      const links = c.linked_task_wbs_codes ?? [];
+      if (hasDatedTask(links, taskByWbs)) {
+        if (stored.size === 1) {
+          // A lump lands where its first linked task starts (or this month,
+          // if that is behind us - the projection reads a past month as now).
+          const starts = links
+            .map((w) => taskByWbs.get(w)?.start_date)
+            .filter((d): d is string => !!d)
+            .sort();
+          timing = "schedule_lump";
+          plan = new Map([[starts[0].slice(0, 7) + "-01", remaining]]);
+        } else {
+          const ahead = dayWeights(links, taskByWbs, todayIso);
+          timing = "schedule";
+          plan = ahead.size > 0 ? spreadByWeight(remaining, ahead) : new Map([[todayIso, remaining]]);
+        }
+      } else if (stored.size > 0) {
         timing = "stored";
         plan = spreadByWeight(remaining, stored);
       } else {
-        const linked = dayWeights(c.linked_task_wbs_codes ?? [], taskByWbs);
-        const series = dayWeights(seriesTasks.get(seriesOf(c.code)) ?? [], taskByWbs);
+        const linked = dayWeights(links, taskByWbs, todayIso);
+        const series = dayWeights(seriesTasks.get(seriesOf(c.code)) ?? [], taskByWbs, todayIso);
         if (linked.size > 0) {
           timing = "linked_tasks";
           plan = spreadByWeight(remaining, linked);
@@ -263,7 +308,10 @@ export function planCostForecasts(input: {
     });
 
     const newPlan = r2(Array.from(plan.values()).reduce((s, v) => s + v, 0));
-    if (Math.abs(newPlan - storedPlan) >= 1 || (timing !== "stored" && timing !== "none")) {
+    // Said out loud when the amount moved, or when the timing is a fallback
+    // someone should look at. Schedule timing is the rule, not news.
+    const fallback = timing === "linked_tasks" || timing === "series_tasks" || timing === "this_month";
+    if (Math.abs(newPlan - storedPlan) >= 1 || fallback) {
       adjustments.push({
         code: c.code,
         name: c.name ?? "",
