@@ -9,5 +9,6 @@ assert.equal(isIsoDate("2026-1-01"),false);
 for(const phase of Object.keys(PRECON_PHASES))assert.equal(isPreconPhase(phase),true);
 assert.equal(isPreconPhase("submitted"),false);
 assert.equal(isPreconPhase("toString"),false);
+assert.equal(phaseLabel("toString"),"toString");
 assert.equal(phaseLabel("bid_decision"),"Bid / no-bid review");
 console.log("Preconstruction workflow checks passed.");

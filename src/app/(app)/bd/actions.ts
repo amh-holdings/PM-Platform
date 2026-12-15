@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { bdClient, loadBdOwners, missingNextStepColumn, ownerIdForEmail, type BdClient } from "@/lib/bd-db";
 import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
+import { isIsoDate } from "@/lib/preconstruction";
 import {
   ACCOUNT_STAGES,
   ACCOUNT_TIERS,
@@ -509,7 +510,8 @@ export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Prom
   if (price === null || price === "invalid" || price < 0) return { error: "Enter the bid price." };
   const margin = num(fd, "margin_pct");
   if (margin === "invalid") return { error: "Margin must be a percent." };
-  const submittedOn = str(fd, "submitted_on") ?? todayIso();
+  const submittedOn = str(fd, "submitted_on");
+  if (!submittedOn || !isIsoDate(submittedOn) || submittedOn > todayIso()) return { error: "Enter the actual submission date, no later than today." };
   const revision = oneOf(fd, "revision_type", REVISION_TYPES) ?? "final";
   const decision = str(fd, "expected_decision_date");
   if (revision !== "indicative" && !decision) {
@@ -522,7 +524,8 @@ export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Prom
     .select("company_id, stage")
     .eq("id", oppId)
     .single();
-  if (oppError) return { error: oppError.message };
+  if (oppError || !opp) return { error: oppError?.message ?? "Opportunity not found." };
+  if (!isOpenStage(opp.stage)) return { error: "Reopen the opportunity before recording a new submission." };
 
   const me = await userId();
   const { error } = await db.from("bd_bids").insert({

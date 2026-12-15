@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 
-import { EQUIPMENT_BASES, REVISION_TYPES, todayIso } from "@/lib/bd";
+import { EQUIPMENT_BASES, REVISION_TYPES, todayIso, isOpenStage } from "@/lib/bd";
+import { isIsoDate } from "@/lib/preconstruction";
 import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
 import {
   CATALOG,
@@ -375,11 +376,12 @@ export async function saveAsBidRevision(oppId: string, formData: FormData): Prom
   if (formData.get("confirm_submitted") !== "on") return fail("Confirm the proposal was actually sent before recording it.");
   const client = db();
   const s = await loadBidSheet(client, oppId);
-  if (!s.sheet) return fail(s.error ? migrationHint(s.error) : "Start the bid sheet first.");
+  if (s.error || !s.sheet) return fail(s.error ? migrationHint(s.error) : "Start the bid sheet first.");
 
   const revision = String(formData.get("revision_type") ?? "final");
   if (!(REVISION_TYPES as readonly string[]).includes(revision)) return fail("Choose the revision type.");
-  const submittedOn = String(formData.get("submitted_on") || todayIso());
+  const submittedOn = String(formData.get("submitted_on") ?? "");
+  if (!isIsoDate(submittedOn) || submittedOn > todayIso()) return fail("Enter the actual submission date, no later than today.");
   const decision = String(formData.get("expected_decision_date") ?? "").trim() || null;
   if (revision !== "indicative" && !decision) return fail("Enter the expected decision date. A best guess is fine.");
   const basis = String(formData.get("equipment_basis") ?? "epc_furnished");
@@ -396,6 +398,7 @@ export async function saveAsBidRevision(oppId: string, formData: FormData): Prom
 
   const { data: opp, error: oppError } = await client.from("bd_opportunities").select("company_id, stage").eq("id", oppId).single();
   if (oppError || !opp) return fail(oppError?.message ?? "That bid no longer exists.");
+  if (!isOpenStage(opp.stage)) return fail("Reopen the opportunity before recording a new submission.");
   const { data: user } = await createClient().auth.getUser();
   const me = user.user?.id ?? null;
 

@@ -1,6 +1,6 @@
 -- Additive preconstruction work and portfolios. Commercial stage and bid history
 -- are unchanged. Run after 0106. Existing rows remain ungrouped.
-begin;
+-- Transaction is owned by scripts/db/migrate.mjs.
 create table if not exists public.bd_portfolios (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null references public.bd_companies(id) on delete restrict,
@@ -49,4 +49,3 @@ begin
     execute format('create trigger %I before update on public.%I for each row execute function public.bd_touch_updated_at()', t || '_touch', t);
   end loop;
 end $$;
-commit;

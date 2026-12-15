@@ -1,6 +1,6 @@
 -- Proposal snapshots do not enter bd_bids until the actual submission.
 -- New flow is additive; legacy manually recorded bids retain their history.
-begin;
+-- Transaction is owned by scripts/db/migrate.mjs.
 create table if not exists public.bd_proposal_drafts (
   id uuid primary key default gen_random_uuid(),
   opportunity_id uuid not null references public.bd_opportunities(id) on delete cascade,
@@ -109,4 +109,3 @@ begin
 end $$;
 revoke all on function public.transfer_bd_project(uuid,text,text,numeric,numeric,text,date,date) from public, anon;
 grant execute on function public.transfer_bd_project(uuid,text,text,numeric,numeric,text,date,date) to authenticated;
-commit;

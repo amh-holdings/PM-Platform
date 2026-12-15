@@ -1,7 +1,7 @@
 -- Explicitly map confirmed inbound quote lines into the existing estimate.
 -- An import is a dated snapshot, not a live formula link; a later quote is
 -- a new bid round, and never silently replaces a priced estimate.
-begin;
+-- Transaction is owned by scripts/db/migrate.mjs.
 alter table public.bid_sheet_bidders add column if not exists source_rfp_bidder_id uuid;
 create unique index if not exists bid_sheet_bidder_quote_section_key
   on public.bid_sheet_bidders(sheet_id,section,source_rfp_bidder_id) where source_rfp_bidder_id is not null;
@@ -49,11 +49,11 @@ begin
     select 1 from public.rfp_bid_lines q join public.bid_sheet_lines l on l.id::text=p_mapping->>q.id::text and l.sheet_id=s.id
     where q.bidder_id=b.id and q.amount is not null group by l.id having sum(q.amount)<0
   ) then raise exception 'A mapped estimate line totals a negative amount; resolve the discount basis first'; end if;
-  -- Refuse to duplicate a manually entered firm in an affected section.
+  -- Refuse to count the same firm twice, including an older imported revision.
   if exists(select 1 from public.bid_sheet_bidders eb where eb.sheet_id=s.id and lower(btrim(eb.name))=lower(btrim(b.firm))
     and eb.section in (select distinct l.section from public.bid_sheet_lines l join jsonb_each_text(p_mapping) m on l.id::text=m.value where l.sheet_id=s.id)
-    and eb.source_rfp_bidder_id is null) then
-    raise exception 'This firm already has a manual estimate bidder in a mapped section; reconcile it before importing';
+    ) then
+    raise exception 'This firm already has an estimate bidder in a mapped section; reconcile the old pricing before importing a revision';
   end if;
   insert into public.bd_quote_imports(sheet_id,source_rfp_bidder_id,source_confirmed_at,source_snapshot)
     values(s.id,b.id,b.lines_confirmed_at,jsonb_build_object('bidder',to_jsonb(b),'mapping',p_mapping,'lines',
@@ -74,4 +74,3 @@ begin
 end $$;
 revoke all on function public.import_bd_quote(uuid,uuid,jsonb) from public,anon;
 grant execute on function public.import_bd_quote(uuid,uuid,jsonb) to authenticated;
-commit;

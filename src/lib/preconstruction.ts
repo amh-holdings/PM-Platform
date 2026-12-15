@@ -14,7 +14,7 @@ export const PRECON_PHASES = {
 export type PreconPhase = keyof typeof PRECON_PHASES;
 export const PRECON_STATUSES = ["open","blocked","done"] as const;
 export type PreconStatus = typeof PRECON_STATUSES[number];
-export function phaseLabel(phase: string): string { return PRECON_PHASES[phase as PreconPhase] ?? phase; }
+export function phaseLabel(phase: string): string { return isPreconPhase(phase) ? PRECON_PHASES[phase] : phase; }
 export function isPreconPhase(phase: string): phase is PreconPhase {
   return Object.prototype.hasOwnProperty.call(PRECON_PHASES, phase);
 }
