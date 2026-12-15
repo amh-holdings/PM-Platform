@@ -1,6 +1,8 @@
 "use client";
 
-import { Fragment, useMemo, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { ArrowRight, CheckCircle2, ChevronRight, ClipboardCheck, Layers3, Search, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,7 @@ import {
 } from "@/lib/bid-sheet";
 import type { BidSheet, BidSheetBid, BidSheetBidder, BidSheetGcRow, BidSheetLine } from "@/lib/bid-sheet-db";
 import { cn } from "@/lib/utils";
+import { benchmark, SCALE_BASES } from "@/lib/bd-benchmarks";
 import {
   addBidder,
   addGcRow,
@@ -158,6 +161,10 @@ function Seg<T extends string>({
 export function BidSheetEditor(props: {
   opportunityId: string;
   mwDc: number | null;
+  canRunRfp: boolean;
+  benchmarkState: string | null;
+  benchmarkRates: Parameters<typeof benchmark>[0];
+  benchmarkError: boolean;
   sheet: BidSheet;
   lines: BidSheetLine[];
   bidders: BidSheetBidder[];
@@ -184,7 +191,12 @@ export function BidSheetEditor(props: {
   );
   const entryOf = (lineId: string, bidderId: string): Entry | undefined => bids[`${lineId}:${bidderId}`];
   const [gc, setGc] = useState(props.gc);
-  const [tab, setTab] = useState<"overview" | "lines" | "bidders" | "gc" | "summary">("overview");
+  const [tab, setTab] = useState<"overview" | "lines" | "bidders" | "gc" | "summary" | "review">("overview");
+  const [mode, setMode] = useState<"estimate" | "leveling">("estimate");
+  const [search, setSearch] = useState("");
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [benchmarkWage, setBenchmarkWage] = useState("");
+  const [benchmarkMwAc, setBenchmarkMwAc] = useState("");
   const [sec, setSec] = useState<Section>("C");
   const [status, setStatus] = useState<{ kind: "saving" | "saved" | "error"; text: string } | null>(null);
 
@@ -254,6 +266,13 @@ export function BidSheetEditor(props: {
 
   // ---------------------------------------------------------------- reading the sheet
   const [open, setOpen] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+  }, [open]);
   const [filt, setFilt] = useState<"all" | Coverage>("all");
   const [order, setOrder] = useState<"big" | "code">("big");
   const [showOh, setShowOh] = useState(false);
@@ -284,12 +303,31 @@ export function BidSheetEditor(props: {
     none: { label: "No live bid", chip: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200", edge: "shadow-[inset_4px_0_0_#dc2626]", dot: "bg-red-600" },
   };
 
-  const openLine = (l: BidSheetLine) => {
-    setTab("lines");
-    setSec(l.section as Section);
-    setOpen(l.id);
-    setTimeout(() => document.getElementById(`line-${l.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
+  const goSection = (section: Section) => {
+    setTab(section === "A" ? "gc" : "lines");
+    setSec(section);
+    setOpen(null);
+    setMode("estimate");
+    setFilt("all");
+    setSearch("");
+    setOnlyMissing(false);
+    setShowOh(false);
+    setShowNs(false);
+    setShowBidders(false);
+    setOpenBidder(null);
   };
+  const openLine = (l: BidSheetLine) => {
+    goSection(l.section as Section);
+    setOpen(l.id);
+  };
+  const sectionHealth = (section: Section) => {
+    const scoped = lines.filter((l) => l.section === section && inScope(l));
+    const priced = scoped.filter((l) => prices.get(l.id)!.status === "priced").length;
+    return { total: scoped.length, priced, missing: scoped.length - priced };
+  };
+  const inScopeCount = lines.filter(inScope).length;
+  const pricedCount = lines.filter((l) => prices.get(l.id)!.status === "priced").length;
+  const completion = inScopeCount ? Math.round(100 * pricedCount / inScopeCount) : 0;
 
   /** What deserves a look before the bid goes out. */
   const flagsFor = (l: BidSheetLine) => {
@@ -298,7 +336,7 @@ export function BidSheetEditor(props: {
     const f: string[] = [];
     const lb = lineBids(l).filter((x) => x.quoted > 0);
     const live = lb.filter((x) => !x.label.reference).length;
-    if (p.status === "missing") f.push(p.basis.replace(/ \+ EPC material$/, ""));
+    if (p.status === "missing" || p.status === "self_pending") f.push(p.basis.replace(/ \+ EPC material$/, ""));
     if (l.required === "review") f.push("Marked Review");
     if (lb.length && !live && !carriedOn(l) && (l.carry ?? sheet.default_carry) !== "ahc") f.push("Priced from a past bid only, no live bid");
     if (live === 1 && (p.amount ?? 0) >= 100000) f.push(`Only one live bid on a ${fmt$(p.amount ?? 0)} line`);
@@ -344,19 +382,19 @@ export function BidSheetEditor(props: {
           <p className="px-3 pb-2 text-sm text-muted-foreground">Direct cost by section. Click a section to open its lines.</p>
           {SECTIONS.map((s) => {
             const ls = lines.filter((l) => l.section === s.code);
-            const priced = ls.filter(inScope);
+            const scoped = ls.filter(inScope);
             const live = new Set<string>();
-            for (const l of priced) for (const x of lineBids(l)) if (x.quoted > 0 && !x.label.reference) live.add(x.label.who);
+            for (const l of scoped) for (const x of lineBids(l)) if (x.quoted > 0 && !x.label.reference) live.add(x.label.who);
             const sub =
               s.code === "A"
                 ? `Built from the schedule: ${show(sheet.precon_weeks) || 0} wk precon, ${show(sheet.construction_weeks) || 0} wk on site, ${show(sheet.closeout_weeks) || 0} wk closeout`
-                : `${priced.length} lines priced · ${ls.length - priced.length} not in scope · ${live.size} bidder${live.size === 1 ? "" : "s"}`;
+                : `${sectionHealth(s.code).priced} of ${scoped.length} priced | ${ls.length - scoped.length} excluded | ${live.size} live bidder${live.size === 1 ? "" : "s"}`;
             return (
               <button
                 key={s.code}
                 type="button"
-                onClick={() => (s.code === "A" ? setTab("gc") : (setSec(s.code), setOpen(null), setTab("lines")))}
-                className="grid w-full grid-cols-[36px_minmax(0,1fr)_120px] items-center gap-3 rounded-md px-3 py-2.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => goSection(s.code)}
+                className="grid w-full grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-transparent px-3 py-3 text-left transition-colors hover:border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-md bg-blue-50 font-bold text-blue-900 dark:bg-blue-950 dark:text-blue-200">{s.code}</span>
                 <span className="min-w-0 space-y-1.5">
@@ -365,7 +403,7 @@ export function BidSheetEditor(props: {
                     <span className="text-xs text-muted-foreground">{sub}</span>
                   </span>
                   <span className="block h-2 overflow-hidden rounded bg-muted">
-                    <span className="block h-2 rounded bg-blue-700" style={{ width: `${Math.max(1, (r.sections[s.code] / maxSection) * 100)}%` }} />
+                    <span className="block h-2 rounded bg-blue-700" style={{ width: `${Math.max(0, (r.sections[s.code] / maxSection) * 100)}%` }} />
                   </span>
                 </span>
                 <span className="text-right">
@@ -451,13 +489,14 @@ export function BidSheetEditor(props: {
   const priced = secLines.filter(inScope);
   const counts: Record<"all" | Coverage, number> = { all: priced.length, solid: 0, thin: 0, none: 0 };
   for (const l of priced) counts[coverage(liveCount(l))]++;
-  const pass = (l: BidSheetLine) => filt === "all" || coverage(liveCount(l)) === filt;
+  const matchesSearch = (l: BidSheetLine) => !search.trim() || [l.code, l.name, l.notes, l.uom].some((v) => (v ?? "").toLowerCase().includes(search.trim().toLowerCase()));
+  const pass = (l: BidSheetLine) => matchesSearch(l) && (!onlyMissing || prices.get(l.id)!.status !== "priced") && (filt === "all" || coverage(liveCount(l)) === filt);
   const sorted = (ls: BidSheetLine[]) => (order === "big" ? [...ls].sort((a, b) => (prices.get(b.id)!.amount ?? 0) - (prices.get(a.id)!.amount ?? 0)) : ls);
   const work = sorted(priced.filter((l) => !isSubOverhead(l.code) && pass(l)));
   const ohAll = priced.filter((l) => isSubOverhead(l.code));
   const oh = sorted(ohAll.filter(pass));
   const ohOpen = showOh || oh.some((l) => l.id === open);
-  const ns = secLines.filter((l) => !inScope(l));
+  const ns = secLines.filter((l) => !inScope(l) && matchesSearch(l) && !onlyMissing);
   const nsOpen = showNs || ns.some((l) => l.id === open);
 
   // ---------------------------------------------------------------- leveling table
@@ -661,6 +700,24 @@ export function BidSheetEditor(props: {
     );
   }
 
+  function lineHistory(l:BidSheetLine){
+    if(!props.canRunRfp)return null;
+    const eligible=props.benchmarkRates.filter(x=>x.line_code===l.code);
+    const wages=Array.from(new Set(eligible.map(x=>x.wage_basis))).sort();
+    const wage=wages.includes(benchmarkWage)?benchmarkWage:"";
+    const current=prices.get(l.id)?.amount??null;
+    const bases=[{basis:"mwdc",quantity:mwDc??0},{basis:"mwac",quantity:Number(benchmarkMwAc)||0},{basis:"site",quantity:1},{basis:"lf",quantity:l.uom.toUpperCase()==="LF"?num(l.qty):0}];
+    const matches=props.benchmarkState&&wage?bases.flatMap(b=>{const stats=benchmark(eligible,{state:props.benchmarkState!,lineCode:l.code,basis:b.basis,quantity:b.quantity,wageBasis:wage,today:todayIso()});return stats?[{...b,stats}]:[]}):[];
+    return <section className="rounded-xl border bg-muted/20 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-semibold">Historical pricing</h3><Link className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300" href={`/bd/opportunities/${opp}/benchmarks`}>Full benchmark review</Link></div>
+      <p className="mt-1 text-xs text-muted-foreground">Verified same-state and scope-code observations within 12 months. Informational only; never changes the carry basis.</p>
+      {props.benchmarkError?<p className="mt-3 text-sm text-amber-700 dark:text-amber-300">Historical pricing could not be loaded.</p>:!props.benchmarkState?<p className="mt-3 text-sm text-muted-foreground">Set the opportunity state before comparing.</p>:!eligible.length?<p className="mt-3 text-sm text-muted-foreground">No eligible historical observations for this scope.</p>:<>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-xs text-muted-foreground">Confirmed wage basis<select className={inputCls} value={wage} onChange={e=>setBenchmarkWage(e.target.value)}><option value="">Select wage basis</option>{wages.map(w=><option key={w}>{w}</option>)}</select></label><label className="grid gap-1 text-xs text-muted-foreground">Verified MW AC (optional)<input type="number" min="0" step="any" className={inputCls} value={benchmarkMwAc} onChange={e=>setBenchmarkMwAc(e.target.value)}/></label></div>
+      {!wage?<p className="mt-3 text-sm text-muted-foreground">Select the confirmed wage basis to compare.</p>:matches.length===0?<p className="mt-3 text-sm text-muted-foreground">No comparable observations at the supplied scale.</p>:<div className="mt-3 grid gap-2">{matches.map(({basis,stats})=><div key={basis} className="rounded-lg border bg-background p-3"><div className="flex flex-wrap justify-between gap-2"><span className="text-sm font-medium">{SCALE_BASES.find(x=>x.value===basis)?.label} ({stats.count} observations)</span><span className="text-xs text-muted-foreground">{current==null?"Unpriced":current<stats.low?"Below range":current>stats.high?"Above range":"In range"}</span></div><div className="mt-2 grid grid-cols-3 gap-2">{[["Low",stats.low],["Median",stats.median],["High",stats.high]].map(([label,value])=><div key={label} className="text-xs text-muted-foreground">{label}<div className="mt-1 font-semibold tabular-nums text-foreground">{fmt$(Number(value))}</div></div>)}</div></div>)}</div>}
+      </>}
+    </section>;
+  }
+
   function lineDetail(l: BidSheetLine) {
     const p = prices.get(l.id)!;
     const isD = l.section === "D";
@@ -669,7 +726,7 @@ export function BidSheetEditor(props: {
     const priced = lb.filter((x) => x.amount > 0);
     const carriedHere = carriedOn(l);
     return (
-      <div className="space-y-5 pb-5 pl-4 pr-4 pt-1 sm:pl-[94px]">
+      <div className="space-y-6 px-5 py-5 sm:px-7">
         {p.status !== "excluded" && p.status !== "self_pending" && carryBoxes(l, p)}
 
         <div className="space-y-2">
@@ -823,6 +880,7 @@ export function BidSheetEditor(props: {
           </p>
         )}
 
+        {lineHistory(l)}
         <label className="grid max-w-3xl gap-1 text-xs font-semibold text-muted-foreground">
           Notes
           <NoteBox label={`${l.code} note`} value={l.notes ?? ""} onSave={(v) => lineField(l, "notes", v)} />
@@ -862,21 +920,21 @@ export function BidSheetEditor(props: {
           ? `${carriedHere.from === "line" ? "Picked: " : ""}${p.basis.replace(/ \+ EPC material$/, "")}${l.material === "epc" && l.section !== "D" ? " + material" : ""}`
           : (!lb.length || current === "ahc" ? "AHC estimate" : lb.length === 1 ? "The only bid" : CARRY_LABEL[current]) + (l.material === "epc" && l.section !== "D" ? " + material" : "");
     return (
-      <div key={l.id} id={`line-${l.id}`} className={cn("border-b", !excluded && cov.edge, isOpen && "bg-blue-50/50 dark:bg-blue-950/20")}>
+      <div key={l.id} id={`line-${l.id}`} className={cn("mx-3 mb-2 overflow-hidden rounded-xl border bg-card transition-colors hover:border-blue-300 dark:hover:border-blue-800 sm:mx-5", isOpen && "border-blue-400 bg-blue-50/50 dark:bg-blue-950/20")}>
         <button
           type="button"
           aria-expanded={isOpen}
           onClick={() => setOpen(isOpen ? null : l.id)}
-          className="grid w-full grid-cols-[64px_minmax(0,1fr)_140px_20px] items-center gap-3 px-4 py-3 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="grid w-full grid-cols-[minmax(0,1fr)_auto_16px] items-center gap-3 px-4 py-4 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <span className="font-mono text-xs text-muted-foreground">{l.code}</span>
-          <span className="min-w-0 space-y-1">
+          <span className="min-w-0 space-y-1.5">
+            <span className="block text-[11px] font-medium tracking-wide text-muted-foreground">{l.code} / {l.uom === "LS" ? "Lump sum" : `${l.qty == null || l.qty === "" ? "Quantity not set" : num(l.qty).toLocaleString("en-US")} ${l.uom ?? ""}`}</span>
             <span className="flex flex-wrap items-center gap-2">
               <span className={cn("font-semibold", excluded && "font-normal text-muted-foreground")}>{l.name}</span>
               {!excluded && <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", cov.chip)}>{cov.label}</span>}
               {l.required === "review" && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-900 dark:bg-amber-950 dark:text-amber-200">Review</span>}
             </span>
-            <span className="block text-sm text-muted-foreground">{summaryText}</span>
+            <span className="block text-xs text-muted-foreground">{summaryText}</span>
           </span>
           <span className="text-right">
             {p.status === "missing" ? (
@@ -892,9 +950,8 @@ export function BidSheetEditor(props: {
               </>
             )}
           </span>
-          <span aria-hidden="true" className="text-center text-muted-foreground">{isOpen ? "▴" : "▾"}</span>
+          <ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
         </button>
-        {isOpen && lineDetail(l)}
       </div>
     );
   }
@@ -977,31 +1034,13 @@ export function BidSheetEditor(props: {
 
   const linesTab = (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sections">
-        {SECTIONS.filter((s) => s.code !== "A").map((s) => (
-          <button
-            key={s.code}
-            type="button"
-            aria-pressed={sec === s.code}
-            onClick={() => {
-              setSec(s.code);
-              setOpen(null);
-              setFilt("all");
-              setShowOh(false);
-              setShowNs(false);
-            }}
-            className={cn("rounded-full border px-3 py-1 text-sm", sec === s.code ? "border-foreground bg-foreground text-background" : "bg-card hover:bg-accent")}
-          >
-            {s.code} &middot; {s.name} <span className="tabular-nums opacity-70">{fmt$(r.sections[s.code])}</span>
-          </button>
-        ))}
-      </div>
-
       <section className="overflow-hidden rounded-lg border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4">
-          <h2 className="text-lg font-semibold">
-            {sec} &middot; {SECTION_NAME[sec]} &middot; {fmt$(r.sections[sec])}
-          </h2>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Section {sec}</p>
+            <h2 className="text-2xl font-semibold tracking-tight">{SECTION_NAME[sec]}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{sectionHealth(sec).priced} of {sectionHealth(sec).total} in-scope lines priced</p>
+          </div>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" aria-expanded={showBidders} onClick={() => setShowBidders((v) => !v)}>
               {sec === "D" ? "Vendors" : "Bidders"} ({secBidders.length})
@@ -1023,14 +1062,27 @@ export function BidSheetEditor(props: {
             )}
           </div>
         </div>
-        {showBidders && <div className="px-4 pb-3">{biddersAdmin}</div>}
-        {levelTable}
+        <div className="mx-4 mb-4 grid gap-3 rounded-xl border bg-muted/25 p-4 sm:grid-cols-3">
+          <div><div className="text-xs text-muted-foreground">Carried direct cost</div><div className="mt-1 text-xl font-semibold tabular-nums">{fmt$(r.sections[sec])}</div></div>
+          <div><div className="text-xs text-muted-foreground">Unpriced scope lines</div><div className={cn("mt-1 text-xl font-semibold tabular-nums", sectionHealth(sec).missing > 0 && "text-amber-700 dark:text-amber-300")}>{sectionHealth(sec).missing}</div></div>
+          <div><div className="text-xs text-muted-foreground">Registered bidders / vendors</div><div className="mt-1 text-xl font-semibold tabular-nums">{secBidders.length}</div></div>
+        </div>
+        <div className="mx-4 mb-4 flex flex-wrap items-center gap-2">
+          <Seg label="Working view" value={mode} onPick={(v: "estimate" | "leveling") => setMode(v)} options={[{v:"estimate",label:"Estimate"},{v:"leveling",label:"Bid leveling"}]} />
+          <span className="text-xs text-muted-foreground">{mode === "estimate" ? "Open a scope item to inspect or edit its pricing." : "Compare quotes, exclusions, plugs and carried bidder."}</span>
+        </div>
+        {(showBidders || mode === "leveling") && <div className="px-4 pb-3">{biddersAdmin}</div>}
+        {mode === "leveling" && (levelTable || <div className="mx-4 mb-4 rounded-xl border border-dashed p-5 text-sm text-muted-foreground">Add a bidder or vendor above to compare pricing. You can enter internal estimates without a vendor quote.</div>)}
 
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+          <label className="flex min-w-[180px] flex-1 items-center gap-2 rounded-lg border bg-background px-3"><Search aria-hidden="true" className="h-4 w-4 text-muted-foreground"/><input aria-label="Search scope items" className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Find scope, code or notes..." value={search} onChange={(e)=>setSearch(e.target.value)}/></label>
+          <Button type="button" size="sm" variant={onlyMissing ? "default" : "outline"} aria-pressed={onlyMissing} onClick={()=>setOnlyMissing(v=>!v)}>Needs price</Button>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
           <div role="group" aria-label="Show lines" className="flex flex-wrap gap-1.5">
             {(
               [
-                ["all", "All lines", "bg-zinc-400"],
+                ["all", "All coverage", "bg-zinc-400"],
                 ["solid", COVER.solid.label, COVER.solid.dot],
                 ["thin", COVER.thin.label, COVER.thin.dot],
                 ["none", COVER.none.label, COVER.none.dot],
@@ -1059,13 +1111,8 @@ export function BidSheetEditor(props: {
           />
         </div>
 
-        <div className="grid grid-cols-[64px_minmax(0,1fr)_140px_20px] gap-3 border-y bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          <span>Code</span>
-          <span>Line and its bids</span>
-          <span className="text-right">In the price</span>
-          <span />
-        </div>
-        {work.length === 0 && <p className="border-b px-4 py-4 text-sm text-muted-foreground">No lines match this filter.</p>}
+        <div className="flex items-center justify-between border-t px-5 pb-3 pt-4 text-xs font-medium uppercase tracking-wider text-muted-foreground"><span>Scope items</span><span>Carried price</span></div>
+        {work.length === 0 && <p className="px-5 py-5 text-sm text-muted-foreground">No scope items match these filters.</p>}
         {work.map(lineRow)}
 
         {ohAll.length > 0 && (
@@ -1165,84 +1212,31 @@ export function BidSheetEditor(props: {
   const staff = gc.filter((g) => g.kind === "staff");
   const fac = gc.filter((g) => g.kind === "facility");
   const months = num(sheet.construction_weeks) / 4.333;
-  const gcTab = (
-    <section className="space-y-4 rounded-lg border bg-card p-4">
-      <p className="text-sm text-muted-foreground">
-        The template&apos;s A GC Build: staff are charged a share of each phase&apos;s weeks; facilities run monthly while on
-        site, plus one-time costs. Rates start at the template&apos;s starter rates. Confirm them.
-      </p>
-      <div className="flex flex-wrap gap-4 text-sm">
-        {(["precon_weeks", "construction_weeks", "closeout_weeks"] as const).map((f) => (
-          <label key={f} className="grid gap-1 text-xs text-muted-foreground">
-            {f === "precon_weeks" ? "Preconstruction weeks" : f === "construction_weeks" ? "Construction weeks on site" : "Closeout weeks"}
-            <Cell label={f} className="w-24" value={show(sheet[f])} onLive={(v) => setSheet((s) => ({ ...s, [f]: v }))} onSave={(v) => sheetField(f, v)} />
-          </label>
-        ))}
-        <div className="grid content-end text-xs text-muted-foreground">
-          {(num(sheet.precon_weeks) + num(sheet.construction_weeks) + num(sheet.closeout_weeks)).toFixed(1)} weeks total &middot; {months.toFixed(1)} months on site
-        </div>
-      </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr>
-              <th className={th}>Code</th><th className={th}>Staff</th><th className={cn(th, "text-right")}>Weekly rate</th>
-              <th className={cn(th, "text-right")}>% precon</th><th className={cn(th, "text-right")}>% construction</th><th className={cn(th, "text-right")}>% closeout</th>
-              <th className={cn(th, "text-right")}>Weeks charged</th><th className={cn(th, "text-right")}>Cost</th><th />
-            </tr>
-          </thead>
-          <tbody>
-            {staff.map((g) => {
-              const c = gcRowCost(g, sheet);
-              return (
-                <tr key={g.id} className="border-t align-top">
-                  <td className="px-2 py-1.5"><Cell label="Code" align="left" className="w-16" value={g.code} onSave={(v) => gcField(g, "code", v)} /></td>
-                  <td className="px-2 py-1.5"><Cell label="Item" align="left" className="w-64" value={g.item} onSave={(v) => gcField(g, "item", v)} />{g.notes && <div className="mt-0.5 text-xs text-muted-foreground">{g.notes}</div>}</td>
-                  <td className="px-2 py-1.5 text-right"><Cell label={`${g.item} weekly rate`} className="w-24" value={show(g.weekly_rate)} onLive={(v) => gcField(g, "weekly_rate", v, true)} onSave={(v) => gcField(g, "weekly_rate", v)} /></td>
-                  {(["pct_precon", "pct_construction", "pct_closeout"] as const).map((f) => (
-                    <td key={f} className="px-2 py-1.5 text-right"><Cell label={`${g.item} ${f}`} className="w-16" value={show(g[f])} onLive={(v) => gcField(g, f, v, true)} onSave={(v) => gcField(g, f, v)} /></td>
-                  ))}
-                  <td className="px-2 py-1.5 text-right tabular-nums">{c.weeks.toFixed(1)}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{fmt$(c.cost)}</td>
-                  <td className="px-2 py-1.5"><button type="button" className="text-xs text-muted-foreground hover:text-destructive" onClick={async () => { if (await save(() => removeGcRow(opp, g.id))) setGc((rs) => rs.filter((x) => x.id !== g.id)); }}>Remove</button></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={async () => { const res = await addGcRow(opp, sheet.id, "staff"); if (res.ok) setGc((rs) => [...rs, res.data]); else setStatus({ kind: "error", text: res.error }); }}>Add a role</Button>
-      </div>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr>
-              <th className={th}>Code</th><th className={th}>Site facilities and services</th><th className={cn(th, "text-right")}>Monthly rate</th>
-              <th className={cn(th, "text-right")}>One-time</th><th className={cn(th, "text-right")}>Months</th><th className={cn(th, "text-right")}>Cost</th><th />
-            </tr>
-          </thead>
-          <tbody>
-            {fac.map((g) => {
-              const c = gcRowCost(g, sheet);
-              return (
-                <tr key={g.id} className="border-t align-top">
-                  <td className="px-2 py-1.5"><Cell label="Code" align="left" className="w-16" value={g.code} onSave={(v) => gcField(g, "code", v)} /></td>
-                  <td className="px-2 py-1.5"><Cell label="Item" align="left" className="w-72" value={g.item} onSave={(v) => gcField(g, "item", v)} />{g.notes && <div className="mt-0.5 text-xs text-muted-foreground">{g.notes}</div>}</td>
-                  <td className="px-2 py-1.5 text-right"><Cell label={`${g.item} monthly rate`} className="w-24" value={show(g.monthly_rate)} onLive={(v) => gcField(g, "monthly_rate", v, true)} onSave={(v) => gcField(g, "monthly_rate", v)} /></td>
-                  <td className="px-2 py-1.5 text-right"><Cell label={`${g.item} one-time`} className="w-24" value={show(g.one_time)} onLive={(v) => gcField(g, "one_time", v, true)} onSave={(v) => gcField(g, "one_time", v)} /></td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{c.months.toFixed(1)}</td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">{fmt$(c.cost)}</td>
-                  <td className="px-2 py-1.5"><button type="button" className="text-xs text-muted-foreground hover:text-destructive" onClick={async () => { if (await save(() => removeGcRow(opp, g.id))) setGc((rs) => rs.filter((x) => x.id !== g.id)); }}>Remove</button></td>
-                </tr>
-              );
-            })}
-            <tr className="border-t bg-muted/50 font-semibold"><td colSpan={5} className="px-2 py-2">Total general conditions (A)</td><td className="px-2 py-2 text-right tabular-nums">{fmt$(r.sections.A)}</td><td /></tr>
-          </tbody>
-        </table>
-        <Button type="button" size="sm" variant="outline" className="mt-2" onClick={async () => { const res = await addGcRow(opp, sheet.id, "facility"); if (res.ok) setGc((rs) => [...rs, res.data]); else setStatus({ kind: "error", text: res.error }); }}>Add a cost</Button>
-      </div>
+  const gcInput=(g:BidSheetGcRow,f:keyof BidSheetGcRow,label:string,numeric=true)=>(
+    <label className="grid min-w-0 gap-1 text-xs text-muted-foreground">{label}<Cell label={g.item+" "+label} align={numeric?"right":"left"} className="w-full" value={numeric?show(g[f]):String(g[f]??"")} onLive={numeric?(v)=>gcField(g,f,v,true):undefined} onSave={(v)=>gcField(g,f,v)}/></label>
+  );
+  const gcGroup=(title:string,description:string,kind:"staff"|"facility",rows:BidSheetGcRow[])=>(
+    <section className="rounded-xl border bg-card p-4">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-lg font-semibold">{title}</h3><p className="text-sm text-muted-foreground">{description}</p></div><Button size="sm" variant="outline" type="button" onClick={async()=>{const res=await addGcRow(opp,sheet.id,kind);if(res.ok)setGc(rs=>[...rs,res.data]);else setStatus({kind:"error",text:res.error});}}>Add {kind==="staff"?"role":"cost"}</Button></div>
+      <div className="space-y-2">{rows.map(g=>{const cost=gcRowCost(g,sheet);return <details key={g.id} className="rounded-xl border bg-muted/20">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40"><div className="min-w-0"><div className="text-[11px] text-muted-foreground">{g.code} / {kind==="staff"?cost.weeks.toFixed(1)+" charged weeks":cost.months.toFixed(1)+" months"}</div><div className="font-medium">{g.item}</div><div className="text-xs text-muted-foreground">{kind==="staff"?fmt$(num(g.weekly_rate))+" / week":fmt$(num(g.monthly_rate))+" / month + "+fmt$(num(g.one_time))+" one-time"}</div></div><span className="flex items-center gap-2 font-semibold tabular-nums">{fmt$(cost.cost)} <ChevronRight className="h-4 w-4 text-muted-foreground"/></span></summary>
+        <div className="space-y-3 border-t bg-card p-4"><div className="grid gap-3 sm:grid-cols-[100px_minmax(0,1fr)]">{gcInput(g,"code","Code",false)}{gcInput(g,"item","Description",false)}</div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{kind==="staff"?<>{gcInput(g,"weekly_rate","Weekly rate ($)")}{gcInput(g,"pct_precon","Precon (%)")}{gcInput(g,"pct_construction","Construction (%)")}{gcInput(g,"pct_closeout","Closeout (%)")}</>:<>{gcInput(g,"monthly_rate","Monthly rate ($)")}{gcInput(g,"one_time","One-time cost ($)")}</>}</div>
+        {g.notes&&<p className="text-xs text-muted-foreground">{g.notes}</p>}<button type="button" className="text-xs text-muted-foreground hover:text-destructive" onClick={async()=>{if(await save(()=>removeGcRow(opp,g.id)))setGc(rs=>rs.filter(x=>x.id!==g.id));}}>Remove {kind==="staff"?"role":"cost"}</button>
+        </div></details>})}{!rows.length&&<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">No items in this group.</p>}</div>
+      <div className="mt-4 flex justify-between border-t pt-3 font-semibold"><span>{title} subtotal</span><span className="tabular-nums">{fmt$(rows.reduce((sum,g)=>sum+gcRowCost(g,sheet).cost,0))}</span></div>
     </section>
+  );
+  const gcTab = (
+    <div className="space-y-4">
+      <section className="rounded-xl border bg-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Section A</p><h2 className="mt-1 text-2xl font-semibold tracking-tight">General conditions</h2><p className="mt-1 text-sm text-muted-foreground">Schedule-driven staffing, facilities and one-time costs. Confirm template starter rates.</p></div><div className="rounded-xl border bg-muted/30 px-4 py-3"><p className="text-xs text-muted-foreground">Total general conditions</p><p className="mt-1 text-2xl font-semibold tabular-nums">{fmt$(r.sections.A)}</p></div></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">{(["precon_weeks","construction_weeks","closeout_weeks"] as const).map(f=><label key={f} className="grid gap-2 rounded-xl border bg-muted/20 p-4 text-xs font-medium text-muted-foreground">{f==="precon_weeks"?"Preconstruction weeks":f==="construction_weeks"?"On-site construction weeks":"Closeout weeks"}<Cell label={f} className="w-full text-lg" value={show(sheet[f])} onLive={v=>setSheet(s=>({...s,[f]:v}))} onSave={v=>sheetField(f,v)}/></label>)}</div>
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground"><span className="font-semibold text-foreground">{(num(sheet.precon_weeks)+num(sheet.construction_weeks)+num(sheet.closeout_weeks)).toFixed(1)} total weeks</span><span>{months.toFixed(1)} months on site</span></div>
+      </section>
+      {gcGroup("Staffing","Weekly rates multiplied by time allocated to each phase.","staff",staff)}
+      {gcGroup("Facilities & services","Monthly site costs and one-time charges.","facility",fac)}
+    </div>
   );
 
   // ---------------------------------------------------------------- summary tab
@@ -1265,7 +1259,8 @@ export function BidSheetEditor(props: {
   const summaryTab = (
     <section className="grid gap-4 rounded-lg border bg-card p-4 lg:grid-cols-2">
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-4">
+        <div><h2 className="text-xl font-semibold tracking-tight">Commercial inputs</h2><p className="mt-1 text-sm text-muted-foreground">Review rates and allowances. Changes update the working estimate, not the submitted proposal.</p></div>
+        <div className="grid grid-cols-2 gap-4 rounded-xl border bg-muted/20 p-4 xl:grid-cols-3">
           <label className="grid gap-1 text-xs text-muted-foreground">
             Carry basis, every line unless changed
             <select className={cn(inputCls, "w-44")} value={sheet.default_carry} onChange={(e) => sheetField("default_carry", e.target.value)}>
@@ -1296,8 +1291,9 @@ export function BidSheetEditor(props: {
           </label>
         </div>
 
+        <details className="rounded-xl border p-4"><summary className="cursor-pointer text-sm font-medium">Record an already-submitted bid (legacy)</summary>
         <form
-          className="space-y-3 rounded-lg border p-3"
+          className="mt-4 space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
             setSavingRev(true);
@@ -1344,10 +1340,10 @@ export function BidSheetEditor(props: {
               {saveMsg.text}
             </p>
           )}
-        </form>
+        </form></details>
       </div>
 
-      <div>
+      <div className="rounded-xl border bg-muted/20 p-4"><h2 className="mb-3 text-lg font-semibold">Price build</h2>
         <table className="w-full text-sm">
           <tbody>
             {SECTIONS.map((s) => row(`${s.code} · ${s.name}`, r.sections[s.code]))}
@@ -1371,49 +1367,73 @@ export function BidSheetEditor(props: {
     </section>
   );
 
-  // ---------------------------------------------------------------- frame
-  const TABS = [
-    ["overview", "Overview"],
-    ["lines", "Lines"],
-    ["bidders", "Bidders"],
-    ["gc", "A · GC build"],
-    ["summary", "Markups and save"],
-  ] as const;
-  return (
+  // ---------------------------------------------------------------- workspace
+  const selected = open ? lines.find((l) => l.id === open) : undefined;
+  const money = [
+    {label:"Direct cost", value:fmt$(r.direct)},
+    {label:"Total cost", value:fmt$(r.sell-r.profit)},
+    {label:"Gross profit", value:fmt$(r.profit)},
+    {label:"Margin", value:r.sell > 0 ? (100*r.profit/r.sell).toFixed(1)+"%" : "-"},
+    {label:"EPC sell price", value:fmt$(r.sell), accent:true},
+    {label:"$/W DC", value:w == null ? "-" : "$"+w.toFixed(3)},
+  ];
+  const unresolved = r.missing+r.selfPending;
+  const nav = (label:string, detail:string, active:boolean, pick:()=>void, icon:React.ReactNode) => (
+    <button type="button" aria-current={active ? "page" : undefined} onClick={pick} className={cn("flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",active?"bg-blue-50 text-blue-900 ring-1 ring-blue-200 dark:bg-blue-950 dark:text-blue-100 dark:ring-blue-900":"hover:bg-muted/70")}>
+      {icon}<span className="min-w-0 flex-1"><span className="block text-sm font-medium">{label}</span><span className="block text-xs text-muted-foreground">{detail}</span></span><ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 opacity-50"/>
+    </button>
+  );
+  const goTab=(next:typeof tab)=>{setOpen(null);setTab(next);};
+  const reviewTab=(
     <div className="space-y-4">
-      <div className="sticky top-14 z-10 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-card px-4 py-3 shadow-sm">
-        <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">Sell price</div><div className="text-xl font-bold tabular-nums">{fmt$(r.sell)}</div></div>
-        <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">$/W DC</div><div className="text-xl font-bold tabular-nums">{w == null ? "-" : `$${w.toFixed(3)}`}</div></div>
-        <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">Direct cost</div><div className="text-base font-semibold tabular-nums">{fmt$(r.direct)}</div></div>
-        <div><div className="text-[11px] uppercase tracking-wide text-muted-foreground">Profit</div><div className="text-base font-semibold tabular-nums">{fmt$(r.profit)}</div></div>
-        {r.missing > 0 ? (
-          <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">{r.missing} line{r.missing === 1 ? "" : "s"} with no price yet</span>
-        ) : (
-          <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Every line has a price</span>
-        )}
-        {needs.length > 0 && (
-          <button type="button" onClick={() => setTab("overview")} className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 hover:underline dark:bg-amber-950 dark:text-amber-200">
-            {needs.length} line{needs.length === 1 ? "" : "s"} worth a look
-          </button>
-        )}
-        <div className="flex-1" />
-        {status && (
-          <span role={status.kind === "error" ? "alert" : undefined} className={cn("text-xs", status.kind === "error" ? "text-destructive" : "text-muted-foreground")}>
-            {status.text}
-          </span>
-        )}
+      <section className="rounded-xl border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Internal review</p><h2 className="mt-1 text-2xl font-semibold tracking-tight">Estimate readiness</h2><p className="mt-1 text-sm text-muted-foreground">Resolve pricing gaps and review the scope before freezing the proposal.</p></div><Button asChild><Link href={`/bd/opportunities/${opp}/proposals`}>Freeze estimate / approvals <ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          {[["Scope lines priced",pricedCount+" / "+inScopeCount],["Missing or pending",String(unresolved)],["Lines flagged for review",String(needs.length)]].map(([label,value])=><div key={label} className="rounded-xl border bg-muted/30 p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p></div>)}
+        </div>
+        <p className="mt-4 text-xs text-muted-foreground">Pricing completeness is not approval. Confirm general conditions, commercial rates, risk and the required owner bid form separately.</p>
+      </section>
+      <section className="rounded-xl border bg-card p-4">
+        <h3 className="mb-3 text-lg font-semibold">Resolve line items</h3>
+        {needs.length===0?<p className="text-sm text-muted-foreground">No line flags identified by current pricing checks.</p>:needs.map(({l,f,amount})=><button key={l.id} type="button" onClick={()=>openLine(l)} className="flex w-full items-center justify-between gap-4 border-t px-2 py-3 text-left hover:bg-muted/50"><span><span className="block text-xs text-muted-foreground">{l.code}</span><span className="block font-medium">{l.name}</span><span className="block text-xs text-amber-800 dark:text-amber-300">{f.join(" | ")}</span></span><span className="flex shrink-0 items-center gap-2 text-sm font-semibold tabular-nums">{fmt$(amount)}<ChevronRight className="h-4 w-4"/></span></button>)}
+      </section>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Link className="rounded-xl border bg-card p-4 hover:bg-muted/30" href={`/bd/opportunities/${opp}/registers?kind=risk`}><p className="font-semibold">Risk register</p><p className="mt-1 text-sm text-muted-foreground">Review evidence and contingency basis.</p></Link>
+        {props.canRunRfp && <Link className="rounded-xl border bg-card p-4 hover:bg-muted/30" href={`/bd/opportunities/${opp}/benchmarks`}><p className="font-semibold">Historical pricing</p><p className="mt-1 text-sm text-muted-foreground">Compare carried costs to verified observations.</p></Link>}
       </div>
-
-      <nav className="flex flex-wrap gap-1 border-b text-sm" role="tablist" aria-label="Bid sheet">
-        {TABS.map(([k, t]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            className={cn("border-b-2 px-3 py-2 font-medium", tab === k ? "border-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
-            {t}
-          </button>
-        ))}
-      </nav>
-
-      {tab === "overview" ? overviewTab : tab === "lines" ? linesTab : tab === "bidders" ? biddersTab : tab === "gc" ? gcTab : summaryTab}
+    </div>
+  );
+  return (
+    <div className="min-w-0 space-y-5">
+      <section aria-label="Working estimate totals" className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-sm lg:sticky lg:top-14 lg:z-20">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-3">
+          <div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-sky-400"/><span className="text-xs font-semibold uppercase tracking-widest text-slate-300">Working estimate</span><span className={cn("rounded-full px-2 py-0.5 text-xs",unresolved?"bg-amber-500/20 text-amber-200":"bg-sky-500/20 text-sky-200")}>{unresolved ? unresolved+" unpriced / pending" : "Line pricing complete"}</span></div>
+          <span role={status?.kind==="error"?"alert":"status"} className={cn("text-xs",status?.kind==="error"?"text-red-300":"text-slate-300")}>{status?.text ?? "Not a submitted price"}</span>
+        </div>
+        <div className="grid grid-cols-2 divide-x divide-white/10 sm:grid-cols-3 xl:grid-cols-6">
+          {money.map((m)=><div key={m.label} className={cn("min-w-0 px-4 py-4 sm:px-5",m.accent&&"bg-sky-900/35")}><p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">{m.label}</p><p className={cn("mt-1 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-xl",m.accent?"text-sky-200":"text-white")}>{m.value}</p></div>)}
+        </div>
+        <div className="flex flex-wrap items-center gap-3 border-t border-white/10 px-5 py-2.5"><span className="text-xs text-slate-300">{pricedCount} of {inScopeCount} scope lines priced</span><div className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="Scope pricing completion" aria-valuemin={0} aria-valuemax={100} aria-valuenow={completion}><div className="h-full rounded-full bg-sky-400" style={{width:completion+"%"}}/></div><span className="text-xs font-semibold tabular-nums text-sky-200">{completion}%</span><button type="button" onClick={()=>goTab("review")} className="flex items-center gap-1 text-xs font-medium text-amber-200 hover:underline">{needs.length} review flags <ArrowRight className="h-3 w-3"/></button></div>
+      </section>
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[235px_minmax(0,1fr)]">
+        <aside aria-label="Estimate navigation" className="min-w-0 rounded-xl border bg-card p-2 xl:sticky xl:top-[15rem] xl:max-h-[calc(100vh-16rem)] xl:overflow-y-auto">
+          <p className="px-3 pb-2 pt-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Workspace</p>
+          {nav("Estimate overview","Price composition",tab==="overview",()=>goTab("overview"),<Layers3 className="h-4 w-4 shrink-0"/>)}
+          {nav("Bidders & vendors",bidders.length+" section registrations",tab==="bidders",()=>goTab("bidders"),<Users className="h-4 w-4 shrink-0"/>)}
+          <p className="mt-2 border-t px-3 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Estimate sections</p>
+          <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 xl:grid-cols-1">
+          {SECTIONS.map((s)=>{const health=sectionHealth(s.code);const active=s.code==="A"?tab==="gc":tab==="lines"&&sec===s.code;return <button type="button" key={s.code} aria-current={active?"page":undefined} onClick={()=>goSection(s.code)} className={cn("rounded-lg px-3 py-2.5 text-left transition-colors",active?"bg-blue-50 ring-1 ring-blue-200 dark:bg-blue-950 dark:ring-blue-900":"hover:bg-muted/70")}><span className="flex items-center gap-2"><span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold",active?"bg-blue-700 text-white":"bg-muted text-muted-foreground")}>{s.code}</span><span className="min-w-0 flex-1 text-xs font-semibold">{s.name}</span></span><span className="mt-1 flex items-center justify-between gap-2 pl-9 text-[11px]"><span className="font-medium tabular-nums">{fmt$(r.sections[s.code])}</span>{s.code!=="A"&&<span className={cn("tabular-nums",health.missing?"text-amber-700 dark:text-amber-300":"text-muted-foreground")}>{health.priced}/{health.total}</span>}</span>{s.code!=="A"&&health.total>0&&<span className="ml-9 mt-1.5 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-blue-600" style={{width:100*health.priced/health.total+"%"}}/></span>}</button>})}
+          </div>
+          {nav("H - Commercial","Rates & allowances",tab==="summary",()=>goTab("summary"),<span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold">H</span>)}
+          <p className="mt-2 border-t px-3 pb-2 pt-4 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Check & finalize</p>
+          {nav("Final review",needs.length+" flagged lines",tab==="review",()=>goTab("review"),<ClipboardCheck className="h-4 w-4 shrink-0"/>)}
+          <Link href={`/bd/opportunities/${opp}/proposals`} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-muted/70"><CheckCircle2 className="h-4 w-4 shrink-0"/> Proposal approvals <ChevronRight className="ml-auto h-4 w-4 opacity-50"/></Link>
+        </aside>
+        <div className="min-w-0">{tab==="overview"?overviewTab:tab==="lines"?linesTab:tab==="bidders"?biddersTab:tab==="gc"?gcTab:tab==="summary"?summaryTab:reviewTab}</div>
+      </div>
+      <dialog ref={dialogRef} aria-labelledby="estimate-line-title" onClose={()=>setOpen(null)} onCancel={()=>setOpen(null)} className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-[920px] overflow-y-auto border-l bg-background p-0 text-foreground shadow-2xl backdrop:bg-slate-950/50">
+        {selected&&<><header className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b bg-background px-5 py-5 sm:px-7"><div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Section {selected.section} / {selected.code}</p><h2 id="estimate-line-title" className="mt-1 text-xl font-semibold tracking-tight">{selected.name}</h2><p className="mt-2 text-sm text-muted-foreground">{prices.get(selected.id)!.basis} | <span className="font-semibold text-foreground">{prices.get(selected.id)!.amount==null?"Unpriced":fmt$(prices.get(selected.id)!.amount!)}</span></p></div><Button variant="outline" size="sm" type="button" onClick={()=>setOpen(null)} aria-label="Close line detail"><X className="h-4 w-4"/></Button></header>{lineDetail(selected)}<footer className="sticky bottom-0 flex items-center justify-between gap-4 border-t bg-background px-5 py-3"><span role="status" className={cn("text-xs",status?.kind==="error"?"text-destructive":"text-muted-foreground")}>{status?.text??"Edits save when you leave a field."}</span><Button type="button" onClick={()=>setOpen(null)}>Done</Button></footer></>}
+      </dialog>
     </div>
   );
 }
