@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { ArrowRight, CalendarDays, ChevronRight, ClipboardList, FileText, Layers3, MessageSquare, ShieldAlert, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -34,7 +34,7 @@ import {
 } from "@/lib/bd";
 import { bdClient, loadBdOwners, loadBdPeople, ownerLabel } from "@/lib/bd-db";
 import { oppLite } from "@/lib/bd-load";
-import { priceLines, perWatt, rollup, type Carry } from "@/lib/bid-sheet";
+import { priceLines, perWatt, rollup, SECTIONS, type Carry, type Rollup } from "@/lib/bid-sheet";
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -42,6 +42,7 @@ import { can, canWith } from "@/lib/roles";
 import { rfpClient } from "@/lib/rfp-db";
 import { getEffectiveRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
+import { isActiveRecord, phaseLabel } from "@/lib/preconstruction";
 import {
   addBid,
   deleteBid,
@@ -55,7 +56,7 @@ import {
 } from "../../actions";
 import { ActionForm } from "../../_components/action-form";
 import { BidFields } from "../../_components/bid-fields";
-import { Card, Empty, Field, Select, StagePill, TextArea, TextLink, tdClass, thClass } from "../../_components/fields";
+import { Card, Empty, Field, Select, StagePill, TextArea, TextLink } from "../../_components/fields";
 import { LogTouchFields } from "../../_components/log-touch-fields";
 import { OpportunityFields } from "../../_components/opportunity-fields";
 import {
@@ -115,12 +116,12 @@ export default async function OpportunityPage({
   const takeoffCount = takeoff.data?.length ?? 0;
   // Bid sheet summary (0099). Missing table or no sheet: the row offers to start one.
   const bs = await loadBidSheet(bidSheetClient(supabase), opp.id);
-  let bidSheet: { sell: number; perW: number | null; missing: number } | null = null;
-  if (bs.sheet) {
+  let bidSheet: (Rollup & { perW: number | null; scope: number; priced: number }) | null = null;
+  if (bs.sheet && !bs.error) {
     const entries = new Map(bs.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, b]));
     const priced = priceLines(bs.lines, bs.bidders, (lineId, bidderId) => entries.get(`${lineId}:${bidderId}`), bs.sheet.default_carry as Carry);
     const r = rollup(bs.sheet, bs.gc, bs.lines.map((l) => ({ section: l.section, price: priced.get(l.id)! })));
-    bidSheet = { sell: r.sell, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), missing: r.missing };
+    bidSheet = { ...r, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), scope: [...priced.values()].filter(p=>p.status!=="excluded").length, priced: [...priced.values()].filter(p=>p.status==="priced").length };
   }
 
   const company = (companies.data ?? []).find((c) => c.id === opp.company_id);
@@ -144,6 +145,24 @@ export default async function OpportunityPage({
   const canRunRfp = canWith(effective, grants, "runRfp");
   const roundResult = canRunRfp ? await rfpClient(supabase).from("rfp_rounds").select("id, label, due_date, status").eq("opportunity_id", opp.id).order("due_date") : null;
   const rounds = roundResult?.data ?? [];
+  const [taskResult,recordResult,draftResult,quoteResult]=await Promise.all([
+    db.from("bd_precon_tasks").select("id,title,status,due_date,owner_id,phase").eq("opportunity_id",opp.id).order("due_date"),
+    db.from("bd_precon_records").select("id,kind,title,status,due_date,likelihood,impact").eq("opportunity_id",opp.id).order("due_date"),
+    db.from("bd_proposal_drafts").select("id,status,price,created_at").eq("opportunity_id",opp.id).order("created_at",{ascending:false}),
+    canRunRfp&&rounds.length?rfpClient(supabase).from("rfp_bidders").select("id,status,lines_confirmed_at,validity_date").in("round_id",rounds.map(r=>r.id)):Promise.resolve(null),
+  ]);
+  const taskRows=taskResult.data??[],records=recordResult.data??[],drafts=draftResult.data??[],quotes=quoteResult?.data??[];
+  const openTasks=taskRows.filter(t=>t.status!=="done");
+  const overdue=openTasks.filter(t=>t.due_date<today);
+  const blocked=openTasks.filter(t=>t.status==="blocked");
+  const activeRecords=(kind:string)=>records.filter(r=>r.kind===kind&&isActiveRecord(r.kind,r.status));
+  const docs=records.filter(r=>r.kind==="document"&&r.status!=="superseded");
+  const reviewDrafts=drafts.filter(d=>d.status==="review");
+  const pendingPrice=bidSheet?bidSheet.missing+bidSheet.selfPending:null;
+  const completeness=bidSheet&&bidSheet.scope>0?Math.round(bidSheet.priced/bidSheet.scope*100):0;
+  const workspace=`/bd/opportunities/${opp.id}`;
+  const dataIssue=!!(taskResult.error||recordResult.error||draftResult.error||bs.error||takeoff.error||roundResult?.error||quoteResult?.error||bids.error||activities.error);
+  const currentDraft=drafts.find(d=>["draft","review","approved"].includes(d.status));
   const breakdown = rollUpCostLines(costLines ?? []);
   const breakdownMatchesPrice = !!latest && Math.round(breakdown.total) === Math.round(latest.price);
   // Before 0104 the column is absent; read it as blank.
@@ -239,29 +258,34 @@ export default async function OpportunityPage({
     };
   }
 
-  // ---- the four numbers ----
-  const sizeBox = (
-    <NumberBox
-      label="Size"
-      value={lite.size_mw_dc ? `${fmtNum(lite.size_mw_dc)} MW DC` : "Not set"}
-      sub={mwh ? `${fmtNum(mwh)} MWh storage` : undefined}
-    />
-  );
-  const dateIsDecision = opp.stage === "submitted" || opp.stage === "shortlist";
-  const keyDate = dateIsDecision ? opp.expected_decision_date : opp.bid_due_date;
-  const keyDue = keyDate ? dueText(keyDate, today, "in") : null;
-  const valueSub = (price: number) => {
-    const w = dollarsPerWatt(price, lite.size_mw_dc);
-    return w === null ? "$/W needs a size" : `${formatPerWatt(w)} DC`;
-  };
-
+  const dateIsDecision=opp.stage==="submitted"||opp.stage==="shortlist";
+  const keyDate=dateIsDecision?opp.expected_decision_date:opp.bid_due_date;
+  const keyDue=keyDate?dueText(keyDate,today,"in"):null;
+  const attention:{label:string;detail:string;href:string;urgent?:boolean}[]=[];
+  if(open){
+    if(!keyDate)attention.push({label:dateIsDecision?"Decision date not set":"Bid deadline not set",detail:"Confirm the date in opportunity details.",href:workspace+"#details"});
+    if(keyDue?.tone==="late")attention.push({label:dateIsDecision?"Decision overdue":"Bid deadline passed",detail:formatDate(keyDate!),href:workspace+"#details",urgent:true});
+    if(bs.error)attention.push({label:"Estimate unavailable",detail:"Check estimate access and data.",href:workspace+"/bid-sheet",urgent:true});
+    else if(!bidSheet)attention.push({label:"Start the estimate",detail:"Set up pricing for the opportunity.",href:workspace+"/bid-sheet"});
+    else if(pendingPrice)attention.push({label:pendingPrice+" scope items need pricing",detail:"Resolve missing or self-perform pending costs.",href:workspace+"/bid-sheet",urgent:true});
+    if(!taskResult.error&&overdue.length)attention.push({label:overdue.length+" overdue deliverables",detail:"Review assignments and due dates.",href:workspace+"/work",urgent:true});
+    if(!taskResult.error&&blocked.length)attention.push({label:blocked.length+" blocked deliverables",detail:"Resolve dependencies in the work plan.",href:workspace+"/work",urgent:true});
+    if(!recordResult.error&&activeRecords("document").length)attention.push({label:activeRecords("document").length+" missing documents",detail:"Confirm drawing and reference files.",href:workspace+"/registers?kind=document"});
+    if(!recordResult.error&&activeRecords("rfi").length)attention.push({label:activeRecords("rfi").length+" open RFIs",detail:"Resolve scope questions before pricing approval.",href:workspace+"/registers?kind=rfi"});
+    if(!recordResult.error&&activeRecords("risk").length)attention.push({label:activeRecords("risk").length+" active risks",detail:"Review evidence, allowances and contingency basis.",href:workspace+"/registers?kind=risk"});
+    if(!draftResult.error&&reviewDrafts.length)attention.push({label:reviewDrafts.length+" proposal revisions awaiting review",detail:"Check the frozen price and client scope.",href:workspace+"/proposals"});
+    if(!nextStep)attention.push({label:"Next action not assigned",detail:"Set one concrete next step and follow-up date.",href:workspace+"#details"});
+  }
   return (
     <PanelProvider panels={panels}>
-      <div className="space-y-5">
-        {/* ---- 1. header ---- */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 space-y-6">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Opportunity overview</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{opp.name}</h1><StagePill stage={opp.stage} label={stageLabel}/></div>
+            <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">{company?<TextLink href={`/bd/clients/${company.id}`}>{company.name}</TextLink>:"No client"}{[opp.county,opp.state].filter(Boolean).length>0&&<span>{[opp.county,opp.state].filter(Boolean).join(", ")}</span>}{opp.bd_owner_id&&<span>Owner: {ownerLabel(opp.bd_owner_id,ownerName)}</span>}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-semibold">{opp.name}</h1>
               <StagePill stage={opp.stage} label={stageLabel} />
             </div>
@@ -277,7 +301,7 @@ export default async function OpportunityPage({
               <>
                 <PanelButton panel="log">Log touch</PanelButton>
                 <PanelButton panel="bid" variant="outline">
-                  Add bid
+                  Record submission
                 </PanelButton>
               </>
             )}
@@ -295,7 +319,7 @@ export default async function OpportunityPage({
                   <Link href={`/bd/opportunities/${opp.id}/transfer`}>Transfer to project</Link>
                 </Button>
               ) : (
-                <span className="text-sm text-muted-foreground">Waiting on Phil to set up the project</span>
+                <span className="text-sm text-muted-foreground">Waiting for authorized project setup</span>
               ))}
             <MoreMenu
               items={
@@ -312,77 +336,64 @@ export default async function OpportunityPage({
               }
             />
           </div>
+        </header>
+        <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-sm">
+          <div className="grid gap-5 p-5 sm:p-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-slate-400">{open?(bidSheet?"Working EPC estimate":"Opportunity value"):"Final submitted price"}</p>
+              <p className="mt-2 break-words text-3xl font-semibold tracking-tight tabular-nums text-sky-200 sm:text-4xl">{open&&bidSheet?formatWholeUsd(bidSheet.sell):latest?formatWholeUsd(latest.price):open&&lite.est_value!==null?formatWholeUsd(lite.est_value):"Not set"}</p>
+              <p className="mt-2 text-sm text-slate-400">{open&&bidSheet?(pendingPrice?pendingPrice+" unpriced or pending scope items | Working total, not submitted":"Line pricing complete | Review required before submission"):latest?"Submitted "+formatDate(latest.submitted_on):"No submitted price on record"}</p>
+              {open&&<div className="mt-5"><Link href={dateIsDecision?workspace+"#activity":workspace+"/bid-sheet"} className="inline-flex items-center gap-2 rounded-lg bg-sky-300 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-200">{dateIsDecision?"View communications":bidSheet?"Open estimate":"Start estimate"}<ArrowRight className="h-4 w-4"/></Link></div>}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <HeroMetric label={open&&bidSheet?"Total cost":"Size"} value={open&&bidSheet?formatWholeUsd(bidSheet.sell-bidSheet.profit):lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"} />
+              <HeroMetric label={open&&bidSheet?"Gross profit / margin":"Win probability"} value={open&&bidSheet?formatWholeUsd(bidSheet.profit)+(bidSheet.sell>0?" / "+(100*bidSheet.profit/bidSheet.sell).toFixed(1)+"%":""):open?probabilityOf(lite)+"%":stageLabel}/>
+              <HeroMetric label={open&&bidSheet?"$/W DC":"Storage"} value={open&&bidSheet?(bidSheet.perW===null?"Not set":"$"+bidSheet.perW.toFixed(3)):mwh?fmtNum(mwh)+" MWh":"Not set"}/>
+              <HeroMetric label={open?(dateIsDecision?"Expected decision":"Bid due"):"Decided"} value={open?(keyDate?formatDate(keyDate):"Not set"):opp.outcome_date?formatDate(opp.outcome_date):"Not set"} sub={open?keyDue?.text:undefined} urgent={keyDue?.tone==="late"||keyDue?.tone==="today"}/>
+            </div>
+          </div>
+          <div className="grid gap-3 border-t border-white/10 px-5 py-3 text-xs text-slate-300 sm:grid-cols-2 lg:grid-cols-4 sm:px-6">
+            <span>System: <strong className="text-white">{lite.size_mw_dc?fmtNum(lite.size_mw_dc)+" MWdc":"Not set"}{mwh?" / "+fmtNum(mwh)+" MWh":""}</strong></span>
+            <span>Latest submitted: <strong className="text-white">{latest?formatCompactUsd(latest.price):"None"}</strong></span>
+            <span>Probability: <strong className="text-white">{open?probabilityOf(lite)+"%":"Closed"}</strong></span>
+            <span>Weighted pipeline: <strong className="text-white">{open&&value!==null?formatCompactUsd(weighted):"-"}</strong></span>
+          </div>
+        </section>
+        {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
+        {open&&<section className="overflow-hidden rounded-xl border bg-card">
+          <div className="flex flex-wrap items-start justify-between gap-3 p-5"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial progression</p><h2 className="mt-1 text-xl font-semibold">Where the bid stands</h2></div><PanelButton panel="edit" variant="outline">Update details</PanelButton></div>
+          <StageTracker stage={opp.stage}/>
+          <div className="border-t p-4"><NextStepBar step={nextStep} followUp={opp.next_follow_up_date} today={today}/></div>
+        </section>}
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <section className="min-w-0 rounded-xl border bg-card p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Pricing</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Estimate composition</h2><p className="mt-1 text-sm text-muted-foreground">Direct cost by work package. Working values are not submitted prices.</p></div><Button asChild size="sm"><Link href={workspace+"/bid-sheet"}>{bidSheet?"Open estimate":"Start estimate"}<ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div>
+            {bidSheet?<><div className="mt-5 rounded-xl bg-muted/30 p-4"><div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">Scope pricing</span><strong className="text-sm tabular-nums">{bidSheet.priced}/{bidSheet.scope} ({completeness}%)</strong></div><div role="progressbar" aria-label="Scope pricing completeness" aria-valuenow={completeness} aria-valuemin={0} aria-valuemax={100} className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-blue-600" style={{width:completeness+"%"}}/></div><p className="mt-2 text-xs text-muted-foreground">Line pricing only. Schedule, rates, scope and risk still require review.</p></div>
+            <div className="mt-4 space-y-1">{SECTIONS.map(s=><Link href={workspace+"/bid-sheet?section="+s.code} key={s.code} className="grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-muted/50"><span className="grid h-8 w-8 place-items-center rounded-lg bg-muted text-xs font-semibold">{s.code}</span><span className="min-w-0"><span className="block text-sm font-medium">{s.name}</span><span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-blue-600" style={{width:Math.min(100,Math.max(0,bidSheet.direct?100*bidSheet.sections[s.code]/bidSheet.direct:0))+"%"}}/></span></span><span className="text-sm font-semibold tabular-nums">{formatWholeUsd(bidSheet.sections[s.code])}</span></Link>)}</div>
+            <div className="mt-3 flex justify-between border-t pt-3 text-sm font-semibold"><span>Direct cost</span><span className="tabular-nums">{formatWholeUsd(bidSheet.direct)}</span></div></>:<div className="mt-4 rounded-xl border border-dashed p-6 text-sm text-muted-foreground">{bs.error?"Estimate unavailable.":"No working estimate yet. Start pricing to see costs, margin and completeness here."}</div>}
+          </section>
+          <section className="min-w-0 rounded-xl border bg-card p-5">
+            <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Priority queue</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Needs attention</h2></div><span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold",attention.length?"bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200":"bg-muted text-muted-foreground")}>{attention.length}</span></div>
+            <div className="mt-4 space-y-2">{attention.length?attention.map(a=><Link key={a.label} href={a.href} className="flex items-start gap-3 rounded-xl border p-3 hover:bg-muted/40"><span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full",a.urgent?"bg-amber-500":"bg-blue-500")}/><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{a.label}</span><span className="mt-1 block text-xs text-muted-foreground">{a.detail}</span></span><ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground"/></Link>):<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{dataIssue?"Check unavailable records before assessing readiness.":open?"No issues flagged by the current records. Review the bid requirements separately.":"This opportunity is closed. Review its outcome and submitted record below."}</p>}</div>
+            {open&&<div className="mt-4 flex items-center justify-between border-t pt-4"><span className="text-sm text-muted-foreground">Next deliverables</span><TextLink href={workspace+"/work"}>Open work plan</TextLink></div>}
+            {open&&openTasks.slice(0,3).map(t=><Link key={t.id} href={workspace+"/work"} className="mt-2 block rounded-lg bg-muted/25 p-3 hover:bg-muted/50"><span className="block text-xs text-muted-foreground">{phaseLabel(t.phase)} / {formatDate(t.due_date)}</span><span className="text-sm font-medium">{t.title}</span></Link>)}
+          </section>
         </div>
-
-        {open && (
-          <>
-            {/* ---- 2. stage tracker ---- */}
-            <StageTracker stage={opp.stage} />
-
-            {/* ---- 3. next step ---- */}
-            <NextStepBar step={nextStep} followUp={opp.next_follow_up_date} today={today} />
-          </>
-        )}
-
-        {/* ---- 4. the numbers ---- */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {open ? (
-            <>
-              {latest ? (
-                <NumberBox label="Latest bid" value={formatCompactUsd(latest.price)} sub={valueSub(latest.price)} />
-              ) : lite.est_value !== null ? (
-                <NumberBox label="Estimated value" value={formatCompactUsd(lite.est_value)} sub="No bid yet" />
-              ) : (
-                <NumberBox label="Value" value="Not set" sub="No bid yet" muted />
-              )}
-              {sizeBox}
-              <NumberBox
-                label={dateIsDecision ? "Expected decision" : "Bid due"}
-                value={keyDate ? formatDate(keyDate) : "Not set"}
-                sub={keyDue?.text}
-                tone={keyDue?.tone}
-                muted={!keyDate}
-              />
-              <NumberBox
-                label="Win probability"
-                value={`${probabilityOf(lite)}%`}
-                sub={value === null ? "No value to weight" : `${formatCompactUsd(weighted)} weighted`}
-              />
-            </>
-          ) : (
-            <>
-              {latest ? (
-                <NumberBox label="Final bid" value={formatCompactUsd(latest.price)} sub={valueSub(latest.price)} />
-              ) : (
-                <NumberBox label="Final bid" value="None" sub="No bid on file" muted />
-              )}
-              {sizeBox}
-              <NumberBox label="Decided" value={opp.outcome_date ? formatDate(opp.outcome_date) : "Not set"} muted={!opp.outcome_date} />
-              <NumberBox label="Last touch" value={lastTouch ? formatDate(lastTouch) : "None"} muted={!lastTouch} />
-            </>
-          )}
-        </div>
-
-        <nav aria-label="Opportunity workspace" className="flex flex-wrap gap-2 rounded-lg border bg-card p-3 text-sm">
-          <TextLink href={`/bd/opportunities/${opp.id}/work`}>Work plan &amp; portfolio</TextLink>
-          {(["document","rfi","risk","milestone","assumption","exclusion"] as const).map((kind,i)=><Fragment key={kind}><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/opportunities/${opp.id}/registers?kind=${kind}`}>{["Documents","RFIs","Risks","Schedule","Assumptions","Exclusions"][i]}</TextLink></Fragment>)}
-          <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href={`/bd/opportunities/${opp.id}/proposals`}>Proposal approvals</TextLink>
-          <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href="#bids">Submitted proposals</TextLink>
-          <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>Takeoff</TextLink>
-          <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href={`/bd/opportunities/${opp.id}/bid-sheet`}>Estimate</TextLink>
-          {canRunRfp && <><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`#rfp-rounds`}>RFPs &amp; RFQs</TextLink><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/quotes?opportunity=${opp.id}`}>Bids &amp; quotes</TextLink><span aria-hidden="true" className="text-muted-foreground">/</span><TextLink href={`/bd/opportunities/${opp.id}/quote-import`}>Import quote</TextLink></>}
-          <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href="#activity">Communications</TextLink>
-          <span aria-hidden="true" className="text-muted-foreground">/</span>
-          <TextLink href="#details">Details</TextLink>
-        </nav>
-        {/* ---- 5. the work, and the details ---- */}
-        <div className="grid gap-5 lg:grid-cols-3">
-          <div className="min-w-0 space-y-5 lg:col-span-2">
+        <section className="space-y-3">
+          <div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Preconstruction workflow</p><h2 className="mt-1 text-xl font-semibold tracking-tight">Workspaces</h2><p className="mt-1 text-sm text-muted-foreground">Open any part of the bid without losing the opportunity context.</p></div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <WorkspaceTile icon={<ClipboardList className="h-5 w-5"/>} title="Work plan" metric={taskResult.error?"Unavailable":taskRows.filter(t=>t.status==="done").length+" / "+taskRows.length+" complete"} detail={taskResult.error?"Check access":overdue.length+" overdue / "+blocked.length+" blocked"} href={workspace+"/work"}/>
+            <WorkspaceTile icon={<FileText className="h-5 w-5"/>} title="Documents & scope" metric={recordResult.error?"Unavailable":docs.filter(r=>r.status==="verified").length+" / "+docs.length+" verified"} detail={recordResult.error?"Check access":activeRecords("document").length+" missing / "+activeRecords("rfi").length+" open RFIs"} href={workspace+"/registers?kind=document"}/>
+            <WorkspaceTile icon={<Layers3 className="h-5 w-5"/>} title="Takeoff" metric={takeoff.error?"Unavailable":takeoffCount+" pay items"} detail="Quantities and source drawings" href={workspace+"/takeoff"}/>
+            {canRunRfp&&<WorkspaceTile icon={<Users className="h-5 w-5"/>} title="RFPs & vendor quotes" metric={roundResult?.error||quoteResult?.error?"Unavailable":rounds.length+" rounds / "+quotes.length+" bidder records"} detail={roundResult?.error||quoteResult?.error?"Check access":quotes.filter(q=>q.lines_confirmed_at).length+" confirmed quotes"} href={workspace+"/sourcing"}/>}
+            <WorkspaceTile icon={<CalendarDays className="h-5 w-5"/>} title="Schedule" metric={recordResult.error?"Unavailable":records.filter(r=>r.kind==="milestone").length+" milestones"} detail={recordResult.error?"Check access":activeRecords("milestone").length+" incomplete milestones"} href={workspace+"/registers?kind=milestone"}/>
+            <WorkspaceTile icon={<ShieldAlert className="h-5 w-5"/>} title="Risk & clarifications" metric={recordResult.error?"Unavailable":activeRecords("risk").length+" active risks"} detail={recordResult.error?"Check access":activeRecords("assumption").length+" open assumptions / "+activeRecords("exclusion").length+" open exclusions"} href={workspace+"/registers?kind=risk"}/>
+            <WorkspaceTile icon={<TrendingUp className="h-5 w-5"/>} title="Proposal approvals" metric={draftResult.error?"Unavailable":currentDraft?currentDraft.status.replaceAll("_"," "):"No active draft"} detail={bids.error?"Submission records unavailable":bidRows.length+" submitted revisions"} href={workspace+"/proposals"}/>
+            <WorkspaceTile icon={<MessageSquare className="h-5 w-5"/>} title="Communications" metric={activities.error?"Unavailable":(activities.data?.length??0)+" logged touches"} detail={lastTouch?"Last touch "+formatDate(lastTouch):"No touch recorded"} href={workspace+"#activity"}/>
+          </div>
+        </section>
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-5">
             {!open && (
               <Card id="outcome" title="Outcome">
                 <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -442,123 +453,12 @@ export default async function OpportunityPage({
               </Card>
             )}
 
-            {canRunRfp && <Card id="rfp-rounds" title="RFPs & RFQs" action={<TextLink href={`/rfp?opportunity=${opp.id}`}>Manage rounds</TextLink>}>
-              {roundResult?.error ? <Empty>Could not load bid rounds. Open the RFP workspace to check.</Empty> : rounds.length ? (
-                <div className="divide-y rounded-md border">{rounds.map((r) => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"><TextLink href={`/rfp/${r.id}`}>{r.label}</TextLink><span className="text-muted-foreground">{r.status} {r.due_date ? ` / Due ${formatDate(r.due_date)}` : ""}</span></div>)}</div>
-              ) : <Empty>No rounds for this opportunity yet.</Empty>}
-            </Card>}
-            <Card id="bids" title="Bid prep & submitted proposals">
-              <div className="divide-y rounded-md border">
-                <PrepRow
-                  label="Takeoff"
-                  status={takeoffCount ? `${takeoffCount} ${takeoffCount === 1 ? "quantity" : "quantities"}` : "No site files"}
-                  empty={!takeoffCount}
-                  action={<TextLink href={`/bd/opportunities/${opp.id}/takeoff`}>{takeoffCount ? "Open" : "Add files"}</TextLink>}
-                />
-                <PrepRow
-                  label="Bid sheet"
-                  status={
-                    bidSheet ? (
-                      <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-                        <span className="font-medium tabular-nums">{formatWholeUsd(bidSheet.sell)}</span>
-                        <span className="tabular-nums">{bidSheet.perW == null ? "$/W needs a size" : `$${bidSheet.perW.toFixed(3)}/W`}</span>
-                        {bidSheet.missing > 0 && (
-                          <span className="text-amber-800 dark:text-amber-200">
-                            {bidSheet.missing} line{bidSheet.missing === 1 ? "" : "s"} missing a price
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      "Not started"
-                    )
-                  }
-                  empty={!bidSheet}
-                  action={<TextLink href={`/bd/opportunities/${opp.id}/bid-sheet`}>{bidSheet ? "Open" : "Start"}</TextLink>}
-                />
-                <PrepRow
-                  label="Submitted proposals"
-                  status={
-                    latest
-                      ? `${bidRows.length} on file, latest ${formatCompactUsd(latest.price)} on ${formatDate(latest.submitted_on)}`
-                      : "None submitted"
-                  }
-                  empty={!latest}
-                  action={open ? <PanelButton panel="bid" link>Add bid</PanelButton> : null}
-                />
-              </div>
-
-              {bidRows.length > 0 && (
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b">
-                        <th className={thClass}>Revision</th>
-                        <th className={thClass}>Submitted</th>
-                        <th className={cn(thClass, "text-right")}>Price</th>
-                        <th className={cn(thClass, "text-right")}>$/W</th>
-                        <th className={cn(thClass, "text-right")}>Margin</th>
-                        <th className={thClass}>Equipment</th>
-                        <th className={thClass}>Exclusions / notes</th>
-                        <th className={thClass} />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {bidRows.map((b) => (
-                        <Fragment key={b.id}>
-                          <tr className="border-b last:border-0">
-                            <td className={tdClass}>
-                              {REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL] ?? b.revision_type}
-                              {b.id === latest?.id && bidRows.length > 1 && (
-                                <span className="ml-1 text-xs text-muted-foreground">(of record)</span>
-                              )}
-                            </td>
-                            <td className={cn(tdClass, "whitespace-nowrap")}>{formatDate(b.submitted_on)}</td>
-                            <td className={cn(tdClass, "text-right tabular-nums")}>{formatCurrency(b.price)}</td>
-                            <td className={cn(tdClass, "text-right tabular-nums")}>
-                              {formatPerWatt(dollarsPerWatt(b.price, lite.size_mw_dc))}
-                            </td>
-                            <td className={cn(tdClass, "text-right tabular-nums")}>
-                              {b.margin_pct !== null ? `${Number(b.margin_pct)}%` : "-"}
-                            </td>
-                            <td className={tdClass}>
-                              {EQUIPMENT_LABEL[b.equipment_basis as keyof typeof EQUIPMENT_LABEL] ?? b.equipment_basis}
-                            </td>
-                            <td className={cn(tdClass, "min-w-40 max-w-xs text-muted-foreground [overflow-wrap:anywhere]")}>
-                              {[b.exclusions, b.notes].filter(Boolean).join(" - ") || "-"}
-                              {b.proposal_url && (
-                                <>
-                                  {" "}
-                                  <a href={b.proposal_url} target="_blank" rel="noreferrer" className="underline">
-                                    Proposal
-                                  </a>
-                                </>
-                              )}
-                            </td>
-                            <td className={cn(tdClass, "text-right")}>
-                              <div className="flex justify-end gap-3">
-                                <Link
-                                  href={`/bd/opportunities/${opp.id}?editBid=${b.id}#bids`}
-                                  scroll={false}
-                                  className="text-xs text-muted-foreground hover:text-foreground"
-                                >
-                                  Edit
-                                </Link>
-                                <form action={deleteBid.bind(null, b.id, opp.id)}>
-                                  <button type="submit" className="text-xs text-muted-foreground hover:text-destructive">
-                                    Remove
-                                  </button>
-                                </form>
-                              </div>
-                            </td>
-                          </tr>
-                          {searchParams.editBid === b.id && (
-                            <tr className="border-b last:border-0">
-                              <td colSpan={8} className="bg-muted/30 p-4">
-                                <p className="mb-3 text-xs text-muted-foreground">
-                                  Corrects this bid in place. Stage, follow-up and history stay as they are. If the
-                                  client got a new price, add a revision instead so this one stays on record.
-                                </p>
-                                <ActionForm action={updateBid.bind(null, b.id, opp.id)} submitLabel="Save bid">
+            <Card id="bids" title="Submitted proposals" action={open?<Button asChild size="sm" variant="outline"><Link href={workspace+"/proposals"}>Proposal workspace</Link></Button>:undefined}>
+              {!bidRows.length&&<div className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">No actual submissions recorded. Use the proposal workspace to freeze and approve an estimate before sending; record only a proposal that has actually been sent.</div>}
+              {bidRows.length>0&&<div className="space-y-3">{bidRows.map(b=><article key={b.id} className="overflow-hidden rounded-xl border">
+                <div className="flex flex-wrap items-start justify-between gap-4 bg-muted/20 p-4"><div><div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">{REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type}</span>{b.id===latest?.id&&<span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs text-blue-900 dark:bg-blue-950 dark:text-blue-200">Of record</span>}</div><p className="mt-1 text-xs text-muted-foreground">Submitted {formatDate(b.submitted_on)}</p></div><div className="text-right"><p className="text-xl font-semibold tabular-nums">{formatCurrency(b.price)}</p><p className="text-xs text-muted-foreground">{formatPerWatt(dollarsPerWatt(b.price,lite.size_mw_dc))}</p></div></div>
+                <div className="space-y-3 p-4"><div className="flex flex-wrap gap-x-5 gap-y-2 text-sm"><span className="text-muted-foreground">Margin <strong className="text-foreground">{b.margin_pct===null?"-":Number(b.margin_pct)+"%"}</strong></span><span className="text-muted-foreground">Equipment <strong className="text-foreground">{EQUIPMENT_LABEL[b.equipment_basis as keyof typeof EQUIPMENT_LABEL]??b.equipment_basis}</strong></span></div>{(b.exclusions||b.notes)&&<p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{[b.exclusions,b.notes].filter(Boolean).join(" - ")}</p>}<div className="flex flex-wrap items-center gap-3 border-t pt-3">{b.proposal_url&&/^https?:\/\//i.test(b.proposal_url)&&<a href={b.proposal_url} target="_blank" rel="noreferrer" className="text-sm font-medium underline">Open submitted proposal</a>}<Link href={workspace+"?editBid="+b.id+"#bids"} scroll={false} className="text-sm font-medium hover:underline">Edit record</Link><form action={deleteBid.bind(null,b.id,opp.id)}><button type="submit" className="text-xs text-muted-foreground hover:text-destructive">Remove</button></form></div>
+                {searchParams.editBid===b.id&&<div className="space-y-3 rounded-lg border bg-muted/20 p-3"><p className="text-xs text-muted-foreground">Correct an existing record. If the client received a new price, create a new revision instead.</p><ActionForm action={updateBid.bind(null, b.id, opp.id)} submitLabel="Save bid">
                                   <BidFields
                                     idPrefix={`edit_${b.id}`}
                                     revisionType={b.revision_type}
@@ -570,23 +470,9 @@ export default async function OpportunityPage({
                                     exclusions={b.exclusions}
                                     notes={b.notes}
                                   />
-                                </ActionForm>
-                                <Link
-                                  href={`/bd/opportunities/${opp.id}#bids`}
-                                  scroll={false}
-                                  className="text-xs text-muted-foreground hover:text-foreground"
-                                >
-                                  Cancel
-                                </Link>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                                </ActionForm><Link href={workspace+"#bids"} scroll={false} className="text-xs hover:underline">Cancel</Link></div>}
+                </div></article>)}</div>}
+
             </Card>
 
             {latest && (
@@ -645,11 +531,11 @@ export default async function OpportunityPage({
               </Card>
             )}
 
-            <Card id="activity" title={`Communications (${activities.data?.length ?? 0})`}>
+            <Card id="activity" title={`Communications (${activities.data?.length ?? 0})`} action={open?<PanelButton panel="log" variant="outline">Log touch</PanelButton>:undefined}>
               {activities.data?.length ? (
-                <ul className="space-y-3 text-sm">
+                <ul className="relative space-y-0 border-l border-border pl-5 text-sm">
                   {activities.data.map((a) => (
-                    <li key={a.id} className="flex gap-3 border-b pb-3 last:border-0 last:pb-0">
+                    <li key={a.id} className="relative flex flex-wrap gap-x-3 gap-y-1 pb-5 last:pb-0"><span aria-hidden="true" className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-background bg-blue-500"/>
                       <span className="w-24 shrink-0 text-muted-foreground">{formatDate(a.occurred_on)}</span>
                       <div className="min-w-0">
                         <span className="font-medium">
@@ -669,7 +555,7 @@ export default async function OpportunityPage({
           </div>
 
           <div className="min-w-0 space-y-5">
-            <Card id="details" title="Details" action={<PanelButton panel="edit" link>Edit</PanelButton>}>
+            <Card id="details" title="Opportunity details" action={<PanelButton panel="edit" variant="outline">Edit</PanelButton>}>
               <dl className="space-y-3 text-sm">
                 <DetailRow label="Contact">
                   {contact ? (
@@ -711,32 +597,17 @@ const TONE_TEXT: Record<DueTone, string> = {
   future: "text-muted-foreground",
 };
 
-function NumberBox({
-  label,
-  value,
-  sub,
-  tone,
-  muted,
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  tone?: DueTone;
-  muted?: boolean;
-}) {
-  return (
-    <div className="rounded-lg border bg-card p-4 shadow-sm">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn("mt-1 text-xl font-semibold tabular-nums", muted && "text-muted-foreground")}>{value}</div>
-      {sub && <div className={cn("mt-0.5 text-xs", tone ? TONE_TEXT[tone] : "text-muted-foreground", tone === "late" && "font-medium")}>{sub}</div>}
-    </div>
-  );
+function HeroMetric({label,value,sub,urgent}:{label:string;value:string;sub?:string;urgent?:boolean}){
+  return <div className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-3 sm:p-4"><p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">{label}</p><p className="mt-1 break-words text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</p>{sub&&<p className={cn("mt-1 text-xs",urgent?"font-semibold text-amber-200":"text-slate-400")}>{sub}</p>}</div>;
+}
+function WorkspaceTile({title,metric,detail,href,icon}:{title:string;metric:string;detail:string;href:string;icon:React.ReactNode}){
+  return <Link href={href} className="group flex min-w-0 flex-col rounded-xl border bg-card p-4 transition-colors hover:border-blue-400 hover:bg-muted/20"><span className="flex items-center justify-between gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200">{icon}</span><ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-600"/></span><span className="mt-4 text-sm font-semibold">{title}</span><span className="mt-1 text-lg font-semibold tracking-tight tabular-nums">{metric}</span><span className="mt-1 text-xs text-muted-foreground">{detail}</span></Link>;
 }
 
 function StageTracker({ stage }: { stage: string }) {
   const current = TRACK.findIndex((t) => t.key === stage);
   return (
-    <ol className="flex rounded-lg border bg-card p-1 text-xs shadow-sm" aria-label="Stage">
+    <ol className="grid grid-cols-2 gap-2 px-5 pb-5 text-xs sm:grid-cols-5" aria-label="Stage">
       {TRACK.map((t, i) => {
         const isCurrent = i === current;
         const done = i < current;
@@ -745,10 +616,10 @@ function StageTracker({ stage }: { stage: string }) {
             key={t.key}
             aria-current={isCurrent ? "step" : undefined}
             className={cn(
-              "flex flex-1 items-center justify-center gap-1.5 rounded-md px-1 py-1.5 text-center leading-tight",
-              isCurrent && "bg-primary font-semibold text-primary-foreground",
-              done && "text-foreground",
-              !isCurrent && !done && "text-muted-foreground",
+              "flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-2 py-2.5 text-center leading-tight",
+              isCurrent && "border-blue-600 bg-blue-600 font-semibold text-white",
+              done && "border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100",
+              !isCurrent && !done && "bg-muted/30 text-muted-foreground",
             )}
           >
             {done && <span aria-hidden className="hidden h-1.5 w-1.5 shrink-0 rounded-full bg-foreground/60 sm:inline-block" />}
@@ -791,26 +662,6 @@ function NextStepBar({ step, followUp, today }: { step: string | null; followUp:
       <span className={cn("whitespace-nowrap text-sm font-medium", due ? TONE_TEXT[due.tone] : "text-muted-foreground", due?.tone === "future" && "text-foreground")}>
         {due ? due.text : "No follow-up date"}
       </span>
-    </div>
-  );
-}
-
-function PrepRow({
-  label,
-  status,
-  empty,
-  action,
-}: {
-  label: string;
-  status: React.ReactNode;
-  empty?: boolean;
-  action: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
-      <div className="w-20 shrink-0 font-medium">{label}</div>
-      <div className={cn("min-w-0 flex-1", empty && "text-muted-foreground")}>{status}</div>
-      {action && <div className="shrink-0">{action}</div>}
     </div>
   );
 }
