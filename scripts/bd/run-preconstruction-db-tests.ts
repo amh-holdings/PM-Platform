@@ -32,15 +32,15 @@ async function main(){
   await role("phil");
   await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[otherOpp,bidder,JSON.stringify({[quoteLine]:line})]));
   await q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:line})]);
-  assert.equal((await q<{amount:string}>("select amount from bid_sheet_bids"))[0].amount,"100");
+  assert.equal(Number((await q<{amount:string}>("select amount from bid_sheet_bids"))[0].amount),100);
   await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:line})]));
-  const version= (await q<{updated_at:Date}>("select updated_at from rfp_bidders where id=$1",[bidder]))[0].updated_at;
+  const version= (await q<{updated_at:string}>("select updated_at::text as updated_at from rfp_bidders where id=$1",[bidder]))[0].updated_at;
   await assert.rejects(()=>q("select replace_rfp_quote_lines($1,$2,$3,$4::jsonb,$5::jsonb)",[bidder,round,version,JSON.stringify([{package:"civil",description:null,amount:200}]),"{}"]));
   assert.equal((await q("select * from rfp_bid_lines where id=$1",[quoteLine])).length,1,"failed replace rolls back old lines");
   await q("select replace_rfp_quote_lines($1,$2,$3,$4::jsonb,$5::jsonb)",[bidder,round,version,JSON.stringify([{package:"civil",description:"Revised scope",amount:200}]),JSON.stringify({source_file_name:"rebid.xlsx",printed_total:200})]);
   await q("update rfp_bidders set lines_confirmed_at=now() where id=$1",[bidder]);
   assert.equal((await q("select * from rfp_bid_versions")).length,2);
-  assert.equal((await q<{amount:string}>("select amount from bid_sheet_bids"))[0].amount,"100","old estimate import stays frozen");
+  assert.equal(Number((await q<{amount:string}>("select amount from bid_sheet_bids"))[0].amount),100,"old estimate import stays frozen");
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,source_url,revision) values($1,$2,'document','Drawing','verified','https://example.com/rev1','1')",[doc,opp]);
   await assert.rejects(()=>q("update bd_precon_records set revision='2' where id=$1",[doc]));
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','Mobilize','planned','2027-02-01')",[milestone,opp]);
@@ -50,7 +50,7 @@ async function main(){
   await q("select transition_bd_proposal($1,'review')",[draft]);
   await role("bd");await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[draft]));
   await role("phil");await q("select transition_bd_proposal($1,'approve')",[draft]);
-  const submit=()=>q<{bid:string}>("select transition_bd_proposal($1,'submit','2026-12-01','https://example.com/proposal') as bid",[draft]);
+  const submit=()=>q<{bid:string}>("select transition_bd_proposal($1,'submit','2020-12-01','https://example.com/proposal') as bid",[draft]);
   const bid=(await submit())[0].bid;
   assert.equal((await submit())[0].bid,bid);assert.equal((await q("select * from bd_bids")).length,1);assert.equal((await q("select * from bd_activities")).length,1);
   const transfer=()=>q<{project:string}>("select transfer_bd_project_with_handoff($1,'Site','Client',120,1,null,null,null,$2) as project",[opp,bid]);
@@ -60,7 +60,7 @@ async function main(){
   assert.equal((await transfer())[0].project,project);
   assert.equal((await q("select * from projects")).length,1);
   await q("select apply_bd_handoff_budget($1,$2::jsonb)",[project,JSON.stringify({C:"300-1010"})]);
-  assert.equal((await q<{estimated_cost:string}>("select estimated_cost from cost_codes"))[0].estimated_cost,"100.00");
+  assert.equal(Number((await q<{estimated_cost:string}>("select estimated_cost from cost_codes"))[0].estimated_cost),100);
   await q("select apply_bd_handoff_budget($1,$2::jsonb)",[project,JSON.stringify({C:"300-1010"})]);
   assert.equal((await q("select * from cost_codes")).length,1);
   await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[project,JSON.stringify({[milestone]:"1"})]);

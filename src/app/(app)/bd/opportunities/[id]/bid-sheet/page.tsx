@@ -28,7 +28,7 @@ export default async function BidSheetPage({ params }: { params: { id: string } 
         </Link>
         <h1 className="mt-2 text-xl font-semibold">Bid sheet</h1>
         <Link href={`/bd/opportunities/${opp.id}/proposals`} className="mt-2 inline-block text-sm underline">Freeze estimate / proposal approvals</Link>
-        {canWith(effective,grants,"runRfp")&&<Link href="/bd/historical-pricing/rates" className="ml-4 inline-block text-sm underline">Master pricing benchmarks</Link>}
+        {canWith(effective,grants,"runRfp")&&<Link href={`/bd/opportunities/${opp.id}/benchmarks`} className="ml-4 inline-block text-sm underline">Compare estimate to historical rates</Link>}
         <p className="mt-0.5 text-sm text-muted-foreground">
           AHC&apos;s RFP Bid Leveling template: every line by code, sub prices by bidder, carried low, average, high or
           your own estimate, with the general conditions built from the schedule.
