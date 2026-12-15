@@ -121,7 +121,7 @@ export default async function OpportunityPage({
     const entries = new Map(bs.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, b]));
     const priced = priceLines(bs.lines, bs.bidders, (lineId, bidderId) => entries.get(`${lineId}:${bidderId}`), bs.sheet.default_carry as Carry);
     const r = rollup(bs.sheet, bs.gc, bs.lines.map((l) => ({ section: l.section, price: priced.get(l.id)! })));
-    bidSheet = { ...r, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), scope: [...priced.values()].filter(p=>p.status!=="excluded").length, priced: [...priced.values()].filter(p=>p.status==="priced").length };
+    bidSheet = { ...r, perW: perWatt(r.sell, opp.size_mw_dc == null ? null : Number(opp.size_mw_dc)), scope: Array.from(priced.values()).filter(p=>p.status!=="excluded").length, priced: Array.from(priced.values()).filter(p=>p.status==="priced").length };
   }
 
   const company = (companies.data ?? []).find((c) => c.id === opp.company_id);
