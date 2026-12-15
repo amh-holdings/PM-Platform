@@ -23,3 +23,10 @@ jobs:
       - run: npm run test:bid-sheet
       - run: npx tsx scripts/bd/run-preconstruction-tests.ts
       - run: npx tsx scripts/bd/run-preconstruction-db-tests.ts
+      - name: Compile full Next.js production bundle (no live database)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-not-a-secret
+          SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-not-a-secret
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
