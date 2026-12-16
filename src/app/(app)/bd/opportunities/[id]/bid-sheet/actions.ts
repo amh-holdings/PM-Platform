@@ -3,23 +3,16 @@
 import {planBid,escalationAllowance,type PhaseInputs} from "@/lib/bid-planning";
 import { revalidatePath } from "next/cache";
 
-import { EQUIPMENT_BASES, REVISION_TYPES, todayIso, isOpenStage } from "@/lib/bd";
-import { isIsoDate } from "@/lib/preconstruction";
-import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
+import { todayIso } from "@/lib/bd";
 import {
   CATALOG,
   GC_SEED,
-  breakdown,
   BID_SCOPES,
-  priceLines,
   quantitiesFromTakeoff,
-  rollup,
   type BidScope,
-  type Carry,
 } from "@/lib/bid-sheet";
 import {
   bidSheetClient,
-  loadBidSheet,
   type BidSheet,
   type BidSheetBidder,
   type BidSheetGcRow,
@@ -103,7 +96,7 @@ export async function createBidSheet(oppId: string): Promise<Result> {
       name: l.name,
       uom: l.uom,
       sort: i,
-      qty: q?.qty ?? (l.uom === "LS" ? 1 : null),
+      qty: q ? q.qty : (l.uom === "LS" ? 1 : null),
       qty_source: q ? "takeoff" : null,
       qty_note: q?.note ?? null,
       install: "sub",
@@ -131,7 +124,8 @@ export async function refreshFromTakeoff(oppId: string, sheetId: string): Promis
   for (const l of lines ?? []) {
     const q = qty.get(l.code);
     if (!q || l.qty_source === "entered") continue;
-    await client.from("bid_sheet_lines").update({ qty: q.qty, qty_source: "takeoff", qty_note: q.note }).eq("id", l.id);
+    const {error}=await client.from("bid_sheet_lines").update({ qty: q.qty, qty_source: "takeoff", qty_note: q.note }).eq("id", l.id).eq("sheet_id",sheetId);
+    if(error)return fail(error.message);
     n++;
   }
   paths(oppId);
@@ -363,73 +357,6 @@ export async function removeGcRow(oppId: string, rowId: string): Promise<Result>
   if (error) return fail(error.message);
   paths(oppId);
   return { ok: true, data: true };
-}
-
-// ------------------------------------------------------------------ save as a bid revision
-
-/**
- * Prices the sheet on the server (never trusting the page's numbers), saves the result as
- * a bid revision with its breakdown, and does what BD does when a price goes out.
- */
-export async function saveAsBidRevision(oppId: string, formData: FormData): Promise<Result<{ price: number }>> {
-  const denied = await requireBd();
-  if (denied) return fail(denied);
-  if (formData.get("confirm_submitted") !== "on") return fail("Confirm the proposal was actually sent before recording it.");
-  const client = db();
-  const s = await loadBidSheet(client, oppId);
-  if (s.error || !s.sheet) return fail(s.error ? migrationHint(s.error) : "Start the bid sheet first.");
-
-  const revision = String(formData.get("revision_type") ?? "final");
-  if (!(REVISION_TYPES as readonly string[]).includes(revision)) return fail("Choose the revision type.");
-  const submittedOn = String(formData.get("submitted_on") ?? "");
-  if (!isIsoDate(submittedOn) || submittedOn > todayIso()) return fail("Enter the actual submission date, no later than today.");
-  const decision = String(formData.get("expected_decision_date") ?? "").trim() || null;
-  if (revision !== "indicative" && !decision) return fail("Enter the expected decision date. A best guess is fine.");
-  const basis = String(formData.get("equipment_basis") ?? "epc_furnished");
-  if (!(EQUIPMENT_BASES as readonly string[]).includes(basis)) return fail("Choose the equipment basis.");
-
-  const entries = new Map(s.bids.map((b) => [`${b.line_id}:${b.bidder_id}`, b]));
-  const priced = priceLines(s.lines, s.bidders, (lineId, bidderId) => entries.get(`${lineId}:${bidderId}`), s.sheet.default_carry as Carry);
-  const prices = s.lines.map((l) => ({ code: l.code, section: l.section, price: priced.get(l.id)! }));
-  const r = rollup(s.sheet, s.gc, prices);
-  if ((r.missing || r.selfPending) && formData.get("allow_missing") !== "on") {
-    return fail(`${r.missing + r.selfPending} line${r.missing + r.selfPending === 1 ? " has" : "s have"} no price yet. Price them, mark them not in scope, or tick "Save anyway".`);
-  }
-  const price = Math.round(r.sell * 100) / 100;
-
-  const { data: opp, error: oppError } = await client.from("bd_opportunities").select("company_id, stage").eq("id", oppId).single();
-  if (oppError || !opp) return fail(oppError?.message ?? "That bid no longer exists.");
-  if (!isOpenStage(opp.stage)) return fail("Reopen the opportunity before recording a new submission.");
-  const { data: user } = await createClient().auth.getUser();
-  const me = user.user?.id ?? null;
-
-  const { data: bid, error } = await client
-    .from("bd_bids")
-    .insert({
-      opportunity_id: oppId,
-      revision_type: revision,
-      submitted_on: submittedOn,
-      price,
-      margin_pct: Number(s.sheet.profit_pct),
-      equipment_basis: basis,
-      exclusions: String(formData.get("exclusions") ?? "").trim() || null,
-      notes: "From the bid sheet",
-      created_by: me,
-    })
-    .select("id")
-    .single();
-  if (error || !bid) return fail(error?.message ?? "Could not save the bid.");
-
-  const lines = breakdown(r, prices.filter((p) => p.section === "D").map((p) => ({ code: p.code, amount: p.price.amount ?? 0 })));
-  const { error: lineError } = await client.from("bd_bid_cost_lines").insert(
-    lines.map((l, i) => ({ bid_id: bid.id, category: l.category, label: l.label, amount: l.amount, source_file: "Bid sheet", source_row: i + 1 })),
-  );
-  if (lineError) return fail(`Bid saved, but its breakdown did not: ${lineError.message}`);
-
-  await afterBidSubmitted(client, { oppId, opp, submittedOn, revision, decision, price, loggedBy: me });
-  paths(oppId);
-  revalidatePath(`/bd/clients/${opp.company_id}`);
-  return { ok: true, data: { price } };
 }
 
 /** Atomic, opportunity-scoped update of the three GC duration inputs. */

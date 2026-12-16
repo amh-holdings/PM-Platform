@@ -187,7 +187,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
             </button>
           )}
         </td>
-        <td className="px-3 py-2 text-right font-medium tabular-nums">{formatQuantity(item.quantity, item.unit)}</td>
+        <td className="px-3 py-2 text-right font-medium tabular-nums">{item.quantity==null?"Missing":formatQuantity(item.quantity, item.unit)}</td>
         <td className="px-3 py-2 text-right">
           <form
             action={(fd) => {
@@ -252,7 +252,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
                     {catches(item)}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
-                    {formatQuantity(item.quantity, item.unit)}
+                    {item.quantity==null?"Missing":formatQuantity(item.quantity, item.unit)}
                   </td>
                 </tr>
               ))}

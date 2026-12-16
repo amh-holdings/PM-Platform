@@ -45,7 +45,6 @@ import { getEffectiveRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
 import { isActiveRecord } from "@/lib/preconstruction";
 import {
-  addBid,
   deleteBid,
   deleteOpportunity,
   logActivity,
@@ -218,36 +217,6 @@ export default async function OpportunityPage({
         ),
       };
     }
-    panels.bid = {
-      title: "Record submitted proposal",
-      body: (
-        <>
-          <p className="mb-4 text-sm text-muted-foreground">
-            Only record a proposal after it has actually been sent. This moves the job to Submitted (Shortlist for a BAFO) and sets the next follow-up 7 days after the
-            submit date.
-          </p>
-          <ActionForm action={addBid.bind(null, opp.id)} submitLabel="Record submission">
-            <BidFields
-              idPrefix="add"
-              revisionType={bidRows.length ? "bafo" : "final"}
-              submittedOn={today}
-              equipmentBasis={latest?.equipment_basis ?? "epc_furnished"}
-              panel
-            >
-              <Field label="Expected decision" htmlFor="bid_expected_decision" hint="Best guess is fine. Optional on an indicative.">
-                <Input
-                  id="bid_expected_decision"
-                  name="expected_decision_date"
-                  type="date"
-                  defaultValue={opp.expected_decision_date ?? ""}
-                />
-              </Field>
-            </BidFields>
-            <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_submitted" required className="mt-1"/> I confirm this proposal was actually sent to the client.</label>
-          </ActionForm>
-        </>
-      ),
-    };
     panels.outcome = {
       title: "Record outcome",
       body: (
@@ -298,9 +267,7 @@ export default async function OpportunityPage({
             {open && (
               <>
                 <PanelButton panel="log">Log touch</PanelButton>
-                <PanelButton panel="bid" variant="outline">
-                  Record submission
-                </PanelButton>
+                <Button asChild size="sm" variant="outline"><Link href={workspace+"/proposals"}>Review proposal</Link></Button>
               </>
             )}
             {opp.stage === "won" &&

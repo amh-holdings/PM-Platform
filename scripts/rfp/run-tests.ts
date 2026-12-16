@@ -93,7 +93,8 @@ const lv2 = level({
 eq("a carry pointing at a bidder with no price is ignored", [lv2.rows[0].carried, lv2.rows[0].carriedBidderId], [null, null]);
 
 console.log("Foot check");
-eq("within a dollar foots", footCheck(100, [{ amount: 60 }, { amount: 40.5 }]), { extracted: 100.5, foots: true, difference: 0.5 });
+eq("nonzero cents do not foot", footCheck(100, [{ amount: 60 }, { amount: 40.5 }]), { extracted: 100.5, foots: false, difference: 0.5 });
+eq("exact cents foot", footCheck(100, [{ amount: 60 }, { amount: 40 }]), { extracted: 100, foots: true, difference: 0 });
 eq("off by more flags", footCheck(100, [{ amount: 60 }]).foots, false);
 eq("no printed total, no verdict", footCheck(null, [{ amount: 60 }]).foots, null);
 

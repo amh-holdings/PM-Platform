@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-3])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-4])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -25,7 +25,7 @@ async function main(){
   await q("insert into rfp_rounds(id,opportunity_id,label) values($1,$2,'R1')",[round,opp]);
   await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'Vendor','civil','received')",[bidder,round]);
   await q("insert into rfp_bid_lines(id,bidder_id,package,description,amount,sort_order) values($1,$2,'civil','Scope',100,1)",[quoteLine,bidder]);
-  await q("update rfp_bidders set lines_confirmed_at=now() where id=$1",[bidder]);
+  await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=(select sum(amount) from rfp_bid_lines where bidder_id=$1) where id=$1",[bidder]);
   assert.equal((await q("select * from rfp_bid_versions")).length,1);
   await role("bd");
   await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:line})]));
@@ -38,13 +38,13 @@ async function main(){
   await assert.rejects(()=>q("select replace_rfp_quote_lines($1,$2,$3,$4::jsonb,$5::jsonb)",[bidder,round,version,JSON.stringify([{package:"civil",description:null,amount:200}]),"{}"]));
   assert.equal((await q("select * from rfp_bid_lines where id=$1",[quoteLine])).length,1,"failed replace rolls back old lines");
   await q("select replace_rfp_quote_lines($1,$2,$3,$4::jsonb,$5::jsonb)",[bidder,round,version,JSON.stringify([{package:"civil",description:"Revised scope",amount:200}]),JSON.stringify({source_file_name:"rebid.xlsx",printed_total:200})]);
-  await q("update rfp_bidders set lines_confirmed_at=now() where id=$1",[bidder]);
+  await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=(select sum(amount) from rfp_bid_lines where bidder_id=$1) where id=$1",[bidder]);
   assert.equal((await q("select * from rfp_bid_versions")).length,2);
   assert.equal(Number((await q<{amount:string}>("select amount from bid_sheet_bids"))[0].amount),100,"old estimate import stays frozen");
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,source_url,revision) values($1,$2,'document','Drawing','verified','https://example.com/rev1','1')",[doc,opp]);
   await assert.rejects(()=>q("update bd_precon_records set revision='2' where id=$1",[doc]));
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','Mobilize','planned','2027-02-01')",[milestone,opp]);
-  const snapshot={rollup:{sections:{C:100},sell:120,profit:20}};
+  const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
   await q("select transition_bd_proposal($1,'review')",[draft]);

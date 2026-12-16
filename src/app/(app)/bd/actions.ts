@@ -5,8 +5,6 @@ import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { bdClient, loadBdOwners, missingNextStepColumn, ownerIdForEmail, type BdClient } from "@/lib/bd-db";
-import { afterBidSubmitted } from "@/lib/bd-bid-submitted";
-import { isIsoDate } from "@/lib/preconstruction";
 import {
   ACCOUNT_STAGES,
   ACCOUNT_TIERS,
@@ -502,52 +500,11 @@ export async function deleteOpportunity(oppId: string): Promise<void> {
 
 // ---------------------------------------------------------------- bids ----
 
-export async function addBid(oppId: string, _p: BdFormState, fd: FormData): Promise<BdFormState> {
-  const denied = await requireBd();
-  if (denied) return { error: denied };
-  if (fd.get("confirm_submitted") !== "on") return { error: "Confirm the proposal was actually sent before recording it." };
-  const price = num(fd, "price");
-  if (price === null || price === "invalid" || price < 0) return { error: "Enter the bid price." };
-  const margin = num(fd, "margin_pct");
-  if (margin === "invalid") return { error: "Margin must be a percent." };
-  const submittedOn = str(fd, "submitted_on");
-  if (!submittedOn || !isIsoDate(submittedOn) || submittedOn > todayIso()) return { error: "Enter the actual submission date, no later than today." };
-  const revision = oneOf(fd, "revision_type", REVISION_TYPES) ?? "final";
-  const decision = str(fd, "expected_decision_date");
-  if (revision !== "indicative" && !decision) {
-    return { error: "Enter the expected decision date. A best guess is fine." };
-  }
-
-  const db = bdClient(createClient());
-  const { data: opp, error: oppError } = await db
-    .from("bd_opportunities")
-    .select("company_id, stage")
-    .eq("id", oppId)
-    .single();
-  if (oppError || !opp) return { error: oppError?.message ?? "Opportunity not found." };
-  if (!isOpenStage(opp.stage)) return { error: "Reopen the opportunity before recording a new submission." };
-
-  const me = await userId();
-  const { error } = await db.from("bd_bids").insert({
-    opportunity_id: oppId,
-    revision_type: revision,
-    submitted_on: submittedOn,
-    price,
-    margin_pct: margin,
-    equipment_basis: oneOf(fd, "equipment_basis", EQUIPMENT_BASES) ?? "epc_furnished",
-    exclusions: str(fd, "exclusions"),
-    proposal_url: str(fd, "proposal_url"),
-    notes: str(fd, "notes"),
-    created_by: me,
-  });
-  if (error) return { error: error.message };
-
-  // A bid moves the job forward, starts the follow-up clock and is logged as a touch.
-  // Shared with the bid sheet's Save as bid revision (src/lib/bd-bid-submitted.ts).
-  await afterBidSubmitted(db, { oppId, opp, submittedOn, revision, decision, price, loggedBy: me });
-
-  bump(`/bd/opportunities/${oppId}`, `/bd/clients/${opp.company_id}`);
-  return saved();
+// New submissions always use the frozen proposal approval workflow.
+export async function addBid(oppId:string,_p:BdFormState,_fd:FormData):Promise<BdFormState>{
+  void _p;void _fd;
+  const denied=await requireBd();if(denied)return {error:denied};
+  redirect(`/bd/opportunities/${oppId}/proposals`);
 }
 
 /**
