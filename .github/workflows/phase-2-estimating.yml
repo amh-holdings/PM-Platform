@@ -23,6 +23,7 @@ jobs:
       - run: npx tsx scripts/bd/run-rate-import-tests.ts
       - run: npx tsx scripts/bd/run-master-history-tests.ts
       - run: npx tsx scripts/bd/run-commercial-controls-tests.ts
+      - run: npx tsx scripts/bd/run-permit-network-tests.ts
       - run: npx tsx scripts/bd/run-bd-tests.ts
       - run: npm run test:rfp
       - run: npm run test:bid-sheet
