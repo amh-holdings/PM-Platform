@@ -401,13 +401,15 @@ export async function deleteLine(lineId: string, bidderId: string, roundId: stri
   bump(roundId);
 }
 
-export async function confirmLines(bidderId: string, roundId: string, confirm: boolean): Promise<void> {
-  if (await requireRfp()) return;
-  await rfpClient(createClient())
-    .from("rfp_bidders")
-    .update({ lines_confirmed_at: confirm ? new Date().toISOString() : null })
-    .eq("id", bidderId);
+export async function confirmLines(bidderId:string,roundId:string,confirm:boolean,fd:FormData):Promise<void>{
+  if(await requireRfp())return;
+  const db=rfpClient(createClient());
+  const total=money(fd,"printed_total");
+  if(confirm&&(total===null||total==="invalid"||total<0))redirect(`/rfp/${roundId}?lines=${bidderId}&quoteError=total#bidders`);
+  const patch=confirm?{lines_confirmed_at:new Date().toISOString(),printed_total:Number(total)}:{lines_confirmed_at:null};
+  const {error}=await db.from("rfp_bidders").update(patch).eq("id",bidderId).eq("round_id",roundId);
   bump(roundId);
+  if(error)redirect(`/rfp/${roundId}?lines=${bidderId}&quoteError=tieout#bidders`);
   redirect(`/rfp/${roundId}#leveling`);
 }
 

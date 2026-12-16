@@ -76,7 +76,7 @@ export default async function RoundPage({
   searchParams,
 }: {
   params: { roundId: string };
-  searchParams: { edit?: string; docs?: string; lines?: string; upload?: string };
+  searchParams: { edit?: string; docs?: string; lines?: string; upload?: string; quoteError?: string };
 }) {
   const supabase = createClient();
   const db = rfpClient(supabase);
@@ -615,7 +615,7 @@ export default async function RoundPage({
                                   </span>
                                   <span className="tabular-nums">Lines: {formatCurrency(foot.extracted)}</span>
                                   <span className="tabular-nums">Printed total: {formatCurrency(b.printed_total)}</span>
-                                  {foot.foots === false && <Pill tone="bad">Off by {formatCurrency(foot.difference)}</Pill>}
+                                  {foot.foots === false && <Pill tone="bad">Off by ${foot.difference?.toFixed(2)}</Pill>}
                                   {foot.foots === true && <Pill tone="good">Foots</Pill>}
                                 </div>
                                 {b.defects.length > 0 && (
@@ -701,7 +701,7 @@ export default async function RoundPage({
                                     </button>
                                   </form>
                                 </div>
-                                <form action={confirmLines.bind(null, b.id, round.id, !b.lines_confirmed_at)} className="flex items-center gap-3 pt-2">
+                                <form action={confirmLines.bind(null, b.id, round.id, !b.lines_confirmed_at)} className="flex flex-wrap items-center gap-3 pt-2">{!b.lines_confirmed_at&&<label className="text-xs">Actual quote total ($)<input name="printed_total" type="number" min="0" step="0.01" required defaultValue={b.printed_total??""} className={cn(small,"ml-2 w-36 text-right")}/></label>}{searchParams.lines===b.id&&searchParams.quoteError&&<p role="alert" className="w-full text-xs text-destructive">Confirm the actual quote total and reconcile every line to exactly $0.00 difference before confirming.</p>}
                                   <button
                                     type="submit"
                                     className={cn(

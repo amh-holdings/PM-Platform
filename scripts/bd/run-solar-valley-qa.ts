@@ -9,7 +9,7 @@ import {quantitiesFromText,quantitiesFromTable} from "../../src/lib/geo/printed"
 import {planItems,settleScopes} from "../../src/lib/takeoff";
 import {footCheck} from "../../src/lib/rfp";
 import {ownerSellLines} from "../../src/lib/owner-sell-allocation";
-import {frozenCommercialBasis,commercialBridge} from "../../src/lib/bd-commercial-evolution";
+import {comparableWorkingPrice,frozenCommercialBasis,commercialBridge} from "../../src/lib/bd-commercial-evolution";
 import {clientProposalFromSnapshot} from "../../src/lib/bd-client-proposal";
 import {riskScore} from "../../src/lib/preconstruction";
 import type {Json} from "../../src/lib/database.types";
@@ -41,8 +41,8 @@ async function main(){
  await check("Takeoff: spreadsheet fence extraction",()=>{const r=quantitiesFromTable([{name:"Civil R1",rows:[["Code","Description","Qty","UOM"],["C-13","Perimeter fence",10000,"LF"]]}]);assert.ok(r.rows.some(x=>x.quantity===10000&&x.unit==="LF"))});
  await check("Takeoff: revised file matches prior measurement and captures prior value",()=>{const x=planItems([{id:"fence",match_key:"fence",derived_quantity:10000}],[{matchKey:"fence",derivedQuantity:11200}]);assert.deepEqual(x,[{kind:"update",id:"fence",row:{matchKey:"fence",derivedQuantity:11200},previousDerived:10000}])});
  await check("Takeoff: CAD and printed source do not count twice",()=>{assert.deepEqual(settleScopes([{id:"cad",scope_code:"f",is_pay_item:true,source_id:"1",source_kind:"dxf"},{id:"pdf",scope_code:"f",is_pay_item:true,source_id:"2",source_kind:"pdf"}],{id:"2",kind:"pdf"},["f"]).retire,[{id:"pdf",by:"CAD"}])});
- await check("Takeoff: missing quantity must remain unknown, not zero",()=>{const r=quantitiesFromTakeoff([{scope_code:"f",quantity:null,unit:"LF",is_pay_item:true,label:"Fence"}],()=>({code:"C-13",unit:"LF"}));assert.notEqual(r.get("C-13")?.qty,0,"Unknown quantity converted to zero")});
- await check("Takeoff: incompatible units must not be summed",()=>{const r=quantitiesFromTakeoff([{scope_code:"f",quantity:10000,unit:"LF",is_pay_item:true,label:"Fence"},{scope_code:"f",quantity:5,unit:"EA",is_pay_item:true,label:"Gates"}],()=>({code:"C-13",unit:"LF"}));assert.notEqual(r.get("C-13")?.qty,10005,"LF and EA incorrectly added")});
+ await check("Takeoff: missing quantity must remain unknown, not zero",()=>{const r=quantitiesFromTakeoff([{scope_code:"f",quantity:null,unit:"LF",is_pay_item:true,label:"Fence"}],()=>({code:"C-13",unit:"LF"}));assert.equal(r.get("C-13")?.qty,null);assert.match(r.get("C-13")?.note??"",/Review required/)});
+ await check("Takeoff: incompatible units must not be summed",()=>{const r=quantitiesFromTakeoff([{scope_code:"f",quantity:10000,unit:"LF",is_pay_item:true,label:"Fence"},{scope_code:"f",quantity:5,unit:"EA",is_pay_item:true,label:"Gates"}],()=>({code:"C-13",unit:"LF"}));assert.equal(r.get("C-13")?.qty,null);assert.match(r.get("C-13")?.note??"",/incompatible units/)});
  await check("Sourcing: current quotes replace historical pricing in average",()=>assert.equal(mapped.get("C-13")?.amount,225000));
  await check("Sourcing: indicative historical price when no live quote",()=>assert.equal(price(lines,[bidders[0]]).get("C-13")?.amount,180000));
  await check("Sourcing: excluded scope requires plug, elsewhere explicitly zero",()=>{assert.equal(leveledAmount({amount:0,scope:"excluded"}),null);assert.equal(leveledAmount({amount:0,scope:"excluded",plug:50000}),50000);assert.equal(leveledAmount({amount:0,scope:"elsewhere"}),0);assert.equal(levelBidder(["C-13","C-8"],id=>id==="C-13"?{amount:210000}:{amount:0,scope:"excluded"}).gaps,1)});
@@ -59,12 +59,14 @@ async function main(){
  const indicativePrices=lines.map(l=>({code:l.code,section:l.section,price:price(lines,[bidders[0]]).get(l.id)!}));
  const indicative=rollup({...sheet,contingency_pct:8},gc,indicativePrices);
  const indicativeSnapshot=snap(indicative,indicativePrices,{...sheet,contingency_pct:8});
+ await check("Price evolution: incomplete and nonfinite working totals excluded",()=>{assert.equal(comparableWorkingPrice({...final,missing:1}),null);assert.equal(comparableWorkingPrice({...final,selfPending:1}),null);assert.equal(comparableWorkingPrice({...final,sell:Infinity}),null);assert.equal(comparableWorkingPrice(final),final.sell)});
+ await check("Takeoff: explicit zero preserved and compatible SF to AC converted",()=>{const r=quantitiesFromTakeoff([{scope_code:"a",quantity:43560,unit:"SF",is_pay_item:true,label:"Area"},{scope_code:"a",quantity:0,unit:"AC",is_pay_item:true,label:"Zero"}],()=>({code:"C-3",unit:"AC"}));assert.equal(r.get("C-3")?.qty,1);const z=quantitiesFromTakeoff([{scope_code:"a",quantity:0,unit:"AC",is_pay_item:true,label:"Zero"}],()=>({code:"C-3",unit:"AC"}));assert.equal(z.get("C-3")?.qty,0)});
  await check("Price evolution: two frozen snapshots reconcile to cents",()=>{const a=frozenCommercialBasis(indicativeSnapshot,cents(indicative.sell)/100),b=frozenCommercialBasis(frozen,finalPrice);assert.ok(a&&b);assert.equal(cents(commercialBridge(a,b).reduce((n,x)=>n+x.delta,0)),cents(final.sell)-cents(indicative.sell));assert.equal(frozenCommercialBasis({},finalPrice),null)});
  await check("Proposal: owner breakout ties exactly and does not expose internal bidder",()=>{const a=ownerSellLines(frozen,finalPrice);assert.ok(a);assert.equal(a.reduce((n,r)=>n+r.cents,0),cents(finalPrice));assert.ok(!JSON.stringify(clientProposalFromSnapshot(frozen)).includes("TEST INTERNAL ONLY"));assert.equal(a.find(r=>r.code==="H-INS")?.cents,cents(final.insurance));console.log("QA MONEY | indicative "+indicative.sell.toFixed(2)+" | final "+finalPrice.toFixed(2)+" | direct "+final.direct.toFixed(2)+" | cost "+(final.sell-final.profit).toFixed(2)+" | profit "+final.profit.toFixed(2)+" | owner cents "+a.reduce((n,r)=>n+r.cents,0)+" | Wdc "+perWatt(final.sell,25)?.toFixed(4))});
  const db=new PGlite();
  try{
  await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
- for(const f of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-3])_.*\.sql$/.test(f)).sort())await db.exec(readFileSync("db/migrations/"+f,"utf8"));
+ for(const f of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-4])_.*\.sql$/.test(f)).sort())await db.exec(readFileSync("db/migrations/"+f,"utf8"));
  const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
  const [actor,client,opp,sheetId,lineId,round,bidder,quoteLine,doc,rfi,milestone,draft1,draft2,otherOpp]=Array.from({length:14},(_,i)=>id(i+1));
  const q=async<T=Record<string,unknown>>(sql:string,args:unknown[]=[])=> (await db.query<T>(sql,args)).rows;
@@ -76,7 +78,8 @@ async function main(){
  await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'TEST Civil A','civil','received')",[bidder,round]);
  await q("insert into rfp_bid_lines(id,bidder_id,package,description,quantity,unit,amount,sort_order) values($1,$2,'civil','Fence',11200,'LF',210000,1)",[quoteLine,bidder]);
  await check("Database: unconfirmed quote cannot be imported",()=>assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})])));
- await q("update rfp_bidders set lines_confirmed_at=now() where id=$1",[bidder]);
+ await check("Database: unknown and one-cent mismatched totals cannot be confirmed",async()=>{await assert.rejects(()=>q("update rfp_bidders set lines_confirmed_at=now() where id=$1",[bidder]));await assert.rejects(()=>q("update rfp_bidders set lines_confirmed_at=now(),printed_total=210000.01 where id=$1",[bidder]))});
+ await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=210000 where id=$1",[bidder]);
  await check("Database: wrong opportunity and unauthorized quote import rejected",async()=>{await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[otherOpp,bidder,JSON.stringify({[quoteLine]:lineId})]));await role("bd");await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})]));await role("phil")});
  await check("Database: confirmed quote import exact and duplicate blocked",async()=>{await q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})]);assert.equal(Number((await q("select amount from bid_sheet_bids"))[0].amount),210000);await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})]))});
  await check("Documents: verified revision cannot be silently overwritten",async()=>{await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,source_url,revision) values($1,$2,'document','TEST Civil plan','verified','https://example.invalid/test-r1','1')",[doc,opp]);await assert.rejects(()=>q("update bd_precon_records set revision='2' where id=$1",[doc]));await q("insert into bd_precon_records(opportunity_id,kind,title,status,source_url,revision) values($1,'document','TEST Civil plan','received','https://example.invalid/test-r2','2')",[opp]);assert.equal((await q("select id from bd_precon_records where kind='document'")).length,2)});
@@ -84,17 +87,46 @@ async function main(){
  await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','TEST Mobilization','planned',$3)",[milestone,opp,offsetDate("2027-01-04",plan.pricing.precon)]);
  await q("insert into bd_precon_records(opportunity_id,kind,title,status,likelihood,impact,notes,allowance) values($1,'risk','TEST steel escalation','open',4,4,'Mock index 100 to 105',200000)",[opp]);
  async function draft(d:string,rev:string,snapshot:Json,r:typeof final,ps:typeof prices){await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,margin_pct,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,$3,$4,15,'epc_furnished','2027-02-01',$5::jsonb,$6::jsonb)",[d,opp,rev,cents(r.sell)/100,JSON.stringify(snapshot),JSON.stringify(breakdown(r,ps.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0}))))])}
- await draft(draft1,"indicative",indicativeSnapshot,indicative,indicativePrices);await draft(draft2,"final",frozen,final,prices);
+ await q("update bd_precon_records set status='closed',response='TEST original official response' where id=$1",[rfi]);
+ await draft(draft1,"indicative",indicativeSnapshot,indicative,indicativePrices);
+ await draft(draft2,"final",frozen,final,prices);
  await check("Proposal: draft not submitted; approval role and transition enforced",async()=>{assert.equal((await q("select id from bd_bids")).length,0);await assert.rejects(()=>q("select transition_bd_proposal($1,'submit','2026-12-15','https://example.invalid/test')",[draft1]));await q("select transition_bd_proposal($1,'review')",[draft1]);await role("bd");await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[draft1]));await role("phil");await q("select transition_bd_proposal($1,'approve')",[draft1])});
  const submit=async(d:string)=> (await q<{bid:string}>("select transition_bd_proposal($1,'submit','2026-12-15','https://example.invalid/test') as bid",[d]))[0].bid;
  const firstBid=await submit(draft1);
+ await q("update bd_precon_records set status='open',response=null where id=$1",[rfi]);
  await q("select transition_bd_proposal($1,'review')",[draft2]);
  await check("Proposal: unresolved RFI must block final approval or require explicit disposition",async()=>{await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[draft2]),"Final approval accepts unresolved RFI without disposition")});
- // Continue lifecycle, closing the synthetic question; approval may already have succeeded.
+ // Continue lifecycle, closing the synthetic question before approval.
  await q("update bd_precon_records set status='closed',response='TEST official owner response' where id=$1",[rfi]);
  if((await q("select status from bd_proposal_drafts where id=$1",[draft2]))[0].status==="review")await q("select transition_bd_proposal($1,'approve')",[draft2]);
  const finalBid=await submit(draft2);
+ await check("Database: frozen submission and breakdown cannot be modified",async()=>{await assert.rejects(()=>q("update bd_bids set price=price+1 where id=$1",[finalBid]));await assert.rejects(()=>q("update bd_bid_cost_lines set amount=amount+1 where bid_id=$1",[finalBid]))});
+ await check("Database: direct authenticated bid insert blocked even with permissive legacy policy",async()=>{
+  await db.exec("grant usage on schema public to authenticated;grant select,insert on bd_bids to authenticated;create policy qa_legacy_insert on bd_bids for insert to authenticated with check(true);");
+  await db.exec("set role authenticated");try{await assert.rejects(()=>q("insert into bd_bids(opportunity_id,price) values($1,1)",[opp]))}finally{await db.exec("reset role")}
+ });
  await check("Proposal: idempotent submission and immutable first price",async()=>{assert.equal(await submit(draft2),finalBid);assert.equal((await q("select id from bd_bids")).length,2);assert.equal(Number((await q("select price from bd_bids where id=$1",[firstBid]))[0].price),cents(indicative.sell)/100);assert.equal(Number((await q("select price from bd_bids where id=$1",[finalBid]))[0].price),finalPrice)});
+ await check("Fresh 30 MWdc bid: linked RFI qualification approved; changed disposition blocks submission",async()=>{
+   const newOpp=id(31),newRfi=id(32),qual=id(33),newDraft=id(34);
+   await q("insert into bd_opportunities(id,company_id,name,stage) values($1,$2,'TEST - Cedar Ridge Solar','bidding')",[newOpp,client]);
+   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status) values($1,$2,'rfi','TEST access road width','open')",[newRfi,newOpp]);
+   const qualification="Access road based on 16 ft width";
+   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,reference,notes) values($1,$2,'assumption',$3,'verified',$4,'Reviewed fictional qualification')",[qual,newOpp,qualification,"RFI:"+newRfi]);
+   const newPrices=prices.map(p=>p.code==="C-13"?{...p,price:{...p.price,amount:280000}}:p);
+   const rr=rollup({...sheet,profit_pct:12,construction_weeks:Number(sheet.construction_weeks)+4},gc,newPrices);
+   const ss=JSON.parse(JSON.stringify(snap(rr,newPrices,{...sheet,profit_pct:12,construction_weeks:Number(sheet.construction_weeks)+4})));
+   ss.opportunity={name:"TEST - Cedar Ridge Solar",size_mw_dc:30};
+   ss.clientDocument.clarifications=qualification;
+   ss.records=await q("select * from bd_precon_records where opportunity_id=$1",[newOpp]);
+   const price=cents(rr.sell)/100,br=breakdown(rr,newPrices.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0})));
+   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,margin_pct,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',$3,12,'epc_furnished','2027-02-01',$4::jsonb,$5::jsonb)",[newDraft,newOpp,price,JSON.stringify(ss),JSON.stringify(br)]);
+   await q("select transition_bd_proposal($1,'review')",[newDraft]);await q("select transition_bd_proposal($1,'approve')",[newDraft]);
+   await q("update bd_precon_records set title='Changed road assumption' where id=$1",[qual]);
+   await assert.rejects(()=>q("select transition_bd_proposal($1,'submit','2026-12-15','https://example.invalid/cedar')",[newDraft]));
+   assert.equal((await q("select id from bd_bids where opportunity_id=$1",[newOpp])).length,0);
+   const allocation=ownerSellLines(ss,price);assert.ok(allocation);assert.equal(allocation.reduce((n,r)=>n+r.cents,0),cents(price));
+   console.log("QA NEW BID | TEST - Cedar Ridge Solar | 30 MWdc | sell "+price.toFixed(2)+" | owner tie-out 0.00 | stale qualification blocked");
+ });
  const transfer=async()=> (await q<{project:string}>("select transfer_bd_project_with_handoff($1,'TEST Solar Valley Energy','TEST Client',$2,25,null,'2027-01-04','2028-01-10',$3) as project",[opp,finalPrice,finalBid]))[0].project;
  await check("Handoff: cannot transfer until won",()=>assert.rejects(transfer));
  await q("update bd_opportunities set stage='won' where id=$1",[opp]);
