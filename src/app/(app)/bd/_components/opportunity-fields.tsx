@@ -31,6 +31,7 @@ export function OpportunityFields({
       </Field>
       <Field label="Client" htmlFor="company_id" required>
         <Select
+          id="company_id"
           name="company_id"
           required
           blank="Pick a client"
@@ -40,6 +41,7 @@ export function OpportunityFields({
       </Field>
       <Field label="Contact" htmlFor="contact_id">
         <Select
+          id="contact_id"
           name="contact_id"
           blank="None"
           defaultValue={opp?.contact_id}
@@ -52,6 +54,7 @@ export function OpportunityFields({
 
       <Field label="Stage" htmlFor="stage">
         <Select
+          id="stage"
           name="stage"
           defaultValue={opp && OPEN_STAGES.includes(opp.stage as never) ? opp.stage : opp ? "submitted" : "lead"}
           options={OPEN_STAGES.map((s) => ({ value: s, label: STAGE_LABEL[s] }))}
@@ -59,6 +62,7 @@ export function OpportunityFields({
       </Field>
       <Field label="Owner" htmlFor="bd_owner_id">
         <Select
+          id="bd_owner_id"
           name="bd_owner_id"
           blank="Unassigned"
           defaultValue={opp ? opp.bd_owner_id : defaultOwnerId}
