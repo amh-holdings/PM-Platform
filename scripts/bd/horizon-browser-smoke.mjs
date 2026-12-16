@@ -24,7 +24,7 @@ const { data: client, error: companyError } = await db.from("bd_companies")
   .insert({ name: "TEST - Horizon Synthetic Owner" }).select("id").single();
 assert.ifError(companyError);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "chrome" });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 await context.route("**/*", async (route) => {
   const host = new URL(route.request().url()).hostname;
@@ -85,6 +85,37 @@ try {
   for (const [link] of workspaces) {
     urls.set(link, new URL(await page.getByRole("link", { name: link, exact: true }).first().getAttribute("href"), app));
   }
+  await check("An RFI can be saved and cannot be closed without an answer", async () => {
+    await page.goto(urls.get("Documents & RFIs").href);
+    await page.getByRole("navigation", { name: "Preconstruction registers" })
+      .getByRole("link", { name: "RFIs" }).click();
+    const question = "TEST RFI HZN-001 - Confirm width of fire access road";
+    const add = page.locator("form").filter({ has: page.getByRole("button", { name: "Add record" }) });
+    await add.getByLabel("Question").fill(question);
+    await add.getByLabel("Status", { exact: true }).selectOption("open");
+    await add.getByRole("button", { name: "Add record" }).click();
+    const summary = page.locator("summary").filter({ hasText: question });
+    await summary.click();
+    const edit = page.locator("details").filter({ has: summary }).locator("form");
+    await edit.getByLabel("Status", { exact: true }).selectOption("closed");
+    await edit.getByRole("button", { name: "Save record" }).click();
+    await edit.getByRole("alert").getByText("Record the answer before closing.").waitFor();
+    const result = await db.from("bd_precon_records").select("status").eq("title", question).single();
+    assert.ifError(result.error);
+    assert.equal(result.data.status, "open");
+  });
+  await check("Incomplete Horizon estimate cannot freeze a final proposal", async () => {
+    await page.goto(urls.get("Proposals").href);
+    const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Create frozen draft" }) });
+    await form.getByLabel("Revision", { exact: true }).selectOption("final");
+    await form.getByLabel("Equipment basis", { exact: true }).selectOption("epc_furnished");
+    const tomorrow = new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10);
+    await form.getByLabel("Expected decision").fill(tomorrow);
+    await form.getByLabel("Client-facing scope").fill("TEST - 35 MWdc solar EPC package.");
+    await form.getByLabel("Price valid until").fill(tomorrow);
+    await form.getByRole("button", { name: "Create frozen draft" }).click();
+    await form.getByRole("alert").getByText(/Start the bid sheet first|estimate is incomplete|Resolve missing prices/).waitFor();
+  });
   await mkdir("horizon-browser-artifacts", { recursive: true });
   for (const [label, width, height] of [
     ["desktop", 1440, 1000], ["laptop", 1280, 800], ["tablet", 768, 1024], ["mobile", 390, 844],

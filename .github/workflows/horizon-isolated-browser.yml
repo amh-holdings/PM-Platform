@@ -35,7 +35,6 @@ jobs:
       - name: Install isolated browser and Supabase tooling
         run: |
           npm install --no-save --package-lock=false supabase@2.75.0 playwright@1.56.1
-          npx --no-install playwright install chromium
           echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Boot disposable database, auth and storage
         shell: bash
@@ -44,15 +43,20 @@ jobs:
           test -f db/migrations/0114_bd_commercial_integrity.sql
           supabase init
           mkdir -p supabase/migrations
-          cat db/schema.sql db/policies.sql > supabase/migrations/0000_base_schema.sql
-          cp db/migrations/[0-9]*.sql supabase/migrations/
+          cat db/schema.sql db/policies.sql > supabase/migrations/00000000_base_schema.sql
+          migration_index=0
+          for source in db/migrations/[0-9]*.sql; do
+            migration_index=$((migration_index + 1))
+            printf -v target 'supabase/migrations/%08d_%s' "$migration_index" "$(basename "$source")"
+            cp "$source" "$target"
+          done
           supabase start -x studio,logflare,vector,imgproxy,edge-runtime,realtime,supavisor
           supabase status -o json > "$RUNNER_TEMP/horizon-supabase.json"
           jq -e '.API_URL | test("^http://(127\\.0\\.0\\.1|localhost):[0-9]+$")' "$RUNNER_TEMP/horizon-supabase.json"
           jq -er '.API_URL | "NEXT_PUBLIC_SUPABASE_URL=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
           jq -er '(.ANON_KEY // .PUBLISHABLE_KEY) | "NEXT_PUBLIC_SUPABASE_ANON_KEY=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
           jq -er '(.SERVICE_ROLE_KEY // .SECRET_KEY) | "SUPABASE_SERVICE_ROLE_KEY=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
-          docker exec supabase_db_$(sed -n 's/^project_id = "\(.*\)"/\1/p' supabase/config.toml) psql -U postgres -At -c "select version from supabase_migrations.schema_migrations where version='0114'" | grep -x 0114
+          docker exec supabase_db_$(sed -n 's/^project_id = "\(.*\)"/\1/p' supabase/config.toml) psql -U postgres -At -c "select name from supabase_migrations.schema_migrations where name='0114_bd_commercial_integrity'" | grep -x 0114_bd_commercial_integrity
       - name: Boot application and verify login route
         shell: bash
         run: |
