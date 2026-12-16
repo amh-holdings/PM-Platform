@@ -21,7 +21,11 @@ const { error: roleError } = await db.from("profiles").upsert({
 });
 assert.ifError(roleError);
 const { data: client, error: companyError } = await db.from("bd_companies")
-  .insert({ name: "TEST - Horizon Synthetic Owner" }).select("id").single();
+  .insert({
+    name: "TEST - Horizon Synthetic Owner",
+    relationship_stage: "not_contacted",
+    next_touch_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+  }).select("id").single();
 assert.ifError(companyError);
 
 const browser = await chromium.launch({ channel: "chrome" });
