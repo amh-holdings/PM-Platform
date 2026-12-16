@@ -37,6 +37,8 @@ await context.route("**/*", async (route) => {
   else await route.abort();
 });
 const page = await context.newPage();
+page.setDefaultTimeout(9000);
+page.setDefaultNavigationTimeout(25000);
 const report = { passed: 0, failed: 0 };
 await mkdir("horizon-browser-artifacts", { recursive: true });
 async function check(name, test) {
@@ -47,6 +49,9 @@ async function check(name, test) {
   } catch (error) {
     report.failed++;
     console.error("FAIL", name, error.message);
+    console.error("PAGE", page.url(), (await page.locator("h1").allTextContents()).join(" | "));
+    console.error("VISIBLE SUMMARY", (await page.locator("body").innerText()).slice(0, 520));
+    await page.screenshot({ path: "horizon-browser-artifacts/failure-" + report.failed + ".png" }).catch(() => {});
   }
 }
 
@@ -89,8 +94,11 @@ try {
   ];
   const urls = new Map();
   for (const [link] of workspaces) {
-    urls.set(link, new URL(await page.getByRole("link", { name: link, exact: true }).first().getAttribute("href"), app));
+    const relative = await page.getByRole("link", { name: link, exact: true }).first().getAttribute("href");
+    assert(relative && relative.startsWith("/bd/opportunities/"), "Unexpected " + link + " route: " + relative);
+    urls.set(link, new URL(relative, app));
   }
+  console.log("HORIZON ROUTES", [...urls].map(([name, url]) => [name, url.pathname + url.search]));
   await check("An RFI can be saved and cannot be closed without an answer", async () => {
     await page.goto(urls.get("Documents & RFIs").href);
     await page.getByRole("navigation", { name: "Preconstruction registers" })
@@ -122,19 +130,29 @@ try {
     await form.getByRole("button", { name: "Create frozen draft" }).click();
     await form.getByRole("alert").getByText(/Start the bid sheet first|estimate is incomplete|Resolve missing prices/).waitFor();
   });
-  for (const [label, width, height] of [
+  let consecutiveWorkspaceFailures = 0;
+  workspaceLoop: for (const [label, width, height] of [
     ["desktop", 1440, 1000], ["laptop", 1280, 800], ["tablet", 768, 1024], ["mobile", 390, 844],
   ]) {
     await page.setViewportSize({ width, height });
     for (const [name, heading] of workspaces) {
+      const before = report.failed;
       await check(label + " workspace renders: " + name, async () => {
-        const response = await page.goto(urls.get(name).href);
+        const response = await page.goto(urls.get(name).href, { waitUntil: "domcontentloaded" });
+        if (new URL(page.url()).pathname === "/login") {
+          throw new Error("Isolated session redirected to login during workspace navigation");
+        }
         assert(response && response.ok(), "Workspace response must succeed");
         await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
         if (name === "Command center" || name === "Estimating") {
           await page.screenshot({ path: `horizon-browser-artifacts/${label}-${name.toLowerCase().replaceAll(" ", "-")}.png` });
         }
       });
+      consecutiveWorkspaceFailures = report.failed > before ? consecutiveWorkspaceFailures + 1 : 0;
+      if (consecutiveWorkspaceFailures >= 3) {
+        console.log("BLOCKED remaining workspace checks after three consecutive page failures");
+        break workspaceLoop;
+      }
     }
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
