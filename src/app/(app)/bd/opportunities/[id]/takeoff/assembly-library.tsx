@@ -32,7 +32,7 @@ export async function AssemblyLibrary({opportunityId}:{opportunityId:string}){
  <Field label="Waste / allowance (%)" htmlFor="assembly-waste" required><Input id="assembly-waste" name="waste" type="number" min="0" max="100" step="0.0001" defaultValue="0" required/></Field>
  <Field label="Specification source URL" htmlFor="assembly-source" required><Input id="assembly-source" name="source" type="url" required/></Field>
  </div><p className="text-xs text-muted-foreground">Leave dimensions not used by the selected formula blank. No assumed specification dimensions are supplied.</p>
- <Field label="Review and scope notes" htmlFor="assembly-notes" required><TextArea id="assembly-notes" name="notes" required/></Field>
+ <Field label="Review and scope notes" htmlFor="assembly-notes" required><TextArea id="assembly-notes" name="notes"/></Field>
  <label className="flex items-start gap-2 text-xs"><input type="checkbox" name="confirm" required/> I verified the source, units, scope and allowance.</label>
  </ActionForm></details>
  {!rows.length?<Empty>No reviewed reusable assemblies yet.</Empty>:<div className="mt-4 space-y-3">{rows.map(a=>{
@@ -45,7 +45,7 @@ export async function AssemblyLibrary({opportunityId}:{opportunityId:string}){
  const previous=candidates.find(c=>c.takeoff_item_id===item.id&&c.assembly_id===a.id);
  return <div key={item.id} className="rounded-md border p-3"><p className="font-medium">{item.label}</p><p className="mt-1 text-xs text-muted-foreground">{n} {item.unit} → {calc.quantity} {calc.unit} including allowance {previous?" / previous reviewed: "+previous.candidate_quantity+" "+previous.candidate_unit:""}</p>
  {previous&&<p className="text-xs">Change vs previous review: {(calc.quantity-Number(previous.candidate_quantity)).toFixed(4)} {calc.unit}</p>}
- <details className="mt-2"><summary className="cursor-pointer text-xs font-medium">Record reviewed candidate</summary><ActionForm action={recordCandidate.bind(null,opportunityId,a.id,item.id,n,item.updated_at)} submitLabel="Record review only" className="mt-3 space-y-2"><Field label="Review note" htmlFor={a.id+item.id+"-note"} required><TextArea id={a.id+item.id+"-note"} name="note" required/></Field><label className="flex gap-2 text-xs"><input type="checkbox" name="confirm" required/> Confirm the source and scope without changing the estimate.</label></ActionForm></details></div>;
+ <details className="mt-2"><summary className="cursor-pointer text-xs font-medium">Record reviewed candidate</summary><ActionForm action={recordCandidate.bind(null,opportunityId,a.id,item.id,n,item.updated_at)} submitLabel="Record review only" className="mt-3 space-y-2"><Field label="Review note" htmlFor={a.id+item.id+"-note"} required><TextArea id={a.id+item.id+"-note"} name="note"/></Field><label className="flex gap-2 text-xs"><input type="checkbox" name="confirm" required/> Confirm the source and scope without changing the estimate.</label></ActionForm></details></div>;
  })}</div></details>;
  })}</div>}
  </Card>
