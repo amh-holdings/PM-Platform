@@ -502,6 +502,7 @@ export async function deleteOpportunity(oppId: string): Promise<void> {
 
 // New submissions always use the frozen proposal approval workflow.
 export async function addBid(oppId:string,_p:BdFormState,_fd:FormData):Promise<BdFormState>{
+  void _p;void _fd;
   const denied=await requireBd();if(denied)return {error:denied};
   redirect(`/bd/opportunities/${oppId}/proposals`);
 }

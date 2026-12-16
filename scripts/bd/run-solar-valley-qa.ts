@@ -134,6 +134,39 @@ async function main(){
  await check("Handoff: award idempotency and executed contract preserved",async()=>{assert.equal(await transfer(),project);assert.equal((await q("select id from projects")).length,1);assert.equal(Number((await q("select contract_value from projects where id=$1",[project]))[0].contract_value),finalPrice)});
  await check("Handoff: buy-side budget excludes profit and maps every bucket",async()=>{const items=await q<{key:string;amount:string}>("select * from bd_handoff_budget_rows($1::jsonb)",[JSON.stringify(final)]);const mapping=Object.fromEntries(items.map((r,i)=>[r.key,"TEST-"+(i+1)]));await assert.rejects(()=>q("select apply_bd_handoff_budget($1,'{}'::jsonb)",[project]));await q("select apply_bd_handoff_budget($1,$2::jsonb)",[project,JSON.stringify(mapping)]);const total=Number((await q("select sum(estimated_cost) as total from cost_codes where project_id=$1",[project]))[0].total);assert.equal(cents(total),cents(final.sell-final.profit));assert.equal(Number((await q("select apply_bd_handoff_budget($1,$2::jsonb) as n",[project,JSON.stringify(mapping)]))[0].n),0);console.log("QA HANDOFF | budget "+total.toFixed(2)+" | cost buckets "+items.length)});
  await check("Handoff: internal milestone transfer idempotent",async()=>{await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[project,JSON.stringify({[milestone]:"1"})]);await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[project,JSON.stringify({[milestone]:"1"})]);assert.equal((await q("select * from schedule_tasks where project_id=$1",[project])).length,1)});
+ await check("Fresh bid: allowance requires explicit funding, then complete second award and construction handoff",async()=>{
+   const newOpp=id(31),newRfi=id(32),qual=id(33),risk=id(35),shortDraft=id(36),fundedDraft=id(37),newMilestone=id(38);
+   await q("update bd_precon_records set status='superseded' where id=$1",[qual]);
+   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,reference,likelihood,impact,notes,allowance) values($1,$2,'risk','Road width uncertainty','accepted',$3,3,4,'Explicit reviewed fictional road allowance',30000)",[risk,newOpp,"RFI:"+newRfi]);
+   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','TEST Mobilization','planned','2027-08-01')",[newMilestone,newOpp]);
+   const newPrices=prices.map(p=>p.code==="C-13"?{...p,price:{...p.price,amount:280000}}:p);
+   const freeze=async(id:string,allowances:number)=>{
+     const sh={...sheet,profit_pct:12,construction_weeks:Number(sheet.construction_weeks)+4,allowances};
+     const rr=rollup(sh,gc,newPrices),ss=JSON.parse(JSON.stringify(snap(rr,newPrices,sh)));
+     ss.opportunity={name:"TEST - Cedar Ridge Solar",size_mw_dc:30};
+     ss.records=await q("select * from bd_precon_records where opportunity_id=$1",[newOpp]);
+     const price=cents(rr.sell)/100,br=breakdown(rr,newPrices.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0})));
+     await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,margin_pct,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',$3,12,'epc_furnished','2027-02-01',$4::jsonb,$5::jsonb)",[id,newOpp,price,JSON.stringify(ss),JSON.stringify(br)]);
+     await q("select transition_bd_proposal($1,'review')",[id]);
+     return {price,rr,ss};
+   };
+   await freeze(shortDraft,0);
+   await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[shortDraft]),/allowances exceed/);
+   const result=await freeze(fundedDraft,30000);
+   await q("select transition_bd_proposal($1,'approve')",[fundedDraft]);
+   const bid=await submit(fundedDraft);
+   assert.equal((await q("select id from bd_bids where opportunity_id=$1",[newOpp])).length,1);
+   await q("update bd_opportunities set stage='won' where id=$1",[newOpp]);
+   const p=(await q<{project:string}>("select transfer_bd_project_with_handoff($1,'TEST Cedar Ridge Solar','TEST Client',$2,30,null,'2027-01-04','2028-02-07',$3) as project",[newOpp,result.price,bid]))[0].project;
+   const buckets=await q<{key:string}>("select * from bd_handoff_budget_rows($1::jsonb)",[JSON.stringify(result.rr)]);
+   await q("select apply_bd_handoff_budget($1,$2::jsonb)",[p,JSON.stringify(Object.fromEntries(buckets.map((r,i)=>[r.key,"TEST-CR-"+(i+1)])))]);
+   await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[p,JSON.stringify({[newMilestone]:"1"})]);
+   const total=Number((await q("select sum(estimated_cost) as total from cost_codes where project_id=$1",[p]))[0].total);
+   assert.equal(cents(total),cents(result.rr.sell-result.rr.profit));
+   const allocation=ownerSellLines(result.ss,result.price);assert.ok(allocation);assert.equal(allocation.reduce((n,r)=>n+r.cents,0),cents(result.price));
+   assert.equal((await q("select * from schedule_tasks where project_id=$1",[p])).length,1);
+   console.log("QA NEW BID FINAL | Cedar Ridge Solar | 30 MWdc | sell "+result.price.toFixed(2)+" | cost "+total.toFixed(2)+" | profit "+result.rr.profit.toFixed(2)+" | owner and handoff tie-outs 0.00 | award and schedule transferred");
+ });
  }finally{await db.close()}
  console.log("QA TOTAL | "+passed+" passed | "+failed+" failed | database destroyed; no production writes");
  // Findings intentionally reported individually; fail the job for a confirmed regression.
