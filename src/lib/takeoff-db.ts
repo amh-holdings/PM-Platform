@@ -90,7 +90,7 @@ type BdPub = DatabaseWithBd["public"];
 
 export type DatabaseWithTakeoff = Omit<DatabaseWithBd, "public"> & {
   public: Omit<BdPub, "Tables"|"Functions"> & {
-    Functions: BdPub["Functions"] & {record_bd_quantity_candidate:{Args:{p_opp:string;p_assembly:string;p_item:string;p_expected:number;p_note:string};Returns:string}};
+    Functions: BdPub["Functions"] & {record_bd_quantity_candidate:{Args:{p_opp:string;p_assembly:string;p_item:string;p_expected:number;p_expected_updated_at:string;p_note:string};Returns:string}};
     Tables: BdPub["Tables"] & {
       bd_quantity_assemblies:Table<QuantityAssemblyRow,"name"|"revision"|"kind"|"estimate_code"|"waste_pct"|"specification_url"|"notes">;
       bd_quantity_candidates:Table<QuantityCandidateRow,"opportunity_id"|"assembly_id"|"takeoff_item_id"|"source_snapshot"|"primary_quantity"|"primary_unit"|"candidate_quantity"|"candidate_unit"|"review_note">;
