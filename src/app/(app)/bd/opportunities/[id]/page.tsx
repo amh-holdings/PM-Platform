@@ -1,5 +1,6 @@
 import { frozenCommercialBasis } from "@/lib/bd-commercial-evolution";
 import { CommercialWorkspace } from "./commercial-workspace";
+import {commercialAlerts,effectiveRules} from "@/lib/bd-commercial-controls";
 import OpportunityWorkPage from "./work/assignments";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -41,7 +42,7 @@ import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { can, canWith } from "@/lib/roles";
 import { rfpClient } from "@/lib/rfp-db";
-import { getEffectiveRole } from "@/lib/roles-server";
+import { getEffectiveRole,readDbRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
 import { isActiveRecord } from "@/lib/preconstruction";
 import {
@@ -150,7 +151,7 @@ export default async function OpportunityPage({
     db.from("bd_precon_tasks").select("id,title,status,due_date,owner_id,phase").eq("opportunity_id",opp.id).order("due_date"),
     db.from("bd_precon_records").select("id,kind,title,status,due_date,likelihood,impact").eq("opportunity_id",opp.id).order("due_date"),
     db.from("bd_proposal_drafts").select("id,status,price,created_at,submitted_bid_id,snapshot").eq("opportunity_id",opp.id).order("created_at",{ascending:false}),
-    canRunRfp&&rounds.length?rfpClient(supabase).from("rfp_bidders").select("id,status,lines_confirmed_at,validity_date").in("round_id",rounds.map(r=>r.id)):Promise.resolve(null),
+    canRunRfp&&rounds.length?rfpClient(supabase).from("rfp_bidders").select("id,status,lines_confirmed_at,validity_date,round_id,package").in("round_id",rounds.map(r=>r.id)):Promise.resolve(null),
   ]);
   const taskRows=taskResult.data??[],records=recordResult.data??[],drafts=draftResult.data??[],quotes=quoteResult?.data??[];
   const openTasks=taskRows.filter(t=>t.status!=="done");
@@ -253,6 +254,21 @@ export default async function OpportunityPage({
   const currentQuotes=quotes.filter(q=>["received","carried"].includes(q.status));
   const expiredQuotes=currentQuotes.filter(q=>q.validity_date&&q.validity_date<today);
   if(open&&expiredQuotes.length)attention.push({label:expiredQuotes.length+" expired quotes",detail:"Confirm updated validity before final pricing.",href:workspace+"/sourcing",urgent:true});
+  if(open&&await readDbRole()==="phil"){
+    const [defaults,local]=await Promise.all([
+      db.from("bd_alert_rule_revisions").select("*").is("opportunity_id",null).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle(),
+      db.from("bd_alert_rule_revisions").select("*").eq("opportunity_id",opp.id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle(),
+    ]);
+    if(defaults.error||local.error)attention.push({label:"Advisory configuration unavailable",detail:"Existing approval gates still apply.",href:"/bd/commercial-controls?opportunity="+opp.id});
+    else{
+      const rules=effectiveRules(defaults.data,local.data),openRounds=rounds.filter(r=>r.status==="open").map(r=>r.id);
+      const packages=openRounds.length&&rules.min_quote_coverage_pct!=null?await rfpClient(supabase).from("rfp_round_packages").select("round_id,package").in("round_id",openRounds):null;
+      const packageRows=packages?.data??[];
+      const validQuoteData=canRunRfp&&!roundResult?.error&&!quoteResult?.error;
+      const coverage=validQuoteData&&!packages?.error?packageRows.filter(p=>currentQuotes.some(q=>q.round_id===p.round_id&&q.package===p.package&&q.lines_confirmed_at)).length:null;
+      attention.push(...commercialAlerts(rules,workspace,{today,due:keyDate??null,complete:!!bidSheet&&!pendingPrice&&!bs.error,price:bidSheet?.sell??null,profit:bidSheet?.profit??null,packages:validQuoteData&&!packages?.error?packageRows.length:null,covered:coverage,validity:validQuoteData?currentQuotes.filter(q=>openRounds.includes(q.round_id)).map(q=>q.validity_date):null}));
+    }
+  }
   attention.sort((a,b)=>Number(!!b.urgent)-Number(!!a.urgent));
   return (
     <PanelProvider panels={panels}>
@@ -267,7 +283,7 @@ export default async function OpportunityPage({
             {open && (
               <>
                 <PanelButton panel="log">Log touch</PanelButton>
-                <Button asChild size="sm" variant="outline"><Link href={workspace+"/proposals"}>Review proposal</Link></Button>
+                <Button asChild size="sm" variant="outline"><Link href={workspace+"/proposals"}>Review proposal</Link></Button>{canTransfer&&<Button asChild size="sm" variant="outline"><Link href={"/bd/commercial-controls?opportunity="+opp.id}>Decision Center settings</Link></Button>}
               </>
             )}
             {opp.stage === "won" &&
