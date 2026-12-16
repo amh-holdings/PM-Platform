@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-6])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-7])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -78,6 +78,22 @@ async function main(){
   assert.equal((await q("select * from bd_master_history_imports")).length,1);
   assert.equal((await q("select * from bd_reference_rates")).length,0,"archiving does not create verified carry candidates");
   console.log("Master workbook archival integration checks passed.");
+  const assembly=id(20),item=id(21);
+  await q("insert into bd_quantity_assemblies(id,name,revision,kind,estimate_code,width_ft,depth_in,waste_pct,specification_url,notes) values($1,'Test road',1,'linear_volume','C-7',12,6,10,'https://example.invalid/spec','Test only')",[assembly]);
+  await q("insert into takeoff_items(id,opportunity_id,label,quantity,unit) values($1,$2,'Road length',270,'LF')",[item,opp]);
+  const updated=(await q<{updated_at:string}>("select updated_at::text as updated_at from takeoff_items where id=$1",[item]))[0].updated_at;
+  const review=(site=opp,quantity=270)=>q("select record_bd_quantity_candidate($1,$2,$3,$4,$5::timestamptz,'Review test source')",[site,assembly,item,quantity,updated]);
+  await role("bd");await assert.rejects(()=>review(),/Not authorized/);
+  await role("phil");await assert.rejects(()=>review(otherOpp),/Source quantity/);
+  await assert.rejects(()=>review(opp,269),/Source quantity/);
+  await review();
+  const candidate=(await q<{candidate_quantity:string;candidate_unit:string}>("select candidate_quantity,candidate_unit from bd_quantity_candidates"))[0];
+  assert.equal(Number(candidate.candidate_quantity),66);assert.equal(candidate.candidate_unit,"CY");
+  await assert.rejects(()=>q("update bd_quantity_assemblies set waste_pct=20 where id=$1",[assembly]),/immutable/);
+  await q("update takeoff_items set quantity=300,updated_at=now()+interval '1 second' where id=$1",[item]);
+  await assert.rejects(()=>review(),/Source quantity/);
+  assert.equal(Number((await q<{candidate_quantity:string}>("select candidate_quantity from bd_quantity_candidates"))[0].candidate_quantity),66);
+  console.log("Quantity assembly review and immutable source checks passed.");
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
