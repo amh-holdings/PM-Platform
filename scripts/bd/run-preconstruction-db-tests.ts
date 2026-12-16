@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-5])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-6])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -70,6 +70,14 @@ async function main(){
   assert.equal((await q("select * from bd_quote_pricing_basis")).length,1);
   await assert.rejects(()=>q("delete from bd_package_manifests where id=$1",[manifest]),/immutable/);
   console.log("Phase 2 issued package and quote basis integration checks passed.");
+  const archive=()=>q("insert into bd_master_history_imports(filename,sha256,source_sheets,report) values('Test.xlsx',$1,$2::jsonb,$3::jsonb)",["a".repeat(64),JSON.stringify({"By State":[],"Bid Lines":[],"Projects":[],"Read Me":[]}),"{}"]);
+  await archive();
+  await assert.rejects(archive,/unique|duplicate/i);
+  await assert.rejects(()=>q("update bd_master_history_imports set filename='changed'"),/immutable/);
+  await assert.rejects(()=>q("delete from bd_master_history_imports"),/immutable/);
+  assert.equal((await q("select * from bd_master_history_imports")).length,1);
+  assert.equal((await q("select * from bd_reference_rates")).length,0,"archiving does not create verified carry candidates");
+  console.log("Master workbook archival integration checks passed.");
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
