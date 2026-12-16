@@ -27,6 +27,11 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await page.goto(urls.get("Estimating").href);
     await page.getByRole("button", { name: "Start the bid sheet" }).click();
     await page.getByRole("heading", { name: "How the price builds", exact: true }).waitFor();
+    const milestone = await db.from("bd_precon_records").insert({
+      opportunity_id: id, kind: "milestone", title: "TEST - Mobilization",
+      status: "planned", due_date: day(75),
+    });
+    assert.ifError(milestone.error);
     const sheet = await db.from("bid_sheets").select("id").eq("opportunity_id", id).single();
     assert.ifError(sheet.error);
     const lines = await db.from("bid_sheet_lines").select("id,section").eq("sheet_id", sheet.data.id);
@@ -69,6 +74,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
   if (!draft) return;
   await check("Populate and independently read back the approved owner XLSX", async () => {
     await page.getByRole("link", { name: "Map owner bid sheet" }).click();
+    await page.getByRole("heading", { name: "Owner bid form mapping" }).waitFor();
     const sheetName = "Owner Pricing";
     const labels = { A: "General conditions", B: "Engineering", C: "Civil", D: "Equipment", E: "Mechanical", F: "Electrical", G: "Commissioning", H: "Other commercial" };
     const scopeCodes = (await page.getByRole("table").locator("tbody tr td:first-child span").allTextContents())
@@ -123,5 +129,56 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert(/<w:b\s*\/>/.test(output));
     assert(output.includes(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(draft.price))));
     assert(!output.includes("{{"));
+  });
+  await check("Record synthetic submission and award, then import buy-side budget and milestone", async () => {
+    await page.goto(proposals.href);
+    const submission = page.locator("form").filter({ has: page.getByRole("button", { name: "Record actual submission" }) });
+    await submission.getByLabel("Submitted date").fill(day());
+    await submission.getByLabel("Sent proposal link").fill("https://example.invalid/horizon-test-proposal");
+    await submission.locator('input[name="confirm_submitted"]').check();
+    await submission.getByRole("button", { name: "Record actual submission" }).click();
+    await page.getByText(/^final \/ submitted \/ /i).waitFor();
+
+    await page.goto(urls.get("Command center").href);
+    await page.getByRole("button", { name: "Record outcome", exact: true }).click();
+    const award = page.locator("form").filter({ has: page.locator('select[name="outcome"]') });
+    await award.locator('select[name="outcome"]').selectOption("won");
+    await award.getByRole("button", { name: "Record outcome", exact: true }).click();
+    await page.getByRole("heading", { name: "Won: set up the project?" }).waitFor();
+
+    await page.getByLabel("NTP date", { exact: true }).fill(day(50));
+    await page.getByLabel("COD date", { exact: true }).fill(day(365));
+    await page.locator('input[name="confirm_award"]').check();
+    await page.getByRole("button", { name: "Create project", exact: true }).click();
+    await page.getByRole("heading", { name: "Preconstruction handoff", exact: true }).waitFor();
+    const projectId = new URL(page.url()).pathname.split("/")[2];
+    const budget = page.locator("form").filter({ has: page.getByRole("button", { name: "Import reviewed cost baseline" }) });
+    const codes = await budget.locator('input[name^="map_"]').all();
+    assert(codes.length > 0, "Frozen package has no mapped budget rows");
+    for (const [index, code] of codes.entries()) await code.fill("HZN-" + (index + 1));
+    await budget.locator('input[name="confirm"]').check();
+    await budget.getByRole("button", { name: "Import reviewed cost baseline" }).click();
+    await page.getByText(/Budget imported/).waitFor();
+
+    const schedule = page.locator("form").filter({ has: page.getByRole("button", { name: "Import selected milestones" }) });
+    await schedule.getByLabel("WBS code").fill("1");
+    await schedule.locator('input[name="confirm"]').check();
+    await schedule.getByRole("button", { name: "Import selected milestones" }).click();
+    await page.getByText(/Selected milestones imported/).waitFor();
+    const [project, costs, tasks] = await Promise.all([
+      db.from("projects").select("contract_value,dc_capacity_mw").eq("id", projectId).single(),
+      db.from("cost_codes").select("estimated_cost").eq("project_id", projectId),
+      db.from("schedule_tasks").select("task_name,end_date").eq("project_id", projectId),
+    ]);
+    assert.ifError(project.error);
+    assert.ifError(costs.error);
+    assert.ifError(tasks.error);
+    assert.equal(cents(project.data.contract_value), cents(draft.price));
+    assert.equal(Number(project.data.dc_capacity_mw), 35);
+    const totalCost = costs.data.reduce((sum, row) => sum + cents(row.estimated_cost), 0);
+    assert.equal(totalCost, cents(draft.price) - cents(draft.snapshot.rollup.profit));
+    assert(tasks.data.some((task) => task.task_name === "TEST - Mobilization"));
+    console.log("HORIZON APP HANDOFF", JSON.stringify({ contract: Number(draft.price), buySide: totalCost / 100, costCodes: costs.data.length, milestones: tasks.data.length }));
+    await page.screenshot({ path: "horizon-browser-artifacts/construction-handoff.png" });
   });
 }

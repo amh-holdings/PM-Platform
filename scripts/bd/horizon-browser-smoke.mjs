@@ -113,7 +113,7 @@ try {
     const edit = page.locator("details").filter({ has: summary }).locator("form");
     await edit.getByLabel("Status", { exact: true }).selectOption("closed");
     await edit.getByRole("button", { name: "Save record" }).click();
-    await edit.getByRole("alert").getByText("Record the answer before closing.").waitFor();
+    await edit.getByRole("alert").filter({ hasText: "Record the answer before closing." }).waitFor();
     const result = await db.from("bd_precon_records").select("status").eq("title", question).single();
     assert.ifError(result.error);
     assert.equal(result.data.status, "open");
