@@ -16,9 +16,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: supabase/setup-cli@v1
-        with:
-          version: latest
+      - name: Install isolated browser and Supabase tooling
+        run: |
+          npm install --no-save --package-lock=false supabase@2.75.0 playwright@1.56.1
+          npx --no-install playwright install chromium
+          echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Boot disposable database, auth and storage
         shell: bash
         run: |
@@ -27,7 +29,7 @@ jobs:
           supabase init
           mkdir -p supabase/migrations
           cp db/migrations/[0-9]*.sql supabase/migrations/
-          supabase start -x studio,mailpit,logflare,vector,imgproxy,edge-runtime,realtime,supavisor
+          supabase start -x studio,logflare,vector,imgproxy,edge-runtime,realtime,supavisor
           supabase status -o json > "$RUNNER_TEMP/horizon-supabase.json"
           jq -e '.API_URL | test("^http://(127\\.0\\.0\\.1|localhost):[0-9]+$")' "$RUNNER_TEMP/horizon-supabase.json"
           jq -er '.API_URL | "NEXT_PUBLIC_SUPABASE_URL=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
@@ -41,3 +43,10 @@ jobs:
           npm run dev -- --hostname 127.0.0.1 --port 3000 > "$RUNNER_TEMP/horizon-app.log" 2>&1 &
           curl --silent --show-error --fail --location --retry 15 --retry-all-errors --retry-delay 2 --max-time 30 http://127.0.0.1:3000/ -o "$RUNNER_TEMP/login.html"
           grep -qi 'sign in' "$RUNNER_TEMP/login.html"
+          node scripts/bd/horizon-browser-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horizon-browser-evidence
+          path: horizon-browser-artifacts/
+          if-no-files-found: ignore
