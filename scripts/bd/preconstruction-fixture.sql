@@ -23,3 +23,5 @@ create table public.cost_codes(id uuid primary key default gen_random_uuid(),pro
 create table public.schedule_tasks(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),wbs_code text,task_name text,description text,start_date date,end_date date,duration_days integer,is_milestone boolean,is_internal boolean,status text,pct_complete numeric,level_code integer,sort_order integer,unique(project_id,wbs_code));
 create function public.bd_touch_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;
 create trigger rfp_bidders_touch before update on public.rfp_bidders for each row execute function public.bd_touch_updated_at();
+
+create table public.takeoff_items(id uuid primary key default gen_random_uuid(),opportunity_id uuid not null references public.bd_opportunities(id),label text,quantity numeric,unit text not null,is_pay_item boolean not null default true,updated_at timestamptz not null default now());
