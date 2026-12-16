@@ -1,0 +1,33 @@
+name: Phase 2 estimating verification
+on:
+  push:
+    branches: [phase-2-subcontract-estimating]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: phase-2-estimating-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx tsx scripts/bd/run-rate-import-tests.ts
+      - run: npx tsx scripts/bd/run-master-history-tests.ts
+      - run: npx tsx scripts/bd/run-bd-tests.ts
+      - run: npm run test:rfp
+      - run: npm run test:bid-sheet
+      - run: npx tsx scripts/bd/run-preconstruction-tests.ts
+      - run: npx tsx scripts/bd/run-preconstruction-db-tests.ts
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: isolated-test-only

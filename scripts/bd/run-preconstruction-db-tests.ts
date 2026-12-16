@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-4])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-7])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -44,6 +44,56 @@ async function main(){
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,source_url,revision) values($1,$2,'document','Drawing','verified','https://example.com/rev1','1')",[doc,opp]);
   await assert.rejects(()=>q("update bd_precon_records set revision='2' where id=$1",[doc]));
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','Mobilize','planned','2027-02-01')",[milestone,opp]);
+  // Actual issued manifests and bidder-specific evidence remain immutable.
+  await q("insert into rfp_round_packages(round_id,package) values($1,'civil')",[round]);
+  const freeze=(docs:string[],site=opp,identifier="TEST-ISSUE-1")=>q<{id:string}>("select record_bd_package_manifest($1,$2,'civil',$3,'2020-01-01','https://example.invalid/issue',$4::uuid[]) as id",[site,round,identifier,docs]);
+  await role("bd");await assert.rejects(()=>freeze([doc]),/Not authorized/);
+  await role("phil");await assert.rejects(()=>freeze([doc],otherOpp),/Round does not belong/);
+  await assert.rejects(()=>freeze([doc,doc]),/distinct/);
+  await assert.rejects(()=>freeze([id(99)]),/verified retained revision/);
+  const manifest=(await freeze([doc]))[0].id;
+  await assert.rejects(()=>freeze([doc]),/unique|duplicate/i);
+  await assert.rejects(()=>q("update bd_package_manifests set package_identifier='changed' where id=$1",[manifest]),/immutable/);
+  const recordDelivery=(kind:string,date="2020-01-02")=>q("select record_bd_package_delivery($1,$2,$3,$4::date,'https://example.invalid/delivery')",[manifest,bidder,kind,date]);
+  await assert.rejects(()=>recordDelivery("acknowledged"),/send event/);
+  await assert.rejects(()=>recordDelivery("sent","2019-12-31"),/actual distribution/);
+  await recordDelivery("sent");await recordDelivery("acknowledged");
+  await assert.rejects(()=>recordDelivery("sent"),/unique|duplicate/i);
+  const versionId=(await q<{id:string}>("select id from rfp_bid_versions where bidder_id=$1 order by confirmed_at desc limit 1",[bidder]))[0].id;
+  await role("bd");await assert.rejects(()=>q("select record_bd_quote_basis($1,$2,'https://example.invalid/quote')",[versionId,manifest]),/Not authorized/);
+  await role("phil");await q("select record_bd_quote_basis($1,$2,'https://example.invalid/quote')",[versionId,manifest]);
+  await assert.rejects(()=>q("select record_bd_quote_basis($1,$2,'https://example.invalid/quote')",[versionId,manifest]),/unique|duplicate/i);
+  await q("update bd_precon_records set status='superseded' where id=$1",[doc]);
+  const frozen=(await q<{revision:string}>("select documents->0->>'revision' as revision from bd_package_manifests where id=$1",[manifest]))[0];
+  assert.equal(frozen.revision,"1");
+  assert.equal((await q("select * from bd_package_delivery_events")).length,2);
+  assert.equal((await q("select * from bd_quote_pricing_basis")).length,1);
+  await assert.rejects(()=>q("delete from bd_package_manifests where id=$1",[manifest]),/immutable/);
+  console.log("Phase 2 issued package and quote basis integration checks passed.");
+  const archive=()=>q("insert into bd_master_history_imports(filename,sha256,source_sheets,report) values('Test.xlsx',$1,$2::jsonb,$3::jsonb)",["a".repeat(64),JSON.stringify({"By State":[],"Bid Lines":[],"Projects":[],"Read Me":[]}),"{}"]);
+  await archive();
+  await assert.rejects(archive,/unique|duplicate/i);
+  await assert.rejects(()=>q("update bd_master_history_imports set filename='changed'"),/immutable/);
+  await assert.rejects(()=>q("delete from bd_master_history_imports"),/immutable/);
+  assert.equal((await q("select * from bd_master_history_imports")).length,1);
+  assert.equal((await q("select * from bd_reference_rates")).length,0,"archiving does not create verified carry candidates");
+  console.log("Master workbook archival integration checks passed.");
+  const assembly=id(20),item=id(21);
+  await q("insert into bd_quantity_assemblies(id,name,revision,kind,estimate_code,width_ft,depth_in,waste_pct,specification_url,notes) values($1,'Test road',1,'linear_volume','C-7',12,6,10,'https://example.invalid/spec','Test only')",[assembly]);
+  await q("insert into takeoff_items(id,opportunity_id,label,quantity,unit) values($1,$2,'Road length',270,'LF')",[item,opp]);
+  const updated=(await q<{updated_at:string}>("select updated_at::text as updated_at from takeoff_items where id=$1",[item]))[0].updated_at;
+  const review=(site=opp,quantity=270)=>q("select record_bd_quantity_candidate($1,$2,$3,$4,$5::timestamptz,'Review test source')",[site,assembly,item,quantity,updated]);
+  await role("bd");await assert.rejects(()=>review(),/Not authorized/);
+  await role("phil");await assert.rejects(()=>review(otherOpp),/Source quantity/);
+  await assert.rejects(()=>review(opp,269),/Source quantity/);
+  await review();
+  const candidate=(await q<{candidate_quantity:string;candidate_unit:string}>("select candidate_quantity,candidate_unit from bd_quantity_candidates"))[0];
+  assert.equal(Number(candidate.candidate_quantity),66);assert.equal(candidate.candidate_unit,"CY");
+  await assert.rejects(()=>q("update bd_quantity_assemblies set waste_pct=20 where id=$1",[assembly]),/immutable/);
+  await q("update takeoff_items set quantity=300,updated_at=now()+interval '1 second' where id=$1",[item]);
+  await assert.rejects(()=>review(),/Source quantity/);
+  assert.equal(Number((await q<{candidate_quantity:string}>("select candidate_quantity from bd_quantity_candidates"))[0].candidate_quantity),66);
+  console.log("Quantity assembly review and immutable source checks passed.");
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
