@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {validatePermitPlan,permitNetwork,blankProtocol,permitProtocolComplete,type PermitActivity} from "../../src/lib/bd-permit-network";
+const base={title:"Test activity",track:"land_use",owner:"Test owner",contents:"Test requirement",source:"https://example.invalid/permit",verifiedOn:"2026-12-01",basis:"assumed",prepareDays:5,reviewDays:10,cycles:2,revisionDays:3,ownerExtraCycles:1};
+const a:PermitActivity[]=[{...base,id:"a",predecessors:[]},{...base,id:"b",predecessors:[]},{...base,id:"c",predecessors:["a","b"]}];
+const p=blankProtocol();validatePermitPlan(a,p,"2026-12-16");
+assert.equal(permitNetwork(a,"2027-01-01",null,false).days,56);
+assert.equal(permitNetwork(a,"2027-01-01",null,true).days,82);
+const result=permitNetwork(a,"2027-01-01","2027-02-01",false);
+assert.equal(result.floatDays,-25);assert.equal(result.rows[0].floatDays,-25);
+assert.equal(permitProtocolComplete(p),false);
+assert.throws(()=>permitNetwork([{...a[0],predecessors:["c"]},a[1],a[2]],"2027-01-01",null,false),/Cyclic/);
+assert.throws(()=>validatePermitPlan([{...a[0],verifiedOn:"2027-01-01"}],p,"2026-12-16"));
+assert.throws(()=>validatePermitPlan([{...a[0],predecessors:["no"]}],p,"2026-12-16"));
+console.log("Permit network, dependency, float and verification tests passed.");
