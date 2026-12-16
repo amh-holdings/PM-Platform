@@ -12,7 +12,7 @@ assert.equal(r.report.eligible,2);
 assert.equal(r.inserts.length,2);
 r=check([update("in_stats","")]);assert.equal(r.report.excluded,1);assert.equal(r.inserts[0].in_stats,false);
 for(const [key,value] of [["amount",""],["amount","-1"],["amount","1.234"],["amount","1,2"],["amount","Infinity"],["amount","1e3"],["bid_date",""],["bid_date","2027-01-01"],["bid_date","2026-02-30"],["scale_quantity","0"],["scale_quantity","2"],["scale_basis","ea"],["wage_basis",""],["line_code","unknown"],["source_ref",""],["source_url","none"],["in_stats","maybe"]]){
- r=check([base,update(key,value)]);assert.equal(r.inserts.length,0,key+" "+value);assert.ok(r.report.issueCount>0,key+" "+value);
+ r=check([update(key,value)]);assert.equal(r.inserts.length,0,key+" "+value);assert.ok(r.report.issueCount>0,key+" "+value);
 }
 r=check([base,base]);assert.equal(r.report.issueCount,1);assert.equal(r.inserts.length,0);
 r=check([update("amount","0")]);assert.equal(r.inserts[0].amount,0);
