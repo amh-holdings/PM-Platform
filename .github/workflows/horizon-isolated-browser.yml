@@ -1,0 +1,43 @@
+name: Horizon isolated browser QA
+on:
+  push:
+    branches: [qa-horizon-browser]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Boot disposable database, auth and storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f db/migrations/0114_bd_commercial_integrity.sql
+          supabase init
+          mkdir -p supabase/migrations
+          cp db/migrations/[0-9]*.sql supabase/migrations/
+          supabase start -x studio,mailpit,logflare,vector,imgproxy,edge-runtime,realtime,supavisor
+          supabase status -o json > "$RUNNER_TEMP/horizon-supabase.json"
+          jq -e '.API_URL | test("^http://(127\\.0\\.0\\.1|localhost):[0-9]+$")' "$RUNNER_TEMP/horizon-supabase.json"
+          jq -er '.API_URL | "NEXT_PUBLIC_SUPABASE_URL=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
+          jq -er '(.ANON_KEY // .PUBLISHABLE_KEY) | "NEXT_PUBLIC_SUPABASE_ANON_KEY=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
+          jq -er '(.SERVICE_ROLE_KEY // .SECRET_KEY) | "SUPABASE_SERVICE_ROLE_KEY=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
+          docker exec supabase_db_$(sed -n 's/^project_id = "\(.*\)"/\1/p' supabase/config.toml) psql -U postgres -At -c "select version from supabase_migrations.schema_migrations where version='0114'" | grep -x 0114
+      - name: Boot application and verify login route
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run dev -- --hostname 127.0.0.1 --port 3000 > "$RUNNER_TEMP/horizon-app.log" 2>&1 &
+          curl --silent --show-error --fail --location --retry 15 --retry-all-errors --retry-delay 2 --max-time 30 http://127.0.0.1:3000/ -o "$RUNNER_TEMP/login.html"
+          grep -qi 'sign in' "$RUNNER_TEMP/login.html"
