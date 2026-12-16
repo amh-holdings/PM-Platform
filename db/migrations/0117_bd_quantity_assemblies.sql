@@ -49,14 +49,14 @@ grant insert on public.bd_quantity_assemblies to authenticated;
 drop policy if exists bd_assembly_insert on public.bd_quantity_assemblies;
 create policy bd_assembly_insert on public.bd_quantity_assemblies for insert to authenticated with check(auth.uid()=created_by and public.current_user_role()::text='phil');
 -- Capture exact current source measurement. Refuse stale expected quantities and reference-only rows.
-create or replace function public.record_bd_quantity_candidate(p_opp uuid,p_assembly uuid,p_item uuid,p_expected numeric,p_note text)
+create or replace function public.record_bd_quantity_candidate(p_opp uuid,p_assembly uuid,p_item uuid,p_expected numeric,p_expected_updated_at timestamptz,p_note text)
 returns uuid language plpgsql security definer set search_path=public,pg_temp as $$
 declare a public.bd_quantity_assemblies%rowtype; i public.takeoff_items%rowtype; u text; out_unit text; area numeric; net numeric; amount numeric; result uuid;
 begin
  if auth.uid() is null or coalesce(public.current_user_role()::text,'')<>'phil' then raise exception 'Not authorized'; end if;
  select * into a from public.bd_quantity_assemblies where id=p_assembly;
  select * into i from public.takeoff_items where id=p_item and opportunity_id=p_opp for share;
- if a.id is null or i.id is null or not i.is_pay_item or i.quantity is null or i.quantity<=0 or i.quantity>1000000000 or i.quantity is distinct from p_expected then raise exception 'Source quantity missing, inactive or changed. Refresh and review.'; end if;
+ if a.id is null or i.id is null or not i.is_pay_item or i.quantity is null or i.quantity<=0 or i.quantity>1000000000 or i.quantity is distinct from p_expected or i.updated_at is distinct from p_expected_updated_at then raise exception 'Source quantity missing, inactive or changed. Refresh and review.'; end if;
  u=case when a.kind='area_volume' then 'SF' when a.kind='count_volume' then 'EA' else 'LF' end;
  if upper(btrim(i.unit))<>u or (a.kind='count_volume' and trunc(i.quantity)<>i.quantity) then raise exception 'Incompatible primary quantity unit'; end if;
  if nullif(btrim(p_note),'') is null then raise exception 'Review note required'; end if;
@@ -69,5 +69,5 @@ begin
  values(p_opp,p_assembly,p_item,to_jsonb(i),i.quantity,u,amount,out_unit,btrim(p_note),auth.uid()) returning id into result;
  return result;
 end $$;
-revoke all on function public.record_bd_quantity_candidate(uuid,uuid,uuid,numeric,text) from public,anon;
-grant execute on function public.record_bd_quantity_candidate(uuid,uuid,uuid,numeric,text) to authenticated;
+revoke all on function public.record_bd_quantity_candidate(uuid,uuid,uuid,numeric,timestamptz,text) from public,anon;
+grant execute on function public.record_bd_quantity_candidate(uuid,uuid,uuid,numeric,timestamptz,text) to authenticated;
