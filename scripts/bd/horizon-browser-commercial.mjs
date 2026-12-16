@@ -138,6 +138,10 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await submission.locator('input[name="confirm_submitted"]').check();
     await submission.getByRole("button", { name: "Record actual submission" }).click();
     await page.getByText(/^final \/ submitted \/ /i).waitFor();
+    await page.goto(urls.get("Command center").href);
+    const trend = page.getByRole("img", { name: "Submitted and current working price trend" });
+    const dots = await trend.locator("circle").all();
+    if (dots.length === 2) assert.equal(await dots[0].getAttribute("cy"), await dots[1].getAttribute("cy"), "Equal-cent submitted and working prices must plot at equal height");
 
     await page.goto(urls.get("Command center").href);
     await page.getByRole("button", { name: "More actions", exact: true }).click();
@@ -146,12 +150,21 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await award.locator('select[name="outcome"]').selectOption("won");
     await award.getByRole("button", { name: "Record outcome", exact: true }).click();
     await page.getByRole("heading", { name: "Won: set up the project?" }).waitFor();
+    const submitted = await db.from("bd_proposal_drafts").select("submitted_bid_id").eq("id", draft.id).single();
+    assert.ifError(submitted.error);
+    assert(submitted.data.submitted_bid_id, "Submission has no recorded bid ID");
+    await page.locator('select[name="awarded_bid_id"]').selectOption(submitted.data.submitted_bid_id);
+    await page.getByLabel("Contract value", { exact: true }).fill(String(draft.price));
 
     await page.getByLabel("NTP date", { exact: true }).fill(day(50));
     await page.getByLabel("COD date", { exact: true }).fill(day(365));
     await page.locator('input[name="confirm_award"]').check();
     await page.getByRole("button", { name: "Create project", exact: true }).click();
-    await page.getByRole("heading", { name: "Preconstruction handoff", exact: true }).waitFor();
+    const handoff = page.getByRole("heading", { name: "Preconstruction handoff", exact: true });
+    const transferError = page.locator("form").filter({ has: page.getByRole("button", { name: "Create project", exact: true }) }).getByRole("alert");
+    await handoff.or(transferError).first().waitFor({ timeout: 20000 });
+    if (await transferError.isVisible()) throw new Error("Project transfer rejected: " + await transferError.innerText());
+    await handoff.waitFor();
     const projectId = new URL(page.url()).pathname.split("/")[2];
     const budget = page.locator("form").filter({ has: page.getByRole("button", { name: "Import reviewed cost baseline" }) });
     const codes = await budget.locator('input[name^="map_"]').all();
@@ -177,7 +190,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.equal(cents(project.data.contract_value), cents(draft.price));
     assert.equal(Number(project.data.dc_capacity_mw), 35);
     const totalCost = costs.data.reduce((sum, row) => sum + cents(row.estimated_cost), 0);
-    assert.equal(totalCost, cents(draft.price) - cents(draft.snapshot.rollup.profit));
+    assert.equal(totalCost, cents(Number(draft.snapshot.rollup.sell) - Number(draft.snapshot.rollup.profit)));
     assert(tasks.data.some((task) => task.task_name === "TEST - Mobilization"));
     console.log("HORIZON APP HANDOFF", JSON.stringify({ contract: Number(draft.price), buySide: totalCost / 100, costCodes: costs.data.length, milestones: tasks.data.length }));
     await page.screenshot({ path: "horizon-browser-artifacts/construction-handoff.png" });
