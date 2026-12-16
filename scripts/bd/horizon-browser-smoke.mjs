@@ -50,7 +50,8 @@ async function check(name, test) {
     report.failed++;
     console.error("FAIL", name, error.message);
     console.error("PAGE", page.url(), (await page.locator("h1").allTextContents()).join(" | "));
-    console.error("VISIBLE SUMMARY", (await page.locator("body").innerText()).slice(0, 520));
+    console.error("VISIBLE SUMMARY", (await page.locator("body").innerText()).slice(0, 3000));
+    console.error("FORM ALERTS", await page.getByRole("alert").allTextContents());
     await page.screenshot({ path: "horizon-browser-artifacts/failure-" + report.failed + ".png" }).catch(() => {});
   }
 }
@@ -148,6 +149,11 @@ try {
         }
         assert(response && response.ok(), "Workspace response must succeed");
         await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
+        if (label === "mobile" || label === "tablet") {
+          const nav = page.getByRole("navigation", { name: "Bid workspaces" });
+          const overflow = await nav.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+          assert(!overflow, "Workspace navigation must not hide tabs horizontally");
+        }
         if (name === "Command center" || name === "Estimating") {
           await page.screenshot({ path: `horizon-browser-artifacts/${label}-${name.toLowerCase().replaceAll(" ", "-")}.png` });
         }
