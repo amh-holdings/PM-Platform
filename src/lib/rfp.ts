@@ -418,7 +418,7 @@ export function footCheck(printed: number | null, lines: { amount: number | null
   const extracted = lines.reduce((n, l) => n + (l.amount === null ? 0 : Number(l.amount)), 0);
   if (printed === null) return { extracted, foots: null, difference: null };
   const difference = Math.round((extracted - printed) * 100) / 100;
-  return { extracted, foots: Math.abs(difference) <= 1, difference };
+  return { extracted, foots: Number.isFinite(difference) && difference === 0, difference };
 }
 
 /** Package budget on a live project: the sum of its mapped cost codes' estimated cost. */

@@ -6,7 +6,7 @@ import { ArrowRight, CheckCircle2, ChevronRight, ClipboardCheck, Layers3, Search
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { EQUIPMENT_BASES, EQUIPMENT_LABEL, REVISION_LABEL, REVISION_TYPES, todayIso } from "@/lib/bd";
+import { todayIso } from "@/lib/bd";
 import {
   BID_SCOPE_LABEL,
   CARRY_LABEL,
@@ -38,7 +38,6 @@ import {
   refreshFromTakeoff,
   removeBidder,
   removeGcRow,
-  saveAsBidRevision,
   setBidEntry,
   updateBidder,
   updateGcRow,
@@ -1241,9 +1240,6 @@ export function BidSheetEditor(props: {
   );
 
   // ---------------------------------------------------------------- summary tab
-  const excludedNames = lines.filter((l) => l.install === "ns" || (l.section === "D" && l.material === "owner")).map((l) => `${l.code} ${l.name}`);
-  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [savingRev, setSavingRev] = useState(false);
   const pctField = (f: keyof BidSheet, label: string, hint?: string) => (
     <label className="grid gap-1 text-xs text-muted-foreground">
       {label}
@@ -1292,56 +1288,7 @@ export function BidSheetEditor(props: {
           </label>
         </div>
 
-        <details className="rounded-xl border p-4"><summary className="cursor-pointer text-sm font-medium">Record an already-submitted bid (legacy)</summary>
-        <form
-          className="mt-4 space-y-3"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setSavingRev(true);
-            setSaveMsg(null);
-            const res = await saveAsBidRevision(opp, new FormData(e.currentTarget));
-            setSavingRev(false);
-            if (!res.ok) return setSaveMsg({ ok: false, text: res.error });
-            setSaveMsg({ ok: true, text: `Saved as a bid revision at ${fmt$(res.data.price)}. It is on the bid's page with its breakdown, and the follow-up clock has started.` });
-            startTransition(() => router.refresh());
-          }}
-        >
-          <h3 className="text-sm font-semibold">Record submitted bid revision</h3>
-          <p className="text-sm text-muted-foreground">Estimate changes save separately. This action records a client submission and starts the follow-up clock.</p>
-          <div className="flex flex-wrap gap-3">
-            <label className="grid gap-1 text-xs text-muted-foreground">Revision
-              <select name="revision_type" defaultValue="final" className={inputCls}>
-                {REVISION_TYPES.map((t) => (<option key={t} value={t}>{REVISION_LABEL[t]}</option>))}
-              </select>
-            </label>
-            <label className="grid gap-1 text-xs text-muted-foreground">Submitted on
-              <input type="date" name="submitted_on" defaultValue={todayIso()} className={inputCls} />
-            </label>
-            <label className="grid gap-1 text-xs text-muted-foreground">Expected decision
-              <input type="date" name="expected_decision_date" className={inputCls} />
-            </label>
-            <label className="grid gap-1 text-xs text-muted-foreground">Equipment basis
-              <select name="equipment_basis" defaultValue="epc_furnished" className={inputCls}>
-                {EQUIPMENT_BASES.map((b) => (<option key={b} value={b}>{EQUIPMENT_LABEL[b]}</option>))}
-              </select>
-            </label>
-          </div>
-          <label className="grid gap-1 text-xs text-muted-foreground">Exclusions
-            <textarea name="exclusions" rows={3} defaultValue={excludedNames.join("; ")} className="rounded-md border border-input bg-background px-2 py-1 text-sm" />
-          </label>
-          {(r.missing > 0 || r.selfPending > 0) && (
-            <label className="flex items-center gap-2 text-sm text-amber-800 dark:text-amber-200">
-              <input type="checkbox" name="allow_missing" /> Save anyway: {r.missing + r.selfPending} line{r.missing + r.selfPending === 1 ? " has" : "s have"} no price yet
-            </label>
-          )}
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="confirm_submitted" required className="mt-1"/> I confirm this price was actually sent to the client.</label>
-          <Button type="submit" disabled={savingRev}>{savingRev ? "Saving..." : `Record submission at ${fmt$(r.sell)}`}</Button>
-          {saveMsg && (
-            <p role={saveMsg.ok ? undefined : "alert"} className={cn("rounded-md px-3 py-2 text-sm", saveMsg.ok ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200")}>
-              {saveMsg.text}
-            </p>
-          )}
-        </form></details>
+        <div className="rounded-xl border bg-card p-4"><h3 className="text-sm font-semibold">Review and approve proposal</h3><p className="mt-1 text-sm text-muted-foreground">Freeze a complete estimate in Proposals, obtain commercial approval, and record actual submission there. Incomplete scope cannot be submitted.</p><Link href={`/bd/opportunities/${opp}/proposals`} className="mt-3 inline-flex rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">Open proposals <ArrowRight className="ml-1 h-4 w-4"/></Link></div>
       </div>
 
       <div className="rounded-xl border bg-muted/20 p-4"><h2 className="mb-3 text-lg font-semibold">Price build</h2>

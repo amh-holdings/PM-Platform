@@ -258,9 +258,12 @@ export function leveledAmount(e: BidEntry | undefined | null): number | null {
   if (!e) return null;
   const scope = (e.scope ?? "included") as BidScope;
   if (scope === "elsewhere") return 0;
-  if (scope === "excluded") return e.plug == null || e.plug === "" ? null : n(e.plug);
-  const a = n(e.amount);
-  return a > 0 ? a : null;
+  if (scope === "excluded") {
+    const plug = e.plug == null || String(e.plug).trim() === "" ? NaN : Number(e.plug);
+    return Number.isFinite(plug) && plug >= 0 ? plug : null;
+  }
+  const a = Number(e.amount);
+  return Number.isFinite(a) && a > 0 ? a : null;
 }
 
 /** The bidder a line is carried on: its own pick first, then its section's. */
@@ -284,7 +287,7 @@ export type LinePrice = {
  * EPC-furnished material is added on top of the sub's (labor) price.
  */
 export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry, carried?: CarriedBidder | null): LinePrice {
-  const bids = bidAmounts.filter((a) => a > 0);
+  const bids = bidAmounts.filter((a) => Number.isFinite(a) && a > 0);
   const low = bids.length ? Math.min(...bids) : null;
   const high = bids.length ? Math.max(...bids) : null;
   const avg = bids.length ? bids.reduce((s, a) => s + a, 0) / bids.length : null;
@@ -293,7 +296,8 @@ export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry
   if (l.material === "owner" && l.section === "D") return { ...base, amount: 0, basis: "Owner furnished", status: "excluded" };
   if (l.install === "self") return { ...base, amount: null, basis: "Self-perform (priced in phase 2)", status: "self_pending" };
 
-  const ahc = l.ahc_estimate == null || l.ahc_estimate === "" ? null : Number(l.ahc_estimate);
+  const rawAhc = l.ahc_estimate == null || String(l.ahc_estimate).trim() === "" ? NaN : Number(l.ahc_estimate);
+  const ahc = Number.isFinite(rawAhc) && rawAhc >= 0 ? rawAhc : null;
   let amount: number | null;
   let basis: string;
   // A bidder is carried when the line picks one, or when the line has no carry of its own
@@ -323,9 +327,12 @@ export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry
     basis = `${CARRY_LABEL[carry]} of ${bids.length} bid${bids.length === 1 ? "" : "s"}`;
   }
   if (amount != null && l.material === "epc" && l.section !== "D") {
-    amount += n(l.epc_material_amount);
+    const material = l.epc_material_amount == null || String(l.epc_material_amount).trim() === "" ? 0 : Number(l.epc_material_amount);
+    if (!Number.isFinite(material) || material < 0) return {...base,amount:null,basis:"Invalid EPC material amount",status:"missing"};
+    amount += material;
     basis += " + EPC material";
   }
+  if(amount!==null&&(!Number.isFinite(amount)||amount<0))return {...base,amount:null,basis:"Invalid price",status:"missing"};
   return { ...base, amount, basis, status: amount == null ? "missing" : "priced" };
 }
 
@@ -516,29 +523,36 @@ export function quantitiesFromTakeoff(
   items: TakeoffLite[],
   bidCodeOf: (scope: string) => { code: string | null; unit: string | null },
 ): Map<string, { qty: number | null; note: string | null }> {
-  const by = new Map<string, { sum: number; count: number; perUnit: Map<string, { sum: number; count: number }>; lineUnit: string | null }>();
-  for (const i of items) {
-    if (!i.is_pay_item) continue;
-    const { code, unit } = bidCodeOf(i.scope_code);
-    if (!code) continue;
-    const q = n(i.quantity);
-    const e = by.get(code) ?? { sum: 0, count: 0, perUnit: new Map(), lineUnit: unit };
-    e.sum += q;
-    e.count += 1;
-    const u = e.perUnit.get(i.unit) ?? { sum: 0, count: 0 };
-    u.sum += q;
-    u.count += 1;
-    e.perUnit.set(i.unit, u);
-    by.set(code, e);
+  const by = new Map<string,{sum:number;perUnit:Map<string,{sum:number;count:number}>;lineUnit:string;issues:Set<string>}>();
+  const convert=(q:number,have:string,want:string):number|null=>have===want?q:have==="SF"&&want==="AC"?q/43560:have==="AC"&&want==="SF"?q*43560:null;
+  for(const i of items){
+    if(!i.is_pay_item)continue;
+    const {code,unit}=bidCodeOf(i.scope_code);
+    if(!code)continue;
+    const want=(unit??"").trim().toUpperCase(),have=i.unit.trim().toUpperCase();
+    const e=by.get(code)??{sum:0,perUnit:new Map<string,{sum:number;count:number}>(),lineUnit:want,issues:new Set<string>()};
+    by.set(code,e);
+    if(e.lineUnit!==want)e.issues.add("conflicting target units");
+    const q=i.quantity==null||String(i.quantity).trim()===""?NaN:Number(i.quantity);
+    if(!Number.isFinite(q)||q<0){e.issues.add("missing or invalid quantity: "+i.label);continue;}
+    if(!have||!want){e.issues.add("missing unit: "+i.label);continue;}
+    if(want==="LS"){
+      const part=e.perUnit.get(have)??{sum:0,count:0};
+      part.sum+=q;part.count++;e.perUnit.set(have,part);
+    }else{
+      const converted=convert(q,have,want);
+      if(converted===null)e.issues.add("incompatible units "+have+" / "+want+": "+i.label);
+      else e.sum+=converted;
+    }
   }
-  const fmtQ = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  const out = new Map<string, { qty: number | null; note: string | null }>();
-  for (const [code, e] of Array.from(by.entries())) {
-    if (e.lineUnit === "LS") {
-      // "Measured: 4,471.11 LF over 5 takeoff lines": the total behind the lump sum.
-      const parts = Array.from(e.perUnit.entries()).map(([u, x]) => `${fmtQ(x.sum)} ${u}${x.count > 1 ? ` over ${x.count} takeoff lines` : ""}`);
-      out.set(code, { qty: 1, note: `Measured: ${parts.join(", ")}` });
-    } else out.set(code, { qty: Math.round(e.sum * 1000) / 1000, note: null });
+  const fmtQ=(v:number)=>v.toLocaleString("en-US",{maximumFractionDigits:2});
+  const out=new Map<string,{qty:number|null;note:string|null}>();
+  for(const [code,e] of by){
+    if(e.issues.size){out.set(code,{qty:null,note:"Review required - "+[...e.issues].join("; ")});continue;}
+    if(e.lineUnit==="LS"){
+      const parts=[...e.perUnit].map(([u,x])=>fmtQ(x.sum)+" "+u+(x.count>1?" over "+x.count+" takeoff lines":""));
+      out.set(code,{qty:1,note:"Measured: "+parts.join(", ")});
+    }else out.set(code,{qty:Math.round(e.sum*1000)/1000,note:null});
   }
   return out;
 }

@@ -13,3 +13,8 @@ export function frozenCommercialBasis(snapshot:Json|undefined,price:number):Comm
  return {amounts,mwDc:finite(opp.size_mw_dc),constructionWeeks:finite(sheet.construction_weeks)};
 }
 export function commercialBridge(from:CommercialBasis,to:CommercialBasis){return COST_DRIVERS.map((name,i)=>({name,delta:to.amounts[i]-from.amounts[i]}))}
+
+/** Partial working totals are never comparable to submitted offers. */
+export function comparableWorkingPrice(r:{sell:number;missing:number;selfPending:number}|null|undefined):number|null{
+ return r&&r.missing===0&&r.selfPending===0&&Number.isFinite(r.sell)&&r.sell>0?r.sell:null;
+}
