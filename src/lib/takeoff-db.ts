@@ -68,6 +68,8 @@ export type TakeoffItem = {
   updated_at: string;
 };
 
+export type QuantityAssemblyRow={id:string;name:string;revision:number;kind:string;estimate_code:string;width_ft:number|null;depth_in:number|null;length_ft:number|null;waste_pct:number;specification_url:string;notes:string;created_by:string;created_at:string};
+export type QuantityCandidateRow={id:string;opportunity_id:string;assembly_id:string;takeoff_item_id:string;source_snapshot:Json;primary_quantity:number;primary_unit:string;candidate_quantity:number;candidate_unit:string;review_note:string;reviewed_by:string;reviewed_at:string};
 export type TakeoffSizeRulesRow = {
   company_id: string;
   rules: Json;
@@ -87,8 +89,11 @@ type Table<Row, Required extends keyof Row, ReadOnly extends keyof Row = never> 
 type BdPub = DatabaseWithBd["public"];
 
 export type DatabaseWithTakeoff = Omit<DatabaseWithBd, "public"> & {
-  public: Omit<BdPub, "Tables"> & {
+  public: Omit<BdPub, "Tables"|"Functions"> & {
+    Functions: BdPub["Functions"] & {record_bd_quantity_candidate:{Args:{p_opp:string;p_assembly:string;p_item:string;p_expected:number;p_note:string};Returns:string}};
     Tables: BdPub["Tables"] & {
+      bd_quantity_assemblies:Table<QuantityAssemblyRow,"name"|"revision"|"kind"|"estimate_code"|"waste_pct"|"specification_url"|"notes">;
+      bd_quantity_candidates:Table<QuantityCandidateRow,"opportunity_id"|"assembly_id"|"takeoff_item_id"|"source_snapshot"|"primary_quantity"|"primary_unit"|"candidate_quantity"|"candidate_unit"|"review_note">;
       takeoff_sources: Table<TakeoffSource, "opportunity_id" | "kind" | "file_name">;
       takeoff_layers: Table<TakeoffLayer, "source_id" | "name">;
       takeoff_features: Table<TakeoffFeature, "layer_id" | "geojson">;
