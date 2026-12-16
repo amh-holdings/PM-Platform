@@ -112,8 +112,12 @@ try {
     await summary.click();
     const edit = page.locator("details").filter({ has: summary }).locator("form");
     await edit.getByLabel("Status", { exact: true }).selectOption("closed");
+    const responsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/registers"));
     await edit.getByRole("button", { name: "Save record" }).click();
-    await edit.getByRole("alert").filter({ hasText: "Record the answer before closing." }).waitFor();
+    const response = await responsePromise;
+    assert.match(await response.text(), /Record the answer before closing\./);
+
     const result = await db.from("bd_precon_records").select("status").eq("title", question).single();
     assert.ifError(result.error);
     assert.equal(result.data.status, "open");

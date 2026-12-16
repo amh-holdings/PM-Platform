@@ -140,6 +140,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await page.getByText(/^final \/ submitted \/ /i).waitFor();
 
     await page.goto(urls.get("Command center").href);
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
     await page.getByRole("button", { name: "Record outcome", exact: true }).click();
     const award = page.locator("form").filter({ has: page.locator('select[name="outcome"]') });
     await award.locator('select[name="outcome"]').selectOption("won");
