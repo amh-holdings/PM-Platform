@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-4])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-5])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -44,6 +44,32 @@ async function main(){
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,source_url,revision) values($1,$2,'document','Drawing','verified','https://example.com/rev1','1')",[doc,opp]);
   await assert.rejects(()=>q("update bd_precon_records set revision='2' where id=$1",[doc]));
   await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','Mobilize','planned','2027-02-01')",[milestone,opp]);
+  // Actual issued manifests and bidder-specific evidence remain immutable.
+  await q("insert into rfp_round_packages(round_id,package) values($1,'civil')",[round]);
+  const freeze=(docs:string[],site=opp,identifier="TEST-ISSUE-1")=>q<{id:string}>("select record_bd_package_manifest($1,$2,'civil',$3,'2020-01-01','https://example.invalid/issue',$4::uuid[]) as id",[site,round,identifier,docs]);
+  await role("bd");await assert.rejects(()=>freeze([doc]),/Not authorized/);
+  await role("phil");await assert.rejects(()=>freeze([doc],otherOpp),/Round does not belong/);
+  await assert.rejects(()=>freeze([doc,doc]),/distinct/);
+  await assert.rejects(()=>freeze([id(99)]),/verified retained revision/);
+  const manifest=(await freeze([doc]))[0].id;
+  await assert.rejects(()=>freeze([doc]),/unique|duplicate/i);
+  await assert.rejects(()=>q("update bd_package_manifests set package_identifier='changed' where id=$1",[manifest]),/immutable/);
+  const recordDelivery=(kind:string,date="2020-01-02")=>q("select record_bd_package_delivery($1,$2,$3,$4::date,'https://example.invalid/delivery')",[manifest,bidder,kind,date]);
+  await assert.rejects(()=>recordDelivery("acknowledged"),/send event/);
+  await assert.rejects(()=>recordDelivery("sent","2019-12-31"),/actual distribution/);
+  await recordDelivery("sent");await recordDelivery("acknowledged");
+  await assert.rejects(()=>recordDelivery("sent"),/unique|duplicate/i);
+  const versionId=(await q<{id:string}>("select id from rfp_bid_versions where bidder_id=$1 order by confirmed_at desc limit 1",[bidder]))[0].id;
+  await role("bd");await assert.rejects(()=>q("select record_bd_quote_basis($1,$2,'https://example.invalid/quote')",[versionId,manifest]),/Not authorized/);
+  await role("phil");await q("select record_bd_quote_basis($1,$2,'https://example.invalid/quote')",[versionId,manifest]);
+  await assert.rejects(()=>q("select record_bd_quote_basis($1,$2,'https://example.invalid/quote')",[versionId,manifest]),/unique|duplicate/i);
+  await q("update bd_precon_records set status='superseded' where id=$1",[doc]);
+  const frozen=(await q<{revision:string}>("select documents->0->>'revision' as revision from bd_package_manifests where id=$1",[manifest]))[0];
+  assert.equal(frozen.revision,"1");
+  assert.equal((await q("select * from bd_package_delivery_events")).length,2);
+  assert.equal((await q("select * from bd_quote_pricing_basis")).length,1);
+  await assert.rejects(()=>q("delete from bd_package_manifests where id=$1",[manifest]),/immutable/);
+  console.log("Phase 2 issued package and quote basis integration checks passed.");
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
