@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {QuantityAssembly} from "./quantity-assembly";
+import {AssemblyLibrary} from "./assembly-library";
 import {SourceLibrary} from "./source-library";
 import { notFound } from "next/navigation";
 
@@ -99,6 +100,7 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
 
           <SourceLibrary opportunityId={opp.id}/>
           <QuantityAssembly/>
+          <AssemblyLibrary opportunityId={opp.id}/>
           <Card title="Bid quantities">
             <TakeoffTable opportunityId={opp.id} items={rows} />
           </Card>
