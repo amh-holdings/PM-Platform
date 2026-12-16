@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-7])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-8])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -94,6 +94,16 @@ async function main(){
   await assert.rejects(()=>review(),/Source quantity/);
   assert.equal(Number((await q<{candidate_quantity:string}>("select candidate_quantity from bd_quantity_candidates"))[0].candidate_quantity),66);
   console.log("Quantity assembly review and immutable source checks passed.");
+  await q("insert into bd_alert_rule_revisions(min_margin_pct,review_note) values(15,'Synthetic company advisory')");
+  await q("insert into bd_alert_rule_revisions(opportunity_id,min_margin_pct,owner_price_cap,review_note) values($1,10,150,'Synthetic override')",[opp]);
+  await assert.rejects(()=>q("insert into bd_alert_rule_revisions(owner_price_cap,review_note) values(150,'Invalid global cap')"));
+  await assert.rejects(()=>q("insert into bd_alert_rule_revisions(min_margin_pct,review_note) values(101,'Invalid margin')"));
+  await assert.rejects(()=>q("update bd_alert_rule_revisions set min_margin_pct=5"),/immutable/);
+  await q("insert into bd_vendor_revisions(vendor_key,legal_name,status,trade,verification_url,verified_on,notes) values('test vendor','Test Vendor','reviewed','civil','https://example.invalid/source','2020-01-01','Synthetic identity')");
+  await assert.rejects(()=>q("delete from bd_vendor_revisions"),/immutable/);
+  assert.equal((await q("select * from bd_alert_rule_revisions")).length,2);
+  assert.equal((await q("select * from bd_vendor_revisions")).length,1);
+  console.log("Commercial control revision integrity checks passed.");
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
