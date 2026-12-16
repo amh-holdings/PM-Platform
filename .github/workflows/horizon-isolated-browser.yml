@@ -60,6 +60,9 @@ jobs:
           supabase init
           mkdir -p supabase/migrations
           cat db/schema.sql db/policies.sql > supabase/migrations/00000000_base_schema.sql
+          # Production already has this nullable MWdc field; the old checked-in base snapshot predates it.
+          # Reproduce the verified production column only in the disposable database.
+          printf '\nalter table public.projects add column if not exists dc_capacity_mw numeric(10,3);\n' >> supabase/migrations/00000000_base_schema.sql
           migration_index=0
           for source in db/migrations/[0-9]*.sql; do
             migration_index=$((migration_index + 1))
