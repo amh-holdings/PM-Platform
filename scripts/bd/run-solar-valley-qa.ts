@@ -1,0 +1,110 @@
+// TEST - Solar Valley Energy. Fictional records, isolated in-memory PGlite only.
+import assert from "node:assert/strict";
+import {readFileSync,readdirSync} from "node:fs";
+import {PGlite} from "@electric-sql/pglite";
+import {priceLines,linePrice,leveledAmount,levelBidder,rollup,breakdown,quantitiesFromTakeoff,gcRowCost,perWatt,type LineLite,type BidEntry,type SheetLite} from "../../src/lib/bid-sheet";
+import {benchmark,preliminaryCandidate} from "../../src/lib/bd-benchmarks";
+import {planBid,offsetDate,escalationAllowance} from "../../src/lib/bid-planning";
+import {quantitiesFromText,quantitiesFromTable} from "../../src/lib/geo/printed";
+import {planItems,settleScopes} from "../../src/lib/takeoff";
+import {footCheck} from "../../src/lib/rfp";
+import {ownerSellLines} from "../../src/lib/owner-sell-allocation";
+import {frozenCommercialBasis,commercialBridge} from "../../src/lib/bd-commercial-evolution";
+import {clientProposalFromSnapshot} from "../../src/lib/bd-client-proposal";
+import {riskScore} from "../../src/lib/preconstruction";
+import type {Json} from "../../src/lib/database.types";
+let passed=0,failed=0;
+async function check(name:string,f:()=>unknown|Promise<unknown>){try{await f();passed++;console.log("QA PASS | "+name)}catch(e){failed++;console.log("QA FAIL | "+name+" | "+(e instanceof Error?e.message:String(e)).replace(/\n/g," "))}}
+const cents=(n:number)=>Math.round(n*100);
+const line=(code:string,section:string,estimate:number|null=null,extra:Partial<LineLite>={}):LineLite=>({id:code,code,section,install:"sub",material:"sub",carry:null,ahc_estimate:estimate,epc_material_amount:null,...extra});
+const lines=[line("B-1","B",350000),line("C-13","C"),line("C-8","C",1250000),line("D-1","D",4200000),line("D-3","D",3100000),line("D-9","D",1400000),line("E-1","E",2400000),line("F-1","F",3200000),line("G-1","G",380000)];
+const entries=new Map<string,BidEntry>();
+const bidders=[{id:"past",section:"C",name:"Past Bids - Fictional R0"},{id:"civilA",section:"C",name:"TEST Civil A"},{id:"civilB",section:"C",name:"TEST Civil B"}];
+entries.set("C-13:past",{amount:180000});
+entries.set("C-13:civilA",{amount:210000});
+entries.set("C-13:civilB",{amount:240000});
+const price=(ls:LineLite[]=lines,bs=bidders,es=entries)=>priceLines(ls,bs,(l,b)=>es.get(l+":"+b),"avg");
+const plan=planBid({engineering:10,permitReview:6,permitCycles:2,trackerOrder:6,trackerLead:16,electricalOrder:6,electricalLead:30,civil:8,mechanical:14,electrical:14,commissioning:3,closeout:2,electricalLag:10});
+const gc=[{kind:"staff",code:"A-01",item:"Project management",weekly_rate:8500,pct_precon:50,pct_construction:100,pct_closeout:100,monthly_rate:null,one_time:null},{kind:"facility",code:"A-02",item:"Mobilization and temporary facilities",weekly_rate:null,pct_precon:null,pct_construction:null,pct_closeout:null,monthly_rate:0,one_time:180000}];
+const esc=escalationAllowance({oldIndex:100,newIndex:105,months:12,exposureMonths:12,exposedCost:4000000});
+const sheet:SheetLite={precon_weeks:plan.pricing.precon,construction_weeks:plan.pricing.construction,closeout_weeks:plan.pricing.closeout,default_carry:"avg",insurance_pct:1,bond_pct:2,contingency_pct:5,overhead_pct:3,profit_pct:15,sales_tax_pct:0,escalation_pct:0,allowances:0,risk_escalation:esc.allowance};
+const mapped=price();
+const prices=lines.map(l=>({code:l.code,section:l.section,price:mapped.get(l.id)!}));
+const final=rollup(sheet,gc,prices);
+const finalPrice=cents(final.sell)/100;
+function snap(r:typeof final,ps:typeof prices,sh:SheetLite):Json{return JSON.parse(JSON.stringify({opportunity:{name:"TEST - Solar Valley Energy",size_mw_dc:25},sheet:sh,gc,lines:lines.map(l=>({...l,name:l.code})),prices:ps,rollup:r,clientDocument:{client:"TEST Solar Valley Energy",project:"TEST - Solar Valley Energy",scope:"Fictional solar EPC scope",validity:"2027-02-15",clarifications:"Test only",schedule:"Internal test",exclusions:"Test only"},bidders:[{name:"TEST INTERNAL ONLY"}]}))}
+const frozen=snap(final,prices,sheet);
+const rows=breakdown(final,prices.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0})));
+async function main(){
+ console.log("QA FIXTURE | TEST - Solar Valley Energy | 25 MWdc | synthetic Delaware site | all amounts fictional");
+ await check("Documents: printed fence quantity and duplicate title-block suppression",()=>{const r=quantitiesFromText("=== Page 1 ===\nPERIMETER FENCE: 10,000 LF\n=== Page 2 ===\nPERIMETER FENCE: 10,000 LF");assert.equal(r.rows.filter(x=>x.quantity===10000).length,1)});
+ await check("Takeoff: spreadsheet fence extraction",()=>{const r=quantitiesFromTable([{name:"Civil R1",rows:[["Code","Description","Qty","UOM"],["C-13","Perimeter fence",10000,"LF"]]}]);assert.ok(r.rows.some(x=>x.quantity===10000&&x.unit==="LF"))});
+ await check("Takeoff: revised file matches prior measurement and captures prior value",()=>{const x=planItems([{id:"fence",match_key:"fence",derived_quantity:10000}],[{matchKey:"fence",derivedQuantity:11200}]);assert.deepEqual(x,[{kind:"update",id:"fence",row:{matchKey:"fence",derivedQuantity:11200},previousDerived:10000}])});
+ await check("Takeoff: CAD and printed source do not count twice",()=>{assert.deepEqual(settleScopes([{id:"cad",scope_code:"f",is_pay_item:true,source_id:"1",source_kind:"dxf"},{id:"pdf",scope_code:"f",is_pay_item:true,source_id:"2",source_kind:"pdf"}],{id:"2",kind:"pdf"},["f"]).retire,[{id:"pdf",by:"CAD"}])});
+ await check("Takeoff: missing quantity must remain unknown, not zero",()=>{const r=quantitiesFromTakeoff([{scope_code:"f",quantity:null,unit:"LF",is_pay_item:true,label:"Fence"}],()=>({code:"C-13",unit:"LF"}));assert.notEqual(r.get("C-13")?.qty,0,"Unknown quantity converted to zero")});
+ await check("Takeoff: incompatible units must not be summed",()=>{const r=quantitiesFromTakeoff([{scope_code:"f",quantity:10000,unit:"LF",is_pay_item:true,label:"Fence"},{scope_code:"f",quantity:5,unit:"EA",is_pay_item:true,label:"Gates"}],()=>({code:"C-13",unit:"LF"}));assert.notEqual(r.get("C-13")?.qty,10005,"LF and EA incorrectly added")});
+ await check("Sourcing: current quotes replace historical pricing in average",()=>assert.equal(mapped.get("C-13")?.amount,225000));
+ await check("Sourcing: indicative historical price when no live quote",()=>assert.equal(price(lines,[bidders[0]]).get("C-13")?.amount,180000));
+ await check("Sourcing: excluded scope requires plug, elsewhere explicitly zero",()=>{assert.equal(leveledAmount({amount:0,scope:"excluded"}),null);assert.equal(leveledAmount({amount:0,scope:"excluded",plug:50000}),50000);assert.equal(leveledAmount({amount:0,scope:"elsewhere"}),0);assert.equal(levelBidder(["C-13","C-8"],id=>id==="C-13"?{amount:210000}:{amount:0,scope:"excluded"}).gaps,1)});
+ await check("Sourcing: exact quote tie-out must reject one-cent mismatch",()=>assert.equal(footCheck(210000,[{amount:209999.99}]).foots,false,"Quote check accepts a nonzero difference up to $1"));
+ await check("Sourcing: material quote discrepancy caught",()=>assert.equal(footCheck(210000,[{amount:205000}]).foots,false));
+ await check("History: correct state, wage, age and MWdc basis",()=>{const r={state:"DE",line_code:"C-13",scale_basis:"mwdc",scale_quantity:10,amount:72000,bid_date:"2026-08-01",in_stats:true,wage_basis:"Davis-Bacon"};const b=benchmark([r,{...r,state:"VA",amount:999999},{...r,bid_date:"2024-08-01",amount:999999},{...r,wage_basis:"Open shop",amount:999999}],{state:"DE",lineCode:"C-13",basis:"mwdc",quantity:25,wageBasis:"Davis-Bacon",today:"2026-12-16"});assert.deepEqual(b,{count:1,low:180000,high:180000,median:180000});assert.equal(preliminaryCandidate([r,{...r,scale_basis:"site",scale_quantity:1}],{id:"x",code:"C-13",uom:"LF",qty:10000},{state:"DE",wageBasis:"Davis-Bacon",today:"2026-12-16",mwDc:25,mwAc:20}),null)});
+ await check("Schedule: extra county review cycle delays owner milestone",()=>{assert.equal(plan.pricing.precon,26);assert.equal(plan.owner.precon,28);assert.equal(plan.pricing.cod,53);assert.equal(plan.owner.cod,55);assert.equal(offsetDate("2027-01-04",plan.pricing.cod),"2028-01-10")});
+ await check("Schedule: reject invalid permit cycles and negative durations",()=>{assert.throws(()=>planBid({engineering:10,permitReview:6,permitCycles:2.5,trackerOrder:6,trackerLead:16,electricalOrder:6,electricalLead:30,civil:8,mechanical:14,electrical:14,commissioning:3,closeout:2,electricalLag:10}));assert.throws(()=>escalationAllowance({oldIndex:0,newIndex:105,months:12,exposureMonths:12,exposedCost:4000000}))});
+ await check("Risk: escalation on exposed costs and risk score",()=>{assert.equal(esc.allowance,200000);assert.equal(riskScore(4,5),20);assert.equal(riskScore(6,1),null)});
+ await check("Estimating: incomplete scope and deferred self-perform flagged",()=>{assert.equal(linePrice(line("F-99","F"),[],"avg").status,"missing");assert.equal(linePrice(line("E-99","E",null,{install:"self"}),[],"avg").status,"self_pending")});
+ await check("Estimating: invalid manual amount must not count as priced",()=>{const p=linePrice(line("F-99","F",-50000),[],"avg");assert.notEqual(p.status,"priced","Negative manual estimate counted as priced")});
+ await check("Estimating: independent commercial equation, insurance and bond",()=>{const direct=gc.reduce((n,r)=>n+gcRowCost(r,sheet).cost,0)+prices.reduce((n,p)=>n+(p.price.amount??0),0);const k=1.08/.85;const expected=(direct*1.01+200000)*k/(1-.02*k);assert.equal(cents(final.sell),cents(expected));assert.equal(cents(final.bond),cents(final.sell*.02));assert.equal(final.missing,0);assert.equal(final.selfPending,0);assert.equal(cents(rows.reduce((n,r)=>n+r.amount,0)),cents(final.sell));assert.equal(perWatt(final.sell,25),final.sell/25000000)});
+ await check("Scenario: added four construction weeks raises GC and leaves baseline untouched",()=>{const s=rollup({...sheet,construction_weeks:Number(sheet.construction_weeks)+4,profit_pct:12},gc,prices);assert.equal(cents(s.sections.A-final.sections.A),3400000);assert.equal(sheet.profit_pct,15);assert.equal(cents(rollup(sheet,gc,prices).sell),cents(final.sell));console.log("QA SCENARIO | sell "+s.sell.toFixed(2)+" | GC delta "+(s.sections.A-final.sections.A).toFixed(2))});
+ const indicativePrices=lines.map(l=>({code:l.code,section:l.section,price:price(lines,[bidders[0]]).get(l.id)!}));
+ const indicative=rollup({...sheet,contingency_pct:8},gc,indicativePrices);
+ const indicativeSnapshot=snap(indicative,indicativePrices,{...sheet,contingency_pct:8});
+ await check("Price evolution: two frozen snapshots reconcile to cents",()=>{const a=frozenCommercialBasis(indicativeSnapshot,cents(indicative.sell)/100),b=frozenCommercialBasis(frozen,finalPrice);assert.ok(a&&b);assert.equal(cents(commercialBridge(a,b).reduce((n,x)=>n+x.delta,0)),cents(final.sell)-cents(indicative.sell));assert.equal(frozenCommercialBasis({},finalPrice),null)});
+ await check("Proposal: owner breakout ties exactly and does not expose internal bidder",()=>{const a=ownerSellLines(frozen,finalPrice);assert.ok(a);assert.equal(a.reduce((n,r)=>n+r.cents,0),cents(finalPrice));assert.ok(!JSON.stringify(clientProposalFromSnapshot(frozen)).includes("TEST INTERNAL ONLY"));assert.equal(a.find(r=>r.code==="H-INS")?.cents,cents(final.insurance));console.log("QA MONEY | indicative "+indicative.sell.toFixed(2)+" | final "+finalPrice.toFixed(2)+" | direct "+final.direct.toFixed(2)+" | cost "+(final.sell-final.profit).toFixed(2)+" | profit "+final.profit.toFixed(2)+" | owner cents "+a.reduce((n,r)=>n+r.cents,0)+" | Wdc "+perWatt(final.sell,25)?.toFixed(4))});
+ const db=new PGlite();
+ try{
+ await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
+ for(const f of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-3])_.*\.sql$/.test(f)).sort())await db.exec(readFileSync("db/migrations/"+f,"utf8"));
+ const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+ const [actor,client,opp,sheetId,lineId,round,bidder,quoteLine,doc,rfi,milestone,draft1,draft2,otherOpp]=Array.from({length:14},(_,i)=>id(i+1));
+ const q=async<T=Record<string,unknown>>(sql:string,args:unknown[]=[])=> (await db.query<T>(sql,args)).rows;
+ const role=async(r:string)=>{await q("select set_config('test.role',$1,false),set_config('test.actor',$2,false)",[r,actor])};
+ await role("phil");await q("insert into profiles values($1)",[actor]);await q("insert into bd_companies(id,name) values($1,'TEST Solar Valley Energy')",[client]);
+ await q("insert into bd_opportunities(id,company_id,name,stage) values($1,$2,'TEST - Solar Valley Energy','bidding'),($3,$2,'TEST Other Site','bidding')",[opp,client,otherOpp]);
+ await q("insert into bid_sheets values($1,$2,$3)",[sheetId,client,opp]);await q("insert into bid_sheet_lines values($1,$2,'C')",[lineId,sheetId]);
+ await q("insert into rfp_rounds(id,opportunity_id,label) values($1,$2,'TEST civil R1')",[round,opp]);
+ await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'TEST Civil A','civil','received')",[bidder,round]);
+ await q("insert into rfp_bid_lines(id,bidder_id,package,description,quantity,unit,amount,sort_order) values($1,$2,'civil','Fence',11200,'LF',210000,1)",[quoteLine,bidder]);
+ await check("Database: unconfirmed quote cannot be imported",()=>assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})])));
+ await q("update rfp_bidders set lines_confirmed_at=now() where id=$1",[bidder]);
+ await check("Database: wrong opportunity and unauthorized quote import rejected",async()=>{await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[otherOpp,bidder,JSON.stringify({[quoteLine]:lineId})]));await role("bd");await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})]));await role("phil")});
+ await check("Database: confirmed quote import exact and duplicate blocked",async()=>{await q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})]);assert.equal(Number((await q("select amount from bid_sheet_bids"))[0].amount),210000);await assert.rejects(()=>q("select import_bd_quote($1,$2,$3::jsonb)",[opp,bidder,JSON.stringify({[quoteLine]:lineId})]))});
+ await check("Documents: verified revision cannot be silently overwritten",async()=>{await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,source_url,revision) values($1,$2,'document','TEST Civil plan','verified','https://example.invalid/test-r1','1')",[doc,opp]);await assert.rejects(()=>q("update bd_precon_records set revision='2' where id=$1",[doc]));await q("insert into bd_precon_records(opportunity_id,kind,title,status,source_url,revision) values($1,'document','TEST Civil plan','received','https://example.invalid/test-r2','2')",[opp]);assert.equal((await q("select id from bd_precon_records where kind='document'")).length,2)});
+ await check("RFI: cannot close without official answer",async()=>{await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,notes) values($1,$2,'rfi','TEST rock excavation','open','Unresolved commercial exposure')",[rfi,opp]);await assert.rejects(()=>q("update bd_precon_records set status='closed' where id=$1",[rfi]))});
+ await q("insert into bd_precon_records(id,opportunity_id,kind,title,status,due_date) values($1,$2,'milestone','TEST Mobilization','planned',$3)",[milestone,opp,offsetDate("2027-01-04",plan.pricing.precon)]);
+ await q("insert into bd_precon_records(opportunity_id,kind,title,status,likelihood,impact,notes,allowance) values($1,'risk','TEST steel escalation','open',4,4,'Mock index 100 to 105',200000)",[opp]);
+ async function draft(d:string,rev:string,snapshot:Json,r:typeof final,ps:typeof prices){await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,margin_pct,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,$3,$4,15,'epc_furnished','2027-02-01',$5::jsonb,$6::jsonb)",[d,opp,rev,cents(r.sell)/100,JSON.stringify(snapshot),JSON.stringify(breakdown(r,ps.filter(p=>p.section==="D").map(p=>({code:p.code,amount:p.price.amount??0}))))])}
+ await draft(draft1,"indicative",indicativeSnapshot,indicative,indicativePrices);await draft(draft2,"final",frozen,final,prices);
+ await check("Proposal: draft not submitted; approval role and transition enforced",async()=>{assert.equal((await q("select id from bd_bids")).length,0);await assert.rejects(()=>q("select transition_bd_proposal($1,'submit','2026-12-15','https://example.invalid/test')",[draft1]));await q("select transition_bd_proposal($1,'review')",[draft1]);await role("bd");await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[draft1]));await role("phil");await q("select transition_bd_proposal($1,'approve')",[draft1])});
+ const submit=async(d:string)=> (await q<{bid:string}>("select transition_bd_proposal($1,'submit','2026-12-15','https://example.invalid/test') as bid",[d]))[0].bid;
+ const firstBid=await submit(draft1);
+ await q("select transition_bd_proposal($1,'review')",[draft2]);
+ await check("Proposal: unresolved RFI must block final approval or require explicit disposition",async()=>{await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[draft2]),"Final approval accepts unresolved RFI without disposition")});
+ // Continue lifecycle, closing the synthetic question; approval may already have succeeded.
+ await q("update bd_precon_records set status='closed',response='TEST official owner response' where id=$1",[rfi]);
+ if((await q("select status from bd_proposal_drafts where id=$1",[draft2]))[0].status==="review")await q("select transition_bd_proposal($1,'approve')",[draft2]);
+ const finalBid=await submit(draft2);
+ await check("Proposal: idempotent submission and immutable first price",async()=>{assert.equal(await submit(draft2),finalBid);assert.equal((await q("select id from bd_bids")).length,2);assert.equal(Number((await q("select price from bd_bids where id=$1",[firstBid]))[0].price),cents(indicative.sell)/100);assert.equal(Number((await q("select price from bd_bids where id=$1",[finalBid]))[0].price),finalPrice)});
+ const transfer=async()=> (await q<{project:string}>("select transfer_bd_project_with_handoff($1,'TEST Solar Valley Energy','TEST Client',$2,25,null,'2027-01-04','2028-01-10',$3) as project",[opp,finalPrice,finalBid]))[0].project;
+ await check("Handoff: cannot transfer until won",()=>assert.rejects(transfer));
+ await q("update bd_opportunities set stage='won' where id=$1",[opp]);
+ const project=await transfer();
+ await check("Handoff: award idempotency and executed contract preserved",async()=>{assert.equal(await transfer(),project);assert.equal((await q("select id from projects")).length,1);assert.equal(Number((await q("select contract_value from projects where id=$1",[project]))[0].contract_value),finalPrice)});
+ await check("Handoff: buy-side budget excludes profit and maps every bucket",async()=>{const items=await q<{key:string;amount:string}>("select * from bd_handoff_budget_rows($1::jsonb)",[JSON.stringify(final)]);const mapping=Object.fromEntries(items.map((r,i)=>[r.key,"TEST-"+(i+1)]));await assert.rejects(()=>q("select apply_bd_handoff_budget($1,'{}'::jsonb)",[project]));await q("select apply_bd_handoff_budget($1,$2::jsonb)",[project,JSON.stringify(mapping)]);const total=Number((await q("select sum(estimated_cost) as total from cost_codes where project_id=$1",[project]))[0].total);assert.equal(cents(total),cents(final.sell-final.profit));assert.equal(Number((await q("select apply_bd_handoff_budget($1,$2::jsonb) as n",[project,JSON.stringify(mapping)]))[0].n),0);console.log("QA HANDOFF | budget "+total.toFixed(2)+" | cost buckets "+items.length)});
+ await check("Handoff: internal milestone transfer idempotent",async()=>{await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[project,JSON.stringify({[milestone]:"1"})]);await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[project,JSON.stringify({[milestone]:"1"})]);assert.equal((await q("select * from schedule_tasks where project_id=$1",[project])).length,1)});
+ }finally{await db.close()}
+ console.log("QA TOTAL | "+passed+" passed | "+failed+" failed | database destroyed; no production writes");
+ // Findings intentionally reported individually; fail the job for a confirmed regression.
+ if(failed)process.exitCode=1;
+}
+main().catch(e=>{console.error("QA HARNESS ERROR",e);process.exitCode=1});

@@ -1,0 +1,20 @@
+name: Solar Valley isolated lifecycle QA
+on:
+  push:
+    branches: [qa-solar-valley-lifecycle]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Execute isolated mock bid lifecycle
+        run: npx tsx scripts/bd/run-solar-valley-qa.ts
