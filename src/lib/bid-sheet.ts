@@ -547,10 +547,10 @@ export function quantitiesFromTakeoff(
   }
   const fmtQ=(v:number)=>v.toLocaleString("en-US",{maximumFractionDigits:2});
   const out=new Map<string,{qty:number|null;note:string|null}>();
-  for(const [code,e] of by){
-    if(e.issues.size){out.set(code,{qty:null,note:"Review required - "+[...e.issues].join("; ")});continue;}
+  for(const [code,e] of Array.from(by.entries())){
+    if(e.issues.size){out.set(code,{qty:null,note:"Review required - "+Array.from(e.issues).join("; ")});continue;}
     if(e.lineUnit==="LS"){
-      const parts=[...e.perUnit].map(([u,x])=>fmtQ(x.sum)+" "+u+(x.count>1?" over "+x.count+" takeoff lines":""));
+      const parts=Array.from(e.perUnit.entries()).map(([u,x])=>fmtQ(x.sum)+" "+u+(x.count>1?" over "+x.count+" takeoff lines":""));
       out.set(code,{qty:1,note:"Measured: "+parts.join(", ")});
     }else out.set(code,{qty:Math.round(e.sum*1000)/1000,note:null});
   }
