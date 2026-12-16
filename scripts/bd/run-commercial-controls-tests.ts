@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {parseAlertRules,effectiveRules,commercialAlerts,vendorKey,emptyRules} from "../../src/lib/bd-commercial-controls";
+assert.equal(parseAlertRules({min_margin_pct:"-1"},true),null);
+assert.equal(parseAlertRules({min_quote_coverage_pct:"101"},true),null);
+assert.equal(parseAlertRules({quote_expiry_days:"1.5"},true),null);
+assert.equal(parseAlertRules({owner_price_cap:"500"},false),null);
+assert.equal(parseAlertRules({min_margin_pct:"0"},false)?.min_margin_pct,0);
+const company=parseAlertRules({min_margin_pct:"15",min_quote_coverage_pct:"80",quote_expiry_days:"14",deadline_lead_days:"7"},false)!;
+const local=parseAlertRules({min_margin_pct:"10",owner_price_cap:"100"},true)!;
+const r=effectiveRules(company,local);assert.equal(r.min_margin_pct,10);assert.equal(r.min_quote_coverage_pct,80);
+const data={today:"2026-12-16",due:"2026-12-20",complete:true,price:120,profit:5,packages:4,covered:2,validity:[null,"2026-12-25","2026-12-15"]};
+assert.equal(commercialAlerts(r,"/test",data).length,6);
+assert.ok(commercialAlerts(r,"/test",{...data,complete:false}).some(x=>x.label.includes("not evaluable")));
+assert.equal(commercialAlerts(emptyRules,"/test",data).length,0);
+assert.equal(vendorKey("  Test   Vendor "),"test vendor");
+console.log("Reviewed commercial alert and vendor key tests passed.");
