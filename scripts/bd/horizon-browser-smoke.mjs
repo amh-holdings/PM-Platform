@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
+import { exerciseCommercialBrowser } from "./horizon-browser-commercial.mjs";
 
 const app = new URL("http://127.0.0.1:3000");
 const backend = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
@@ -37,6 +38,7 @@ await context.route("**/*", async (route) => {
 });
 const page = await context.newPage();
 const report = { passed: 0, failed: 0 };
+await mkdir("horizon-browser-artifacts", { recursive: true });
 async function check(name, test) {
   try {
     await test();
@@ -63,7 +65,7 @@ try {
     await page.getByRole("link", { name: "Opportunities", exact: true }).click();
     await page.getByRole("link", { name: "New opportunity", exact: true }).click();
     await page.getByLabel("Project name").fill(opportunity);
-    await page.getByLabel("Client", { exact: true }).selectOption(client.id);
+    await page.getByLabel(/^Client\b/).selectOption(client.id);
     await page.getByLabel("State", { exact: true }).fill("DE");
     await page.getByLabel("County", { exact: true }).fill("Kent");
     await page.getByLabel("Size (MW DC)").fill("35");
@@ -120,7 +122,6 @@ try {
     await form.getByRole("button", { name: "Create frozen draft" }).click();
     await form.getByRole("alert").getByText(/Start the bid sheet first|estimate is incomplete|Resolve missing prices/).waitFor();
   });
-  await mkdir("horizon-browser-artifacts", { recursive: true });
   for (const [label, width, height] of [
     ["desktop", 1440, 1000], ["laptop", 1280, 800], ["tablet", 768, 1024], ["mobile", 390, 844],
   ]) {
@@ -136,6 +137,11 @@ try {
       });
     }
   }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await exerciseCommercialBrowser({ page, db, urls, opportunity, check });
+} catch (error) {
+  await page.screenshot({ path: "horizon-browser-artifacts/setup-state.png" }).catch(() => {});
+  throw error;
 } finally {
   console.log("HORIZON BROWSER RESULTS", JSON.stringify(report));
   await browser.close();
