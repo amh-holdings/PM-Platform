@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+import { chromium } from "playwright";
+import { exerciseCommercialBrowser } from "./horizon-browser-commercial.mjs";
+
+const app = new URL("http://localhost:3000");
+const backend = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
+assert(["127.0.0.1", "localhost"].includes(backend.hostname), "Use local Supabase only");
+const db = createClient(backend.href, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
+const email = "horizon-approver@example.invalid";
+const password = randomUUID() + "!aB1";
+const { data: auth, error: authError } = await db.auth.admin.createUser({
+  email, password, email_confirm: true,
+});
+assert.ifError(authError);
+const { error: roleError } = await db.from("profiles").upsert({
+  id: auth.user.id, email, role: "phil",
+});
+assert.ifError(roleError);
+const { data: client, error: companyError } = await db.from("bd_companies")
+  .insert({
+    name: "TEST - Horizon Synthetic Owner",
+    relationship_stage: "not_contacted",
+    next_touch_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+  }).select("id").single();
+assert.ifError(companyError);
+
+const browser = await chromium.launch({ channel: "chrome" });
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+await context.route("**/*", async (route) => {
+  const host = new URL(route.request().url()).hostname;
+  if (["localhost", "127.0.0.1"].includes(host)) await route.continue();
+  else await route.abort();
+});
+const page = await context.newPage();
+page.setDefaultTimeout(9000);
+page.setDefaultNavigationTimeout(25000);
+const report = { passed: 0, failed: 0 };
+await mkdir("horizon-browser-artifacts", { recursive: true });
+async function check(name, test) {
+  try {
+    await test();
+    report.passed++;
+    console.log("PASS", name);
+  } catch (error) {
+    report.failed++;
+    console.error("FAIL", name, error.message);
+    console.error("PAGE", page.url(), (await page.locator("h1").allTextContents()).join(" | "));
+    console.error("VISIBLE SUMMARY", (await page.locator("body").innerText()).slice(0, 3000));
+    console.error("FORM ALERTS", await page.getByRole("alert").allTextContents());
+    await page.screenshot({ path: "horizon-browser-artifacts/failure-" + report.failed + ".png" }).catch(() => {});
+  }
+}
+
+try {
+  await check("Password login with the synthetic approver", async () => {
+    await page.goto(new URL("/bd/dashboard", app).href);
+    await page.getByRole("button", { name: "Sign in with a password instead" }).click();
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("heading", { name: "Preconstruction command center", exact: true }).waitFor();
+  });
+  assert.equal(report.failed, 0, "Login is required");
+  const opportunity = "TEST - Horizon Solar Energy";
+  await check("Create Horizon Solar 35 MWdc through the opportunity form", async () => {
+    await page.getByRole("link", { name: "Opportunities", exact: true }).click();
+    await page.getByRole("link", { name: "New opportunity", exact: true }).click();
+    await page.getByLabel("Project name").fill(opportunity);
+    await page.getByLabel(/^Client\b/).selectOption(client.id);
+    await page.getByLabel("State", { exact: true }).fill("DE");
+    await page.getByLabel("County", { exact: true }).fill("Kent");
+    await page.getByLabel("Size (MW DC)").fill("35");
+    await page.getByRole("button", { name: "Create opportunity", exact: true }).click();
+    await page.getByRole("heading", { name: opportunity, exact: true }).waitFor();
+    const { data, error } = await db.from("bd_opportunities")
+      .select("name,size_mw_dc").eq("name", opportunity).single();
+    assert.ifError(error);
+    assert.equal(Number(data.size_mw_dc), 35);
+  });
+  assert.equal(report.failed, 0, "Horizon opportunity is required");
+  const workspaces = [
+    ["Command center", opportunity],
+    ["Documents & RFIs", "Documents & RFIs"],
+    ["Takeoff", "Takeoff workspace"],
+    ["Sourcing", "Sourcing workspace"],
+    ["Schedule", "Schedule"],
+    ["Risk & scope", "Risk & Scope"],
+    ["Estimating", "Estimating"],
+    ["Proposals", "Proposal workspace"],
+  ];
+  const urls = new Map();
+  for (const [link] of workspaces) {
+    const relative = await page.getByRole("link", { name: link, exact: true }).first().getAttribute("href");
+    assert(relative && relative.startsWith("/bd/opportunities/"), "Unexpected " + link + " route: " + relative);
+    urls.set(link, new URL(relative, page.url()));
+  }
+  console.log("HORIZON ROUTES", [...urls].map(([name, url]) => [name, url.pathname + url.search]));
+  await check("An RFI can be saved and cannot be closed without an answer", async () => {
+    await page.goto(urls.get("Documents & RFIs").href);
+    await page.getByRole("navigation", { name: "Preconstruction registers" })
+      .getByRole("link", { name: "RFIs" }).click();
+    const question = "TEST RFI HZN-001 - Confirm width of fire access road";
+    const add = page.locator("form").filter({ has: page.getByRole("button", { name: "Add record" }) });
+    await add.getByLabel("Question").fill(question);
+    await add.getByLabel("Status", { exact: true }).selectOption("open");
+    await add.getByRole("button", { name: "Add record" }).click();
+    const summary = page.locator("summary").filter({ hasText: question });
+    await summary.click();
+    const edit = page.locator("details").filter({ has: summary }).locator("form");
+    await edit.getByLabel("Status", { exact: true }).selectOption("closed");
+    const responsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/registers"));
+    await edit.getByRole("button", { name: "Save record" }).click();
+    const response = await responsePromise;
+    assert.match(await response.text(), /Record the answer before closing\./);
+
+    const result = await db.from("bd_precon_records").select("status").eq("title", question).single();
+    assert.ifError(result.error);
+    assert.equal(result.data.status, "open");
+  });
+  await check("Incomplete Horizon estimate cannot freeze a final proposal", async () => {
+    await page.goto(urls.get("Proposals").href);
+    const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Create frozen draft" }) });
+    await form.getByLabel("Revision", { exact: true }).selectOption("final");
+    await form.getByLabel("Equipment basis", { exact: true }).selectOption("epc_furnished");
+    const tomorrow = new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10);
+    await form.getByLabel("Expected decision").fill(tomorrow);
+    await form.getByLabel("Client-facing scope").fill("TEST - 35 MWdc solar EPC package.");
+    await form.getByLabel("Price valid until").fill(tomorrow);
+    await form.getByRole("button", { name: "Create frozen draft" }).click();
+    await form.getByRole("alert").getByText(/Start the bid sheet first|estimate is incomplete|Resolve missing prices/).waitFor();
+  });
+  let consecutiveWorkspaceFailures = 0;
+  workspaceLoop: for (const [label, width, height] of [
+    ["desktop", 1440, 1000], ["laptop", 1280, 800], ["tablet", 768, 1024], ["mobile", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const [name, heading] of workspaces) {
+      const before = report.failed;
+      await check(label + " workspace renders: " + name, async () => {
+        const response = await page.goto(urls.get(name).href, { waitUntil: "domcontentloaded" });
+        if (new URL(page.url()).pathname === "/login") {
+          throw new Error("Isolated session redirected to login during workspace navigation");
+        }
+        assert(response && response.ok(), "Workspace response must succeed");
+        await page.getByRole("heading", { name: heading, exact: true }).first().waitFor();
+        if (label === "mobile" || label === "tablet") {
+          const nav = page.getByRole("navigation", { name: "Bid workspaces" });
+          const overflow = await nav.evaluate(el => el.scrollWidth > el.clientWidth + 1);
+          assert(!overflow, "Workspace navigation must not hide tabs horizontally");
+        }
+        if (name === "Command center" || name === "Estimating") {
+          await page.screenshot({ path: `horizon-browser-artifacts/${label}-${name.toLowerCase().replaceAll(" ", "-")}.png` });
+        }
+      });
+      consecutiveWorkspaceFailures = report.failed > before ? consecutiveWorkspaceFailures + 1 : 0;
+      if (consecutiveWorkspaceFailures >= 3) {
+        console.log("BLOCKED remaining workspace checks after three consecutive page failures");
+        break workspaceLoop;
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await exerciseCommercialBrowser({ page, db, urls, opportunity, check });
+} catch (error) {
+  await page.screenshot({ path: "horizon-browser-artifacts/setup-state.png" }).catch(() => {});
+  throw error;
+} finally {
+  console.log("HORIZON BROWSER RESULTS", JSON.stringify(report));
+  await browser.close();
+}
+if (report.failed) process.exitCode = 1;
