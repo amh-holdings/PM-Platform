@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
 import { exerciseCommercialBrowser } from "./horizon-browser-commercial.mjs";
 
-const app = new URL("http://127.0.0.1:3000");
+const app = new URL("http://localhost:3000");
 const backend = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
 assert(["127.0.0.1", "localhost"].includes(backend.hostname), "Use local Supabase only");
 const db = createClient(backend.href, process.env.SUPABASE_SERVICE_ROLE_KEY, {
@@ -96,7 +96,7 @@ try {
   for (const [link] of workspaces) {
     const relative = await page.getByRole("link", { name: link, exact: true }).first().getAttribute("href");
     assert(relative && relative.startsWith("/bd/opportunities/"), "Unexpected " + link + " route: " + relative);
-    urls.set(link, new URL(relative, app));
+    urls.set(link, new URL(relative, page.url()));
   }
   console.log("HORIZON ROUTES", [...urls].map(([name, url]) => [name, url.pathname + url.search]));
   await check("An RFI can be saved and cannot be closed without an answer", async () => {
