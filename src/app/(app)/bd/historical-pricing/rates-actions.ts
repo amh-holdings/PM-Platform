@@ -28,12 +28,14 @@ export async function setRateEligibility(id:string,eligible:boolean,_prev:BdForm
 
 async function readRateFile(f:FormData){
  const file=f.get("file");if(!(file instanceof File)||!file.size||file.size>4_000_000)throw Error("Choose a CSV or XLSX file of up to 4 MB.");
- const workbook=XLSX.read(new Uint8Array(await file.arrayBuffer()),{type:"array",raw:true});
+ const workbook=XLSX.read(new Uint8Array(await file.arrayBuffer()),{type:"array",raw:true,cellDates:true});
  const tabs=workbook.SheetNames;
  // Never mistake the Master Bid Sheet's By State summary for original bid lines.
  const sheet=tabs.includes("Normalized Rates")?"Normalized Rates":tabs[0];
  if(!sheet)throw Error("No worksheet found.");
- const matrix=XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheet],{header:1,raw:false,defval:"",dateNF:"yyyy-mm-dd",blankrows:true});
+ const matrix=XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheet],{header:1,raw:true,defval:"",blankrows:true});
+ // Keep underlying numeric precision rather than masking fractional cents via cell formatting.
+ for(const row of matrix)for(let i=0;i<row.length;i++)if(row[i] instanceof Date){const date=row[i] as Date;row[i]=Number.isFinite(date.getTime())?date.toISOString().slice(0,10):"";}
  return {...validateRateImport(matrix,CATALOG.map(l=>l.code),todayIso()),tabs,sheet};
 }
 export async function previewRateObservations(_prev:RatePreviewState,f:FormData):Promise<RatePreviewState>{
