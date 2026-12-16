@@ -9,6 +9,19 @@ concurrency:
   group: horizon-isolated-browser-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  horizon-commercial-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      QA_FRESH_BID: horizon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install tsx scripts/bd/run-solar-valley-qa.ts
   isolated-browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
