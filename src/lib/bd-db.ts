@@ -139,6 +139,8 @@ export type BdProjectHandoff = {
   project_id:string; opportunity_id:string; awarded_bid_id:string|null; proposal_draft_id:string|null;
   package:import("@/lib/database.types").Json; budget_applied_at:string|null; milestones_applied_at:string|null; created_at:string;
 };
+export type BdAlertRuleRevision=import("@/lib/bd-commercial-controls").AlertRules&{id:string;opportunity_id:string|null;review_note:string;created_by:string;created_at:string};
+export type BdVendorRevision={id:string;vendor_key:string;legal_name:string;status:string;trade:string;contact_name:string|null;contact_email:string|null;website:string|null;verification_url:string;verified_on:string;notes:string;created_by:string;created_at:string};
 export type BdPreconRecord = {
   id:string; opportunity_id:string; kind:string; title:string; status:string;
   owner_id:string|null; due_date:string|null; actual_date:string|null; reference:string|null;
@@ -229,6 +231,8 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      bd_alert_rule_revisions:Table<BdAlertRuleRevision,"review_note">;
+      bd_vendor_revisions:Table<BdVendorRevision,"vendor_key"|"legal_name"|"status"|"trade"|"verification_url"|"verified_on"|"notes">;
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
       bd_master_history_imports: Table<BdMasterHistoryImport,"filename"|"sha256"|"source_sheets"|"report">;
