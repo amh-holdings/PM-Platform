@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx tsx scripts/bd/run-rate-import-tests.ts
+      - run: npx tsx scripts/bd/run-master-history-tests.ts
       - run: npx tsx scripts/bd/run-bd-tests.ts
       - run: npm run test:rfp
       - run: npm run test:bid-sheet
