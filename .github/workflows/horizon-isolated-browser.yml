@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: horizon-isolated-browser-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   isolated-browser:
     runs-on: ubuntu-latest
@@ -28,6 +31,7 @@ jobs:
           test -f db/migrations/0114_bd_commercial_integrity.sql
           supabase init
           mkdir -p supabase/migrations
+          cat db/schema.sql db/policies.sql > supabase/migrations/0000_base_schema.sql
           cp db/migrations/[0-9]*.sql supabase/migrations/
           supabase start -x studio,logflare,vector,imgproxy,edge-runtime,realtime,supavisor
           supabase status -o json > "$RUNNER_TEMP/horizon-supabase.json"
