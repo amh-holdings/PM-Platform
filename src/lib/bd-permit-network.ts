@@ -30,7 +30,7 @@ export function permitNetwork(activities:PermitActivity[],start:string,target:st
   visiting.delete(id);starts.set(id,es);ends.set(id,ef);order.push(id);return ef;
  }
  for(const a of activities)walk(a.id);
- const total=Math.max(0,...ends.values()),limit=target?date(target)-date(start):total,latestEnds=new Map<string,number>();
+ const total=Math.max(0,...Array.from(ends.values())),limit=target?date(target)-date(start):total,latestEnds=new Map<string,number>();
  for(const id of [...order].reverse()){
   const successors=activities.filter(a=>a.predecessors.includes(id));const le=successors.length?Math.min(...successors.map(a=>latestEnds.get(a.id)!-duration(a,owner))):limit;latestEnds.set(id,le);
  }
