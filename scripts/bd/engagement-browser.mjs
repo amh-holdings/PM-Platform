@@ -258,14 +258,20 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await issue.getByLabel("The revision was issued").check();
       await issue.getByRole("button",{name:"Record actual issuance"}).click();
       await issue.getByRole("alert").getByText(/Independent constructability review and final QA/).waitFor();
-      for(const [role,label] of [["field","Record Independent constructability review"],["qa","Record Final engineering QA"]]){
-        const review=rev.locator("form").filter({has:page.getByRole("button",{name:label})});
+      for(const [role,kind,reviewName] of [
+        ["field","constructability","Independent constructability review"],
+        ["qa","qa","Final engineering QA"],
+      ]){
+        const review=rev.locator("form").filter({has:page.locator(`input[name="kind"][value="${kind}"]`)});
         await review.locator('[name="reviewer_id"]').selectOption(team.data.find(row=>row.reviewer_role===role).id);
         await review.getByLabel("Review date").fill("2020-01-04");
         await review.getByLabel("Review evidence URL").fill("https://example.invalid/check");
         await review.getByLabel("Review decision").fill("TEST completed review.");
-        await review.getByRole("button",{name:label}).click();
-        await review.waitFor({state:"detached"});
+        await review.getByRole("button",{name:"Record "+reviewName}).click();
+        const evidence = rev.locator("p").filter({hasText:reviewName+" / "});
+        const reviewError = review.getByRole("alert");
+        await evidence.or(reviewError).first().waitFor();
+        if(await reviewError.isVisible())throw new Error("Review rejected: "+await reviewError.innerText());
       }
       await page.reload();
       await rev.locator("summary").click();
