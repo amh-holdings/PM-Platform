@@ -12,6 +12,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
   const id = urls.get("Command center").pathname.split("/").pop();
   const proposals = urls.get("Proposals");
   let draft;
+  let awardedProjectId;
   let reviewedMargin;
   const quoteUrl = "https://example.invalid/horizon-buy-side-quote";
   const vendorName = "TEST Horizon Civil Partner";
@@ -290,5 +291,29 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.equal(purchaseOrder.data.signed_at,null);
     assert.equal(cents(purchaseOrder.data.total_value),7793217);
     await page.screenshot({ path: "horizon-browser-artifacts/construction-handoff.png" });
+    awardedProjectId = projectId;
+  });
+  await check("Save and reopen a field report on the handed-off EPC project", async () => {
+    assert(awardedProjectId, "The isolated EPC project was not handed off");
+    const subcontractor = await db.from("subcontractors").insert({
+      project_id: awardedProjectId, company_name: vendorName, trade: "Civil",
+    }).select("id").single();
+    assert.ifError(subcontractor.error);
+    const fieldReportsUrl = new URL("/projects/" + awardedProjectId + "/field-reports", proposals);
+    await page.goto(fieldReportsUrl.href);
+    await page.getByRole("link", { name: "New Field Report" }).click();
+    await page.getByLabel("Subcontractor filing this report").selectOption(subcontractor.data.id);
+    const narrative = "TEST - first field observation after the EPC handoff.";
+    await page.getByLabel("Work narrative").fill(narrative);
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await page.getByText(/Draft saved/).waitFor();
+    const report = await db.from("dprs").select("id,status,work_narrative")
+      .eq("project_id", awardedProjectId).eq("subcontractor_id", subcontractor.data.id).single();
+    assert.ifError(report.error);
+    assert.equal(report.data.status, "draft");
+    assert.equal(report.data.work_narrative, narrative);
+    await page.goto(fieldReportsUrl.href + "/" + report.data.id);
+    await page.getByText(narrative, { exact: true }).waitFor();
+    await page.screenshot({ path: "horizon-browser-artifacts/construction-field-report.png" });
   });
 }

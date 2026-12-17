@@ -70,7 +70,7 @@ try {
   });
   assert.equal(report.failed, 0, "Login is required");
   const opportunity = "TEST - Horizon Solar Energy";
-  await check("Create Horizon Solar 35 MWdc through the opportunity form", async () => {
+  await check("Create Horizon Solar 35 MWdc and 20 MWh BESS through the opportunity form", async () => {
     await page.getByRole("link", { name: "Opportunities", exact: true }).click();
     await page.getByRole("link", { name: "New opportunity", exact: true }).click();
     await page.getByLabel("Project name").fill(opportunity);
@@ -78,12 +78,14 @@ try {
     await page.getByLabel("State", { exact: true }).fill("DE");
     await page.getByLabel("County", { exact: true }).fill("Kent");
     await page.getByLabel("Size (MW DC)").fill("35");
+    await page.getByLabel("Storage (MWh)").fill("20");
     await page.getByRole("button", { name: "Create opportunity", exact: true }).click();
     await page.getByRole("heading", { name: opportunity, exact: true }).waitFor();
     const { data, error } = await db.from("bd_opportunities")
-      .select("name,size_mw_dc").eq("name", opportunity).single();
+      .select("name,size_mw_dc,size_mwh").eq("name", opportunity).single();
     assert.ifError(error);
     assert.equal(Number(data.size_mw_dc), 35);
+    assert.equal(Number(data.size_mwh), 20);
   });
   assert.equal(report.failed, 0, "Horizon opportunity is required");
   const workspaces = [
