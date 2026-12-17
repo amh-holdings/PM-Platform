@@ -234,6 +234,10 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         Args: { p_project: string; p_bidder: string; p_source: string; p_note: string };
         Returns: string;
       };
+      transition_service_fee: {
+        Args: {p_revision:string;p_action:string;p_note:string;p_signed:string|null;p_deposit:string|null;p_amanda:string|null};
+        Returns: string;
+      };
       bd_scenario_basis: {
         Args: { p_opportunity: string };
         Returns: import("@/lib/database.types").Json;
@@ -251,6 +255,14 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      service_catalog_versions: Table<import("@/lib/service-fees").CatalogVersion,
+        "operating_company"|"service_code"|"name"|"revision"|"scope"|"inclusions"|"exclusions"|"deliverables"|"evidence_url">;
+      service_fee_revisions: Table<import("@/lib/service-fees").FeeRevision,
+        "engagement_id"|"catalog_version_id"|"revision"|"purpose"|"mode"|"base_fee_cents"|"basis"|"evidence_url">;
+      service_fee_events: Table<import("@/lib/service-fees").ServiceFeeEvent, "revision_id"|"event"|"note"|"actor_id">;
+      service_actual_costs: Table<import("@/lib/service-fees").ServiceCost,
+        "engagement_id"|"kind"|"posted_on"|"cents"|"description"|"source_url"|"source_ref">;
+      service_comment_rounds: Table<import("@/lib/service-fees").CommentRound, "engagement_id"|"round_number"|"source_url">;
       service_engagements: Table<import("@/lib/service-engagements").ServiceEngagement,
         "engagement_type"|"operating_company"|"service_codes">;
       service_engagement_milestones: Table<import("@/lib/service-engagements").ServiceMilestone,
