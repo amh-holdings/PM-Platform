@@ -1,5 +1,7 @@
+import { reviewableScenario } from "@/lib/bd-scenarios";
 import { frozenCommercialBasis } from "@/lib/bd-commercial-evolution";
 import { CommercialWorkspace } from "./commercial-workspace";
+import {commercialAlerts,effectiveRules} from "@/lib/bd-commercial-controls";
 import OpportunityWorkPage from "./work/assignments";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -41,7 +43,7 @@ import { takeoffClient } from "@/lib/takeoff-db";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { can, canWith } from "@/lib/roles";
 import { rfpClient } from "@/lib/rfp-db";
-import { getEffectiveRole } from "@/lib/roles-server";
+import { getEffectiveRole,readDbRole } from "@/lib/roles-server";
 import { cn } from "@/lib/utils";
 import { isActiveRecord } from "@/lib/preconstruction";
 import {
@@ -137,6 +139,14 @@ export default async function OpportunityPage({
   const latest = latestMap.get(opp.id);
   const lite = oppLite(opp);
   const open = isOpenStage(opp.stage);
+  const reviewer = open && await readDbRole() === "phil";
+  const [reviewBasis, scenarioHistory] = reviewer ? await Promise.all([
+    db.rpc("bd_scenario_basis", { p_opportunity: opp.id }),
+    db.from("bd_scenario_applications")
+      .select("id,opportunity_id,request_id,reviewed_at,review_note,applied_inputs,schedule_source,escalation_source")
+      .eq("opportunity_id", opp.id).order("reviewed_at", { ascending: false }).order("id", { ascending: false }).limit(10),
+  ]) : [null, null];
+  const reviewScenario = reviewableScenario(reviewBasis?.data ?? null);
   const stageLabel = STAGE_LABEL[opp.stage as BdStage] ?? opp.stage;
   const { data: costLines } = latest
     ? await db.from("bd_bid_cost_lines").select("*").eq("bid_id", latest.id).order("source_row")
@@ -150,7 +160,7 @@ export default async function OpportunityPage({
     db.from("bd_precon_tasks").select("id,title,status,due_date,owner_id,phase").eq("opportunity_id",opp.id).order("due_date"),
     db.from("bd_precon_records").select("id,kind,title,status,due_date,likelihood,impact").eq("opportunity_id",opp.id).order("due_date"),
     db.from("bd_proposal_drafts").select("id,status,price,created_at,submitted_bid_id,snapshot").eq("opportunity_id",opp.id).order("created_at",{ascending:false}),
-    canRunRfp&&rounds.length?rfpClient(supabase).from("rfp_bidders").select("id,status,lines_confirmed_at,validity_date").in("round_id",rounds.map(r=>r.id)):Promise.resolve(null),
+    canRunRfp&&rounds.length?rfpClient(supabase).from("rfp_bidders").select("id,status,lines_confirmed_at,validity_date,round_id,package").in("round_id",rounds.map(r=>r.id)):Promise.resolve(null),
   ]);
   const taskRows=taskResult.data??[],records=recordResult.data??[],drafts=draftResult.data??[],quotes=quoteResult?.data??[];
   const openTasks=taskRows.filter(t=>t.status!=="done");
@@ -253,6 +263,21 @@ export default async function OpportunityPage({
   const currentQuotes=quotes.filter(q=>["received","carried"].includes(q.status));
   const expiredQuotes=currentQuotes.filter(q=>q.validity_date&&q.validity_date<today);
   if(open&&expiredQuotes.length)attention.push({label:expiredQuotes.length+" expired quotes",detail:"Confirm updated validity before final pricing.",href:workspace+"/sourcing",urgent:true});
+  if(open&&await readDbRole()==="phil"){
+    const [defaults,local]=await Promise.all([
+      db.from("bd_alert_rule_revisions").select("*").is("opportunity_id",null).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle(),
+      db.from("bd_alert_rule_revisions").select("*").eq("opportunity_id",opp.id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle(),
+    ]);
+    if(defaults.error||local.error)attention.push({label:"Advisory configuration unavailable",detail:"Existing approval gates still apply.",href:"/bd/commercial-controls?opportunity="+opp.id});
+    else{
+      const rules=effectiveRules(defaults.data,local.data),openRounds=rounds.filter(r=>r.status==="open").map(r=>r.id);
+      const packages=openRounds.length&&rules.min_quote_coverage_pct!=null?await rfpClient(supabase).from("rfp_round_packages").select("round_id,package").in("round_id",openRounds):null;
+      const packageRows=packages?.data??[];
+      const validQuoteData=canRunRfp&&!roundResult?.error&&!quoteResult?.error;
+      const coverage=validQuoteData&&!packages?.error?packageRows.filter(p=>currentQuotes.some(q=>q.round_id===p.round_id&&q.package===p.package&&q.lines_confirmed_at)).length:null;
+      attention.push(...commercialAlerts(rules,workspace,{today,due:keyDate??null,complete:!!bidSheet&&!pendingPrice&&!bs.error,price:bidSheet?.sell??null,profit:bidSheet?.profit??null,packages:validQuoteData&&!packages?.error?packageRows.length:null,covered:coverage,validity:validQuoteData?currentQuotes.filter(q=>openRounds.includes(q.round_id)).map(q=>q.validity_date):null}));
+    }
+  }
   attention.sort((a,b)=>Number(!!b.urgent)-Number(!!a.urgent));
   return (
     <PanelProvider panels={panels}>
@@ -267,7 +292,7 @@ export default async function OpportunityPage({
             {open && (
               <>
                 <PanelButton panel="log">Log touch</PanelButton>
-                <Button asChild size="sm" variant="outline"><Link href={workspace+"/proposals"}>Review proposal</Link></Button>
+                <Button asChild size="sm" variant="outline"><Link href={workspace+"/proposals"}>Review proposal</Link></Button>{canTransfer&&<Button asChild size="sm" variant="outline"><Link href={"/bd/commercial-controls?opportunity="+opp.id}>Decision Center settings</Link></Button>}
               </>
             )}
             {opp.stage === "won" &&
@@ -302,7 +327,7 @@ export default async function OpportunityPage({
             />
           </div>
         </header>
-        <CommercialWorkspace key={opp.id} opportunityId={opp.id} open={open} estimate={estimate} scenario={bs.sheet&&!bs.error?{sheet:bs.sheet,gc:bs.gc,prices:scenarioPrices}:null} systemMw={lite.size_mw_dc==null?null:Number(lite.size_mw_dc)} latestPrice={latest?.price??null} workingValue={lite.est_value??null} weighted={open&&value!==null?weighted:null} probability={open?probabilityOf(lite):null} storageMwh={mwh} bidDate={keyDate??null} dateLabel={dateIsDecision?"Expected decision":"Bid due"} dateText={keyDue?.text??null} dataIssue={dataIssue} submitted={bidRows.map(b=>({id:b.id,date:b.submitted_on,label:REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type,price:b.price,margin:b.margin_pct==null?null:Number(b.margin_pct),basis:frozenCommercialBasis(snapshotByBid.get(b.id),b.price),equipment:b.equipment_basis}))} attention={attention} coverage={{priced:estimate?.priced??null,scope:estimate?.scope??null,documents:recordResult.error?null:docs.length,verified:recordResult.error?null:docs.filter(r=>r.status==="verified").length,takeoff:takeoff.error?null:takeoffCount,quotes:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.length,confirmed:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.filter(q=>q.lines_confirmed_at).length,risks:recordResult.error?null:activeRecords("risk").length,rfis:recordResult.error?null:activeRecords("rfi").length,tasks:taskResult.error?null:openTasks.length}} />
+        <CommercialWorkspace key={opp.id} opportunityId={opp.id} open={open} estimate={estimate} scenario={reviewScenario ?? (bs.sheet&&!bs.error?{sheet:bs.sheet,gc:bs.gc,prices:scenarioPrices}:null)} scenarioHistory={scenarioHistory?.data ?? []} systemMw={lite.size_mw_dc==null?null:Number(lite.size_mw_dc)} latestPrice={latest?.price??null} workingValue={lite.est_value??null} weighted={open&&value!==null?weighted:null} probability={open?probabilityOf(lite):null} storageMwh={mwh} bidDate={keyDate??null} dateLabel={dateIsDecision?"Expected decision":"Bid due"} dateText={keyDue?.text??null} dataIssue={dataIssue} submitted={bidRows.map(b=>({id:b.id,date:b.submitted_on,label:REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type,price:b.price,margin:b.margin_pct==null?null:Number(b.margin_pct),basis:frozenCommercialBasis(snapshotByBid.get(b.id),b.price),equipment:b.equipment_basis}))} attention={attention} coverage={{priced:estimate?.priced??null,scope:estimate?.scope??null,documents:recordResult.error?null:docs.length,verified:recordResult.error?null:docs.filter(r=>r.status==="verified").length,takeoff:takeoff.error?null:takeoffCount,quotes:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.length,confirmed:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.filter(q=>q.lines_confirmed_at).length,risks:recordResult.error?null:activeRecords("risk").length,rfis:recordResult.error?null:activeRecords("rfi").length,tasks:taskResult.error?null:openTasks.length}} />
         {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
         {open&&<section className="overflow-hidden rounded-xl border bg-card">
           <div className="flex flex-wrap items-start justify-between gap-3 p-5"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial progression</p><h2 className="mt-1 text-xl font-semibold">Where the bid stands</h2></div><PanelButton panel="edit" variant="outline">Update details</PanelButton></div>

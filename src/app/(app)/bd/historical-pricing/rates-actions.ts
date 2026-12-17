@@ -5,7 +5,7 @@ import { bdClient } from "@/lib/bd-db";
 import { readDbRole } from "@/lib/roles-server";
 import { todayIso } from "@/lib/bd";
 import { isIsoDate } from "@/lib/preconstruction";
-import { SCALE_BASES } from "@/lib/bd-benchmarks";
+import { SCALE_BASES, verifiedRateBasis } from "@/lib/bd-benchmarks";
 import { CATALOG } from "@/lib/bid-sheet";
 import * as XLSX from "xlsx";
 import type { BdFormState } from "../form-state";
@@ -15,7 +15,7 @@ const val=(f:FormData,k:string)=>String(f.get(k)??"").trim();
 export async function addRate(_prev:BdFormState,f:FormData):Promise<BdFormState>{
  if(await readDbRole()!=="phil")return {error:"Not authorized."};
  const state=val(f,"state").toUpperCase(),line_code=val(f,"line_code"),scope=val(f,"scope"),firm=val(f,"firm"),source_project=val(f,"source_project"),bid_date=val(f,"bid_date"),scale_basis=val(f,"scale_basis"),scale_quantity=Number(val(f,"scale_quantity")),amount=Number(val(f,"amount")),wage_basis=val(f,"wage_basis"),source_url=val(f,"source_url"),source_ref=val(f,"source_ref");
- if(!/^[A-Z]{2}$/.test(state)||!CATALOG.some(l=>l.code===line_code)||!scope||!firm||!source_project||!isIsoDate(bid_date)||bid_date>todayIso()||!SCALE_BASES.some(b=>b.value===scale_basis)||!(scale_quantity>0)||!Number.isFinite(scale_quantity)||(scale_basis==="site"&&scale_quantity!==1)||!val(f,"amount")||!Number.isFinite(amount)||amount<0||!wage_basis||!/^https?:\/\/[^\s]+$/i.test(source_url)||!source_ref)return {error:"Enter the verified source, code, dates, scope, labor basis and scaling quantity."};
+ if(!/^[A-Z]{2}$/.test(state)||!CATALOG.some(l=>l.code===line_code)||!scope||!firm||!source_project||!isIsoDate(bid_date)||bid_date>todayIso()||!SCALE_BASES.some(b=>b.value===scale_basis)||!(scale_quantity>0)||!Number.isFinite(scale_quantity)||(scale_basis==="site"&&scale_quantity!==1)||!val(f,"amount")||!Number.isFinite(amount)||amount<0||!verifiedRateBasis(wage_basis)||!verifiedRateBasis(scope)||!/^https?:\/\/[^\s]+$/i.test(source_url)||!source_ref)return {error:"Enter the verified source, code, dates, scope, labor basis and scaling quantity."};
  const {error}=await bdClient(createClient()).from("bd_reference_rates").insert({state,line_code,scope,firm,source_project,bid_date,scale_basis,scale_quantity,amount,wage_basis,source_url,source_ref,in_stats:f.get("in_stats")==="on",notes:val(f,"notes")||null});
  if(error)return {error:error.message};revalidatePath("/bd/historical-pricing/rates");return {saved:Date.now()};
 }

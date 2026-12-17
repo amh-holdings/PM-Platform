@@ -15,12 +15,42 @@ create table public.bid_sheets(id uuid primary key default gen_random_uuid(),com
 create table public.bid_sheet_lines(id uuid primary key default gen_random_uuid(),sheet_id uuid not null references public.bid_sheets(id),section text not null);
 create table public.bid_sheet_bidders(id uuid primary key default gen_random_uuid(),company_id uuid not null,sheet_id uuid not null references public.bid_sheets(id),section text not null,name text not null,status text,sort integer,contact text,email text,notes text);
 create table public.bid_sheet_bids(id uuid primary key default gen_random_uuid(),company_id uuid not null,line_id uuid not null references public.bid_sheet_lines(id),bidder_id uuid not null references public.bid_sheet_bidders(id),amount numeric not null check(amount>=0),scope text,unique(line_id,bidder_id));
+alter table public.bid_sheets
+  add column construction_weeks numeric(6,1) not null default 16,
+  add column profit_pct numeric(5,2) not null default 8,
+  add column contingency_pct numeric(5,2) not null default 5,
+  add column overhead_pct numeric(5,2) not null default 0,
+  add column bond_pct numeric(5,2) not null default 2,
+  add column escalation_pct numeric(5,2) not null default 0,
+  add column risk_escalation numeric(14,2) not null default 0;
+create table public.bid_sheet_gc_rows (
+  id uuid primary key default gen_random_uuid(),
+  sheet_id uuid not null references public.bid_sheets(id),
+  sort integer not null default 0
+);
+grant select on public.bd_opportunities, public.bid_sheets, public.bid_sheet_lines,
+  public.bid_sheet_bidders, public.bid_sheet_bids, public.bid_sheet_gc_rows to authenticated;
 create table public.rfp_rounds(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id),label text,created_at timestamptz default now());
 create table public.rfp_round_packages(id uuid primary key default gen_random_uuid(),round_id uuid not null references public.rfp_rounds(id),package text not null,unique(round_id,package));
 create table public.rfp_bidders(id uuid primary key default gen_random_uuid(),round_id uuid not null references public.rfp_rounds(id),firm text,package text,status text,lines_confirmed_at timestamptz,contact_name text,contact_email text,source_file_name text,printed_total numeric,extracted_at timestamptz,extraction_notes text,defects text[] default '{}',wage_basis text,bond_treatment text,notes text,updated_at timestamptz default now());
 create table public.rfp_bid_lines(id uuid primary key default gen_random_uuid(),bidder_id uuid not null references public.rfp_bidders(id),package text,description text not null,quantity numeric,unit text,amount numeric,source_ref text,sort_order integer);
 create table public.cost_codes(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),code text not null,name text,category text,estimated_cost numeric,actual_cost numeric,is_change_order boolean,description text,sort_order integer,unique(project_id,code));
 create table public.schedule_tasks(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),wbs_code text,task_name text,description text,start_date date,end_date date,duration_days integer,is_milestone boolean,is_internal boolean,status text,pct_complete numeric,level_code integer,sort_order integer,unique(project_id,wbs_code));
+create table public.procurement_orders (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id),
+  vendor_name text not null,
+  description text,
+  total_value numeric(14,2),
+  status text,
+  signed_at timestamptz,
+  notes text
+);
+create table public.procurement_order_lines (
+  id uuid primary key default gen_random_uuid(),
+  procurement_order_id uuid not null references public.procurement_orders(id) on delete cascade,
+  line_no integer, sort_order integer, description text, extended_price numeric(14,2)
+);
 create function public.bd_touch_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;
 create trigger rfp_bidders_touch before update on public.rfp_bidders for each row execute function public.bd_touch_updated_at();
 

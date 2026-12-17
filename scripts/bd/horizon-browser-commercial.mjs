@@ -1,15 +1,33 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import XLSX from "xlsx";
 
 const cents = (n) => Math.round(Number(n) * 100);
-const day = (days = 0) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+const day = (days = 0) => new Date(Date.now() + days * 86400000)
+  .toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
 export async function exerciseCommercialBrowser({ page, db, urls, opportunity, check }) {
   const id = urls.get("Command center").pathname.split("/").pop();
   const proposals = urls.get("Proposals");
   let draft;
+  let reviewedMargin;
+  const quoteUrl = "https://example.invalid/horizon-buy-side-quote";
+  const vendorName = "TEST Horizon Civil Partner";
+  async function registerTemplate(label, name) {
+    await page.locator("summary").filter({ hasText: /^Register a reviewed template revision$/ }).click();
+    const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Save template revision" }) });
+    await form.getByLabel("Template name").fill(name);
+    await form.getByLabel("Revision", { exact: true }).fill("TEST 1");
+    await form.getByLabel("Source file URL").fill("https://example.invalid/" + label);
+    await form.getByLabel("Review basis").fill("TEST - reviewed source and fields.");
+    await form.getByRole("button", { name: "Save template revision" }).click();
+    const result = form.getByRole("status");
+    await result.waitFor();
+    assert.equal(await result.innerText(), "Reviewed template revision saved.");
+    await page.getByLabel("Reviewed template revision").selectOption({label:name+" / TEST 1"});
+  }
   await check("Start estimate in the app and approve a priced synthetic proposal", async () => {
     // Register the fictional official response before testing normal approval.
     const question = "TEST RFI HZN-001 - Confirm width of fire access road";
@@ -34,7 +52,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.ifError(milestone.error);
     const sheet = await db.from("bid_sheets").select("id").eq("opportunity_id", id).single();
     assert.ifError(sheet.error);
-    const lines = await db.from("bid_sheet_lines").select("id,section").eq("sheet_id", sheet.data.id);
+    const lines = await db.from("bid_sheet_lines").select("id,section,code").eq("sheet_id", sheet.data.id);
     assert.ifError(lines.error);
     assert(lines.data.length > 50, "Expected a populated AHC estimate template");
     const sectionBudgets = { B: 620000, C: 4120000, D: 8300000, E: 2600000, F: 2800000, G: 850000 };
@@ -49,6 +67,39 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
         assert.ifError(result.error);
       }
     }
+    const civilLine = lines.data.find(line => line.code === "C-1");
+    assert(civilLine, "The civil scope fixture requires a mobilization line");
+    const vendor = await db.from("bid_sheet_bidders").insert({
+      sheet_id: sheet.data.id, section: "C", name: vendorName, proposal_url: quoteUrl,
+    }).select("id").single();
+    assert.ifError(vendor.error);
+    const quote = await db.from("bid_sheet_bids").insert({
+      line_id: civilLine.id, bidder_id: vendor.data.id, amount: 77932.17, scope: "included",
+    });
+    assert.ifError(quote.error);
+    const carry = await db.from("bid_sheet_lines").update({ carry_bidder_id: vendor.data.id }).eq("id", civilLine.id);
+    assert.ifError(carry.error);
+    assert(await check("Decider reviews and applies a pricing scenario to the working estimate", async () => {
+      await page.goto(urls.get("Command center").href);
+      const scenario = page.locator("details").filter({ has: page.getByRole("heading", { name: "Scenario analysis" }) });
+      await scenario.locator("summary").click();
+      const submit = scenario.getByRole("button", { name: "Approve and apply scenario" });
+      assert(await submit.isDisabled(), "Unchanged assumptions must not be applied");
+      const margin = scenario.getByRole("slider", { name: "Margin %" });
+      const original = Number(await margin.inputValue());
+      const next = original + 0.5;
+      await margin.press("ArrowRight");
+      assert.equal(Number(await margin.inputValue()), next);
+      await scenario.getByLabel("Review basis").fill("TEST - approve a changed working margin.");
+      await scenario.getByLabel("I reviewed the pricing basis, assumptions and resulting price.").check();
+      await submit.click();
+      await page.waitForFunction(() => document.body.textContent.includes("Recent scenario applications"));
+      const result = await db.from("bd_scenario_applications").select("applied_inputs")
+        .eq("opportunity_id", id).single();
+      assert.ifError(result.error);
+      assert.equal(Number(result.data.applied_inputs.profit_pct), next);
+      reviewedMargin = next;
+    }), "A reviewed working scenario is required for this fixture");
     await page.goto(proposals.href);
     const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Create frozen draft" }) });
     await form.getByLabel("Revision", { exact: true }).selectOption("final");
@@ -66,6 +117,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.ifError(result.error);
     draft = result.data;
     assert(cents(draft.price) > 0);
+    assert.equal(Number(draft.snapshot.sheet.profit_pct), reviewedMargin);
     console.log("HORIZON APP PRICE", JSON.stringify({
       sell: Number(draft.price), profit: Number(draft.snapshot.rollup.profit),
       cost: (cents(draft.price) - cents(draft.snapshot.rollup.profit)) / 100,
@@ -77,23 +129,44 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await page.getByRole("heading", { name: "Owner bid form mapping" }).waitFor();
     const sheetName = "Owner Pricing";
     const labels = { A: "General conditions", B: "Engineering", C: "Civil", D: "Equipment", E: "Mechanical", F: "Electrical", G: "Commissioning", H: "Other commercial" };
-    const scopeCodes = (await page.getByRole("table").locator("tbody tr td:first-child span").allTextContents())
-      .map((code) => code.trim());
-    assert(scopeCodes.length, "No owner allocation rows");
-    const buckets = [...new Set(scopeCodes.map((code) => code[0]))];
     const workbook = XLSX.utils.book_new();
-    const tab = XLSX.utils.aoa_to_sheet([["Horizon Solar 35 MWdc - TEST", "USD"], ...buckets.map((code) => [labels[code] ?? code, 0])]);
+    const tab = XLSX.utils.aoa_to_sheet([
+      ["Horizon Solar 35 MWdc - TEST", "USD"],
+      ...Object.values(labels).map((label) => [label, 0]),
+      ["Alternate civil scope", 0],
+    ]);
     XLSX.utils.book_append_sheet(workbook, tab, sheetName);
     const bytes = XLSX.write(workbook, { bookType: "xlsx", type: "buffer" });
     await page.locator('input[accept=".xlsx"]').setInputFiles({
       name: "Horizon_Owner_Pricing_TEST.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: bytes,
     });
-    const mapping = Object.fromEntries(scopeCodes.map((code) => [code, { sheet: sheetName, cell: "B" + (2 + buckets.indexOf(code[0])) }]));
-    await page.locator('input[accept=".json"]').setInputFiles({
-      name: "horizon-mapping.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mapping)),
+    const scopeCodes = await page.locator("[data-scope-code]").evaluateAll(
+      (rows) => rows.map(row => row.dataset.scopeCode),
+    );
+    assert(scopeCodes.length, "No owner allocation rows");
+    const buckets = Object.keys(labels);
+    const mapping = Object.fromEntries(scopeCodes.map((code) => [code, [{
+      sheet: sheetName, cell: "B" + (2 + buckets.indexOf(code[0])), basisPoints: 10_000,
+    }]]));
+    const splitCode = scopeCodes.find(code => code.startsWith("C-"));
+    assert(splitCode, "A civil line is required for a split");
+    mapping[splitCode][0].basisPoints = 7500;
+    mapping[splitCode].push({ sheet: sheetName, cell: "B10", basisPoints: 2500 });
+    const mappingFile = { version: 1, workbookSha256: createHash("sha256").update(bytes).digest("hex"), mapping };
+    const loadMapping = (data) => page.locator('input[accept=".json"]').setInputFiles({
+      name: "horizon-mapping.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
     });
-    await page.getByText("0 scope allocations still need a valid target.", { exact: false }).waitFor();
-    await page.getByLabel("I reviewed the proposed allocation, target cells and original owner file.").check();
+    await loadMapping({ ...mappingFile, workbookSha256: "0".repeat(64) });
+    await page.getByRole("alert").getByText("This mapping version belongs to a different workbook.").waitFor();
+    await loadMapping(mappingFile);
+    await page.getByText("0 scope allocations need review.", { exact: false }).waitFor();
+    await page.getByLabel("I reviewed the allocations, target cells and original owner workbook.").check();
+    const pendingMapping = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Save reviewed mapping" }).click();
+    const savedMapping = await pendingMapping;
+    assert.deepEqual(JSON.parse(await readFile(await savedMapping.path(), "utf8")), mappingFile);
+    await registerTemplate("owner-workbook", "TEST Horizon Owner Workbook");
+    await page.getByLabel("I reviewed the allocations, target cells and original owner workbook.").check();
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export populated owner XLSX" }).click();
     const download = await pending;
@@ -102,7 +175,8 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     const exported = XLSX.read(await readFile(path), { type: "buffer" }).Sheets[sheetName];
     assert.equal(exported.A1.v, "Horizon Solar 35 MWdc - TEST");
     const total = buckets.reduce((sum, _, index) => sum + cents(exported["B" + (index + 2)].v), 0);
-    assert.equal(total, cents(draft.price));
+    assert(cents(exported.B10.v) > 0, "The alternately mapped cell must contain its split share");
+    assert.equal(total + cents(exported.B10.v), cents(draft.price));
   });
   await check("Populate and inspect the approved proposal DOCX", async () => {
     await page.goto(proposals.href);
@@ -117,6 +191,8 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
       mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       buffer: Buffer.from(input),
     });
+    await page.getByLabel("Template contains no internal pricing or stale project information.").check();
+    await registerTemplate("company-docx", "TEST Horizon Company Proposal");
     await page.getByLabel("Template contains no internal pricing or stale project information.").check();
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Populate approved proposal" }).click();
@@ -136,8 +212,13 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await submission.getByLabel("Submitted date").fill(day());
     await submission.getByLabel("Sent proposal link").fill("https://example.invalid/horizon-test-proposal");
     await submission.locator('input[name="confirm_submitted"]').check();
+    assert(await submission.evaluate(form => form.checkValidity()), "Submission inputs must use the application's Eastern business date");
     await submission.getByRole("button", { name: "Record actual submission" }).click();
-    await page.getByText(/^final \/ submitted \/ /i).waitFor();
+    const submittedHeading = page.getByText(/^final \/ submitted \/ /i);
+    const submissionError = submission.locator('[role=alert]').filter({ hasText: /\S/ });
+    await submittedHeading.or(submissionError).first().waitFor();
+    if (await submissionError.isVisible()) throw new Error("Proposal submission rejected: " + await submissionError.innerText());
+    await submittedHeading.waitFor();
     await page.goto(urls.get("Command center").href);
     const trend = page.getByRole("img", { name: "Submitted and current working price trend" });
     const dots = await trend.locator("circle").all();
@@ -193,6 +274,21 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.equal(totalCost, cents(Number(draft.snapshot.rollup.sell) - Number(draft.snapshot.rollup.profit)));
     assert(tasks.data.some((task) => task.task_name === "TEST - Mobilization"));
     console.log("HORIZON APP HANDOFF", JSON.stringify({ contract: Number(draft.price), buySide: totalCost / 100, costCodes: costs.data.length, milestones: tasks.data.length }));
+    const quoteCard = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: vendorName }) });
+    await quoteCard.locator("summary").click();
+    const purchaseDraft = quoteCard.locator("form");
+    assert.equal(await purchaseDraft.getByLabel("Verified buy-side quote URL").inputValue(), quoteUrl);
+    await purchaseDraft.getByLabel("Reviewed scope basis").fill("TEST - verified included civil mobilization.");
+    await purchaseDraft.getByLabel("I reviewed the vendor, quoted scope and quoted amounts.").check();
+    await purchaseDraft.getByRole("button", { name: "Create procurement draft" }).click();
+    const procurementLink = page.getByRole("link", { name: "Open imported procurement draft" });
+    await procurementLink.waitFor();
+    const purchaseOrder = await db.from("procurement_orders").select("status,signed_at,total_value")
+      .eq("project_id",projectId).eq("vendor_name",vendorName).single();
+    assert.ifError(purchaseOrder.error);
+    assert.equal(purchaseOrder.data.status,"draft");
+    assert.equal(purchaseOrder.data.signed_at,null);
+    assert.equal(cents(purchaseOrder.data.total_value),7793217);
     await page.screenshot({ path: "horizon-browser-artifacts/construction-handoff.png" });
   });
 }
