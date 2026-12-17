@@ -26,7 +26,10 @@ function FeeReview({ row, events, isAmh }: { row: FeeRevision; events: ServiceFe
         {row.status==="approved" && <div className="grid gap-2 sm:grid-cols-3">
           <label>Signed proposal URL<input name="signed_proposal_url" type="url" className={control} required /></label>
           <label>Deposit evidence URL<input name="deposit_url" type="url" className={control} required /></label>
-          {isAmh && <label>Amanda approval evidence URL<input name="amanda_approval_url" type="url" className={control} required={row.purpose!=="amendment"} /></label>}
+          {isAmh && <label>Amanda approval evidence URL<input name="amanda_approval_url" type="url" className={control} required={row.purpose==="base"||row.purpose==="additional_scope"} /></label>}
+          {row.purpose==="additional_comments"&&<label>Existing signed comment pricing terms URL
+            <input name="existing_terms_url" type="url" className={control}/>
+          </label>}
         </div>}
       </ActionForm>}
       {open && <details><summary className="cursor-pointer">Supersede revision</summary>
@@ -40,6 +43,7 @@ function FeeReview({ row, events, isAmh }: { row: FeeRevision; events: ServiceFe
           {event.signed_proposal_url&&<a href={event.signed_proposal_url} className="underline">Signed proposal</a>}
           {event.deposit_url&&<a href={event.deposit_url} className="underline">Deposit</a>}
           {event.amanda_approval_url&&<a href={event.amanda_approval_url} className="underline">Amanda approval</a>}
+          {event.existing_terms_url&&<a href={event.existing_terms_url} className="underline">Existing signed comment terms</a>}
         </div>
       </div>)}
     </div>

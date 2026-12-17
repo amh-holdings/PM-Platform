@@ -246,7 +246,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         Args: {p_revision:string;p_status:string;p_issued_on:string|null;p_evidence:string|null}; Returns:string;
       };
       transition_service_fee: {
-        Args: {p_revision:string;p_action:string;p_note:string;p_signed:string|null;p_deposit:string|null;p_amanda:string|null};
+        Args: {p_revision:string;p_action:string;p_note:string;p_signed:string|null;p_deposit:string|null;p_amanda:string|null;p_existing_terms:string|null};
         Returns: string;
       };
       bd_scenario_basis: {

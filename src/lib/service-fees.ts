@@ -32,7 +32,7 @@ export type CommentRound = {
 };
 export type ServiceFeeEvent = {
   id: string; revision_id: string; event: string; note: string; signed_proposal_url: string | null;
-  deposit_url: string | null; amanda_approval_url: string | null; actor_id: string; created_at: string;
+  deposit_url: string | null; amanda_approval_url: string | null; existing_terms_url: string | null; actor_id: string; created_at: string;
 };
 
 export function feeInputCents(value: string, signed = false): number | null {

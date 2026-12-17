@@ -295,14 +295,14 @@ async function main(){
   const findEngagement=async(parent:string)=>(await q<{id:string}>("select id from service_engagements where opportunity_id=$1",[parent]))[0].id;
   const fixedEngagement=await findEngagement(id(105));
   const retainerEngagement=await findEngagement(id(102));
-  const makeFee=(engagement:string,mode:string,revision:string,purpose="base",rate:number|null=3456)=>{
+  const makeFee=(engagement:string,mode:string,revision:string,purpose="base",rate:number|null=3456,fixedBase=123456)=>{
     const fixed=mode==="fixed";
     return q<{id:string;fee_cents:string;budget_cents:string;portfolio_id:string|null}>(`insert into service_fee_revisions(
       engagement_id,catalog_version_id,revision,purpose,mode,term_months,base_fee_cents,jurisdiction_cents,complexity_cents,
       hours,labor_rate_cents,partner_cents,other_cost_cents,basis,evidence_url)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,12.35,$10,2345,12,'Synthetic basis','https://example.invalid/fee')
       returning id,fee_cents,budget_cents,portfolio_id`,
-      [engagement,catalog,revision,purpose,mode,fixed?1:6,fixed?123456:200000,fixed?33:250,fixed?-21:-100,rate]);
+      [engagement,catalog,revision,purpose,mode,fixed?1:6,fixed?fixedBase:200000,fixed?33:250,fixed?-21:-100,rate]);
   };
   const [{id:fixedFee,fee_cents:fixedTotal,budget_cents:costBudget}]=await makeFee(fixedEngagement,"fixed","Fix 1");
   assert.equal(Number(fixedTotal),123468);
@@ -312,8 +312,8 @@ async function main(){
   assert.equal(feePortfolio,portfolio);
   const [{id:unknownFee}]=await makeFee(fixedEngagement,"fixed","Unknown","amendment",null);
   const approveFee=(fee:string)=>q("select transition_service_fee($1,'approve','Synthetic review')",[fee]);
-  const activateFee=(fee:string,deposit:string|null="https://example.invalid/deposit",amanda:string|null="https://example.invalid/amanda")=>
-    q("select transition_service_fee($1,'activate','Synthetic acceptance','https://example.invalid/signed',$2,$3)",[fee,deposit,amanda]);
+  const activateFee=(fee:string,deposit:string|null="https://example.invalid/deposit",amanda:string|null="https://example.invalid/amanda",existingTerms:string|null=null)=>
+    q("select transition_service_fee($1,'activate','Synthetic acceptance','https://example.invalid/signed',$2,$3,$4)",[fee,deposit,amanda,existingTerms]);
   const importCost=()=>q(`insert into service_actual_costs(engagement_id,kind,posted_on,cents,description,source_url,source_ref)
     values($1,'labor','2020-01-02',12345,'Synthetic cost','https://example.invalid/cost','one')`,[fixedEngagement]);
   await assert.rejects(importCost,/Activate/);
@@ -335,7 +335,9 @@ async function main(){
   await feeRound(1,null);
   await assert.rejects(()=>feeRound(2,fixedFee),/separate active fee/);
   const [{id:commentFee}]=await makeFee(fixedEngagement,"fixed","Extra comment","additional_comments");
-  await approveFee(commentFee);await activateFee(commentFee);
+  await approveFee(commentFee);
+  await assert.rejects(()=>activateFee(commentFee,undefined,null),/Amanda/);
+  await activateFee(commentFee,undefined,null,"https://example.invalid/existing-signed-terms");
   await feeRound(2,commentFee);
   await assert.rejects(()=>feeRound(3,commentFee),/duplicate|unique/i);
   console.log("Fixed fee, portfolio retainer, gates and cent-exact profitability checked.");
@@ -510,6 +512,20 @@ async function main(){
   await assert.rejects(freezeOwner,/Not authorized/);
   await q("reset role");await role("phil");
   console.log("Owner representation authority, sources, advisory review, permissions and clean frozen report checked.");
+  const addLockedSite=async(n:number)=>{
+    await q("insert into bd_opportunities(id,company_id,name,portfolio_id) values($1,$2,$3,$4)",[id(n),company,"TEST fixed-rate site "+n,portfolio]);
+    return (await q<{id:string}>(`insert into service_engagements(opportunity_id,engagement_type,operating_company,service_codes)
+      values($1,'rfp_estimating','AMH','{commercial}') returning id`,[id(n)]))[0].id;
+  };
+  const lockedSite=await addLockedSite(210),nextSite=await addLockedSite(211);
+  const [{id:lockFirst}]=await makeFee(lockedSite,"fixed","First fixed site");
+  await approveFee(lockFirst);await activateFee(lockFirst);
+  const [{id:lockMismatch}]=await makeFee(nextSite,"fixed","Mismatched fixed site","base",3456,123457);
+  await approveFee(lockMismatch);
+  await assert.rejects(()=>activateFee(lockMismatch),/first contracted site set this portfolio fixed rate/);
+  const [{id:lockMatch}]=await makeFee(nextSite,"fixed","Matched fixed site");
+  await approveFee(lockMatch);await activateFee(lockMatch);
+  console.log("Fixed pricing carried across portfolio sites and existing signed comment terms verified.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

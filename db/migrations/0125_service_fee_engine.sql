@@ -61,6 +61,7 @@ create table public.service_fee_events (
   signed_proposal_url text,
   deposit_url text,
   amanda_approval_url text,
+  existing_terms_url text,
   actor_id uuid not null references public.profiles(id),
   created_at timestamptz not null default now()
 );
@@ -125,7 +126,7 @@ create trigger validate_service_fee_revision before insert on public.service_fee
 
 create function bd_commercial_private.transition_service_fee(
   p_revision uuid, p_action text, p_note text,
-  p_signed text default null, p_deposit text default null, p_amanda text default null
+  p_signed text default null, p_deposit text default null, p_amanda text default null, p_existing_terms text default null
 ) returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare rev public.service_fee_revisions%rowtype;
@@ -153,8 +154,25 @@ begin
     if rev.purpose in ('additional_scope','additional_comments') and prior.id is null then
       raise exception 'Additional service fees require an active base fee.';
     end if;
+    if p_existing_terms is not null and (
+      rev.purpose<>'additional_comments' or p_existing_terms !~* '^https?://[^[:space:]]+$'
+    ) then raise exception 'Existing signed terms apply only to additional comment pricing with evidence.'; end if;
+    if engagement.operating_company='AMH' and rev.mode='fixed' and rev.purpose in ('base','amendment')
+      and rev.portfolio_id is not null then
+      perform id from public.bd_portfolios where id=rev.portfolio_id for no key update;
+      if exists (
+        select 1 from public.service_fee_revisions locked
+        join public.service_catalog_versions old_catalog on old_catalog.id=locked.catalog_version_id
+        join public.service_catalog_versions proposed_catalog on proposed_catalog.id=rev.catalog_version_id
+        where locked.portfolio_id=rev.portfolio_id and locked.engagement_id<>rev.engagement_id
+          and locked.status='active' and locked.mode='fixed' and locked.purpose in ('base','amendment')
+          and old_catalog.operating_company=proposed_catalog.operating_company and old_catalog.service_code=proposed_catalog.service_code
+          and lower(btrim(old_catalog.name))=lower(btrim(proposed_catalog.name))
+          and locked.base_fee_cents<>rev.base_fee_cents
+      ) then raise exception 'The first contracted site set this portfolio fixed rate for the same scope.'; end if;
+    end if;
     if engagement.operating_company='AMH' and (
-      rev.purpose in ('base','additional_scope','additional_comments')
+      rev.purpose in ('base','additional_scope') or (rev.purpose='additional_comments' and p_existing_terms is null)
       or (rev.purpose='amendment' and (rev.fee_cents>prior.fee_cents or rev.catalog_version_id<>prior.catalog_version_id))
     )
       and coalesce(p_amanda,'') !~* '^https?://[^[:space:]]+$' then
@@ -172,20 +190,20 @@ begin
     return p_revision;
   else raise exception 'Invalid fee transition.';
   end if;
-  insert into public.service_fee_events(revision_id,event,note,signed_proposal_url,deposit_url,amanda_approval_url,actor_id)
-    values(p_revision,p_action,btrim(p_note),p_signed,p_deposit,p_amanda,actor);
+  insert into public.service_fee_events(revision_id,event,note,signed_proposal_url,deposit_url,amanda_approval_url,existing_terms_url,actor_id)
+    values(p_revision,p_action,btrim(p_note),p_signed,p_deposit,p_amanda,p_existing_terms,actor);
   return p_revision;
 end
 $$;
-revoke execute on function bd_commercial_private.transition_service_fee(uuid,text,text,text,text,text) from public,anon;
-grant execute on function bd_commercial_private.transition_service_fee(uuid,text,text,text,text,text) to authenticated;
+revoke execute on function bd_commercial_private.transition_service_fee(uuid,text,text,text,text,text,text) from public,anon;
+grant execute on function bd_commercial_private.transition_service_fee(uuid,text,text,text,text,text,text) to authenticated;
 create function public.transition_service_fee(
-  p_revision uuid, p_action text, p_note text, p_signed text default null, p_deposit text default null, p_amanda text default null
+  p_revision uuid, p_action text, p_note text, p_signed text default null, p_deposit text default null, p_amanda text default null,p_existing_terms text default null
 ) returns uuid language sql security invoker set search_path = '' as $$
- select bd_commercial_private.transition_service_fee(p_revision,p_action,p_note,p_signed,p_deposit,p_amanda)
+ select bd_commercial_private.transition_service_fee(p_revision,p_action,p_note,p_signed,p_deposit,p_amanda,p_existing_terms)
 $$;
-revoke execute on function public.transition_service_fee(uuid,text,text,text,text,text) from public,anon;
-grant execute on function public.transition_service_fee(uuid,text,text,text,text,text) to authenticated;
+revoke execute on function public.transition_service_fee(uuid,text,text,text,text,text,text) from public,anon;
+grant execute on function public.transition_service_fee(uuid,text,text,text,text,text,text) to authenticated;
 
 create function public.validate_service_cost_and_round()
 returns trigger language plpgsql set search_path = '' as $$

@@ -75,6 +75,7 @@ export async function changeFeeStatus(id: string, revision: string, action: stri
     p_revision: revision, p_action: action, p_note: entry(form,"note"),
     p_signed: entry(form,"signed_proposal_url") || null, p_deposit: entry(form,"deposit_url") || null,
     p_amanda: entry(form,"amanda_approval_url") || null,
+    p_existing_terms: entry(form,"existing_terms_url") || null,
   });
   if (error) return { error: error.message };
   refresh(id);
