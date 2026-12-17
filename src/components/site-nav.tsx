@@ -59,7 +59,7 @@ export async function SiteNav() {
           <PaletteTrigger />
           <span className="hidden text-xs text-muted-foreground lg:inline">{user.email}</span>
           <form action={signOut}>
-            <Button type="submit" variant="ghost" size="sm">
+            <Button type="submit" variant="ghost" size="sm" className="text-foreground">
               Sign out
             </Button>
           </form>

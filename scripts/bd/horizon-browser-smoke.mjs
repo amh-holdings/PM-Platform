@@ -204,6 +204,10 @@ try {
       await page.setViewportSize({ width, height });
       await page.goto(urls.get("Estimating").href);
       await page.evaluate(() => document.documentElement.classList.add("dark"));
+      const signOut = page.getByRole("button", { name: "Sign out" });
+      const signOutColor = await signOut.evaluate(element => getComputedStyle(element).color);
+      const headerColor = await page.getByRole("link", { name: "AHC PM" }).evaluate(element => getComputedStyle(element).color);
+      assert.equal(signOutColor, headerColor, "Sign out follows readable dark-mode foreground text");
       await page.getByRole("heading", { name: "Estimating", exact: true }).first().waitFor();
       await page.screenshot({ path: `horizon-browser-artifacts/${label}-dark-estimating.png` });
     });
