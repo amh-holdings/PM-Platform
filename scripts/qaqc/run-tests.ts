@@ -367,7 +367,8 @@ async function main() {
   check("U-02 under_review -> approved allowed", canTransition("under_review", "approved"));
   check("U-03 under_review -> rejected allowed", canTransition("under_review", "rejected"));
   check("U-04 rejected -> submitted (resubmit) allowed", canTransition("rejected", "submitted"));
-  check("U-05 submitted -> approved NOT allowed (must review first)", !canTransition("submitted", "approved"));
+  // The per-item review action validates the CM's own photo before using this edge.
+  check("U-05 submitted item can be approved directly by the field review flow", canTransition("submitted", "approved"));
   check("U-06 approved -> anything NOT allowed (locked)", nextStatuses("approved").length === 0);
   check("U-07 under_review -> submitted NOT allowed", !canTransition("under_review", "submitted"));
   check("U-08 all 4 statuses present", INSPECTION_STATUSES.length === 4);

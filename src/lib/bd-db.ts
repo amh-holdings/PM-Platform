@@ -234,6 +234,10 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         Args: { p_project: string; p_bidder: string; p_source: string; p_note: string };
         Returns: string;
       };
+      review_owner_oversight_record: {Args:{p_record:string;p_review_source:string};Returns:string};
+      freeze_owner_oversight_report: {
+        Args:{p_engagement:string;p_title:string;p_start:string;p_end:string;p_note:string};Returns:string;
+      };
       portfolio_delivery_snapshot: {Args:{p_portfolio:string;p_company:string};Returns:import("@/lib/database.types").Json};
       transition_service_permit: {
         Args: {p_permit:string;p_status:string;p_on:string;p_ref:string;p_note:string;p_source:string;p_application:string|null};Returns:string;
@@ -262,6 +266,14 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      project_submittals: Table<{id:string;project_id:string;submittal_no:number;subject:string|null;submitted_on:string},
+        "project_id"|"submittal_no"|"submitted_on">;
+      owner_rep_assignments: Table<import("@/lib/owner-representation").OversightAssignment,
+        "engagement_id"|"name"|"role"|"authority_scope"|"source_url"|"starts_on">;
+      owner_rep_records: Table<import("@/lib/owner-representation").OversightRecord,
+        "engagement_id"|"assignment_id"|"kind"|"responsibility"|"observed_on"|"title"|"internal_note"|"source_url">;
+      owner_rep_reports: Table<import("@/lib/owner-representation").OversightReport,
+        "engagement_id"|"title"|"period_start"|"period_end"|"report_json"|"review_note"|"reviewed_by">;
       portfolio_contractor_reviews: Table<import("@/lib/portfolio-delivery").PortfolioContractorReview,
         "portfolio_id"|"opportunity_id"|"contractor"|"scope"|"decision"|"decision_basis"|"source_url"|"reviewed_on">;
       service_permits: Table<import("@/lib/service-permits").ServicePermit,

@@ -7,7 +7,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-8])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -464,6 +464,52 @@ async function main(){
   await q("set role authenticated");await role("bd");assert.equal(await snapshotOf("AMH"),null);
   await q("reset role");await role("phil");
   console.log("Portfolio site deduplication, entity isolation, exact totals and client-safe fields checked.");
+  const ownerEngagement=await findEngagement(id(104));
+  await q("update bd_opportunities set project_id=$1 where id=$2",[project,id(104)]);
+  const assignment=(name:string,role:string)=>q<{id:string}>(`insert into owner_rep_assignments(
+    engagement_id,name,role,authority_scope,source_url,starts_on)
+    values($1,$2,$3,'Synthetic defined authority','https://example.invalid/authority','2020-01-01') returning id`,[ownerEngagement,name,role]);
+  const [{id:representative}]=await assignment("TEST Independent Representative","representative");
+  const [{id:ownerContact}]=await assignment("TEST Owner Decision Contact","owner_contact");
+  const oversight=(kind:string,assigned:string,responsibility:string,summary:string|null,progress:number|null=null,amount:number|null=null,
+    relatedKind:string|null=null,relatedId:string|null=null)=>q<{id:string}>(`insert into owner_rep_records(
+      engagement_id,assignment_id,kind,responsibility,observed_on,title,internal_note,owner_summary,source_url,
+      progress_pct,budget_cents,related_kind,related_id)
+      values($1,$2,$3,$4,'2020-01-03','TEST review','INTERNAL RESTRICTED COST NOTE',$5,
+      'https://example.invalid/private-source',$6,$7,$8,$9) returning id`,
+    [ownerEngagement,assigned,kind,responsibility,summary,progress,amount,relatedKind,relatedId]);
+  const reviewOversight=(rec:string)=>q("select review_owner_oversight_record($1,'https://example.invalid/independent')",[rec]);
+  const [{id:observation}]=await oversight("observation",representative,"contractor","Verify laydown access before mobilization.");
+  await assert.rejects(()=>reviewOversight(observation),/authorization and deposit/);
+  const [{id:ownerFee}]=await makeFee(ownerEngagement,"fixed","Owner base");
+  await approveFee(ownerFee);await activateFee(ownerFee);
+  await reviewOversight(observation);
+  await assert.rejects(()=>oversight("owner_decision",representative,"owner","Invalid assumed action."),/owner contact/);
+  const [{id:ownerDecision}]=await oversight("owner_decision",ownerContact,"owner","Owner recorded approval of access planning.");
+  await reviewOversight(ownerDecision);
+  const [{id:changeReview}]=await oversight("change_recommendation",representative,"owner","Review proposed alternate gate.",null,719);
+  await reviewOversight(changeReview);
+  const [{id:rfi}]=await q<{id:string}>("insert into rfis(project_id) values($1) returning id",[project]);
+  const [{id:rfiReview}]=await oversight("rfi_review",representative,"designer","Design response pending.",null,null,"rfi",rfi);
+  await reviewOversight(rfiReview);
+  await assert.rejects(()=>oversight("rfi_review",representative,"designer","Foreign source",null,null,"rfi",id(999)),/linked project/);
+  const [{id:progressRecord}]=await oversight("progress",representative,"contractor","Mobilization progress observed.",12.5);
+  await reviewOversight(progressRecord);
+  await oversight("escalation",representative,"owner","DRAFT SHOULD NOT EXPORT");
+  const freezeOwner=()=>q<{id:string}>(`select freeze_owner_oversight_report($1,'TEST Owner Advisory','2020-01-01','2020-01-05','Synthetic review') as id`,
+    [ownerEngagement]);
+  const [{id:ownerReport}]=await freezeOwner();
+  assert.equal((await freezeOwner())[0].id,ownerReport);
+  const frozenOwner=(await q<{report_json:unknown}>("select report_json from owner_rep_reports where id=$1",[ownerReport]))[0].report_json;
+  assert.match(JSON.stringify(frozenOwner),/Review proposed alternate gate/);
+  assert.match(JSON.stringify(frozenOwner),/owner_decision/);
+  assert.doesNotMatch(JSON.stringify(frozenOwner),/RESTRICTED|private-source|DRAFT SHOULD NOT EXPORT|719/);
+  assert.equal(Number((await q<{contract_value:string}>("select contract_value from projects where id=$1",[project]))[0].contract_value),120);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from owner_rep_reports")).length,0);
+  await assert.rejects(freezeOwner,/Not authorized/);
+  await q("reset role");await role("phil");
+  console.log("Owner representation authority, sources, advisory review, permissions and clean frozen report checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

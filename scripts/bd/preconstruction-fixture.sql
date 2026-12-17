@@ -59,3 +59,8 @@ create table public.takeoff_items(id uuid primary key default gen_random_uuid(),
 
 -- Base platform grants needed by the invoker-authorized portfolio reporting function.
 grant select on public.projects,public.cost_codes,public.schedule_tasks to authenticated;
+
+create table public.rfis(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
+create table public.project_submittals(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
+create table public.change_orders(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
+grant select on public.rfis,public.project_submittals,public.change_orders to authenticated;

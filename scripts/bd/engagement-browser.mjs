@@ -14,7 +14,9 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
   let productionHref;
   let engineeringHref;
   let permitsHref;
+  let oversightHref;
   const portfolioSites=[];
+  let clientReportHref;
   for (const [kind, label, services] of examples) {
     await check("Configured engagement uses only relevant services: " + label, async () => {
       const title = "TEST - " + label;
@@ -27,7 +29,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       base.searchParams.set("parent", "opportunity/" + parent.id);
       await page.goto(base.href);
       await page.getByLabel("Engagement type").selectOption(kind);
-      await page.getByLabel("Operating company").selectOption(kind === "epc" ? "AHC" : "AMH");
+      await page.getByLabel("Operating company").selectOption(["epc","owner_representation"].includes(kind) ? "AHC" : "AMH");
       await page.getByLabel("Delivery lead").fill("TEST - Delivery Lead");
       await page.getByRole("button", { name: "Create engagement workspace" }).click();
       await page.getByRole("heading", { name: title, exact: true }).waitFor();
@@ -35,6 +37,9 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       assert.deepEqual(displayed, ["Contracted scope", ...services]);
       assert.equal(await page.getByRole("progressbar", { name: "Verified milestones" }).getAttribute("max"), String(services.length + 1));
 
+      if(kind==="owner_representation"){
+        oversightHref=await page.getByRole("link",{name:"Open owner oversight"}).getAttribute("href",{timeout:1000}).catch(()=>null);
+      }
       if(kind==="engineering_permitting"){
         permitsHref=await page.getByRole("link",{name:"Open permit register"}).getAttribute("href",{timeout:1000}).catch(()=>null);
       }
@@ -61,21 +66,20 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await catalog.getByLabel("Operating company").selectOption("AMH");
       await catalog.getByLabel("Service category").selectOption("production");
       for (const [label, value] of Object.entries({
-        Name: "TEST Drawing Set", Revision: "CAT 1", Scope: "TEST production drawings",
-        Inclusions: "One drawing set and one comment response", Exclusions: "Engineering seal",
-        Deliverables: "One reviewed drawing package", "Scope evidence URL": "https://example.invalid/scope",
-      })) await catalog.getByLabel(label, { exact: false }).fill(value);
+        name: "TEST Drawing Set", revision: "CAT 1", scope: "TEST production drawings",
+        inclusions: "One drawing set and one comment response", exclusions: "Engineering seal",
+        deliverables: "One reviewed drawing package", evidence_url: "https://example.invalid/scope",
+      })) await catalog.locator(`[name="${label}"]`).fill(value);
       await catalog.getByRole("button", { name: "Save catalog version" }).click();
       await page.getByText("TEST Drawing Set / CAT 1").waitFor();
       await page.goto(new URL(productionHref, app).href);
       const fee = page.locator("form").filter({ has: page.getByRole("button", { name: "Save draft fee" }) });
       await fee.getByLabel("Catalog version").selectOption({ label: "TEST Drawing Set / CAT 1" });
       for (const [label, value] of Object.entries({
-        "Fee revision": "FIX 1", "Fixed fee or monthly retainer ($)": "1234.56", "Jurisdiction adjustment ($)": "0.33",
-        "Complexity adjustment ($)": "-0.21", "Estimated internal hours": "12.35", "Internal labor rate ($/hour)": "34.56",
-        "Partner and subcontractor budget ($)": "23.45", "Other delivery budget ($)": "0.12",
-        "Pricing evidence URL": "https://example.invalid/pricing", "Fee basis and adjustment rationale": "TEST reviewed assumptions",
-      })) await fee.getByLabel(label, { exact: false }).fill(value);
+        revision: "FIX 1", base_fee: "1234.56", jurisdiction: "0.33", complexity: "-0.21",
+        hours: "12.35", labor_rate: "34.56", partner: "23.45", other_cost: "0.12",
+        evidence_url: "https://example.invalid/pricing", basis: "TEST reviewed assumptions",
+      })) await fee.locator(`[name="${label}"]`).fill(value);
       await fee.getByRole("button", { name: "Save draft fee" }).click();
       const revision = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: /^FIX 1/ }) });
       await revision.locator("summary").first().click();
@@ -179,7 +183,9 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       assert.ifError(portfolio.error);
       const attach=await db.from("bd_opportunities").update({portfolio_id:portfolio.data.id}).in("id",portfolioSites);
       assert.ifError(attach.error);
-      await page.goto(new URL("/bd/portfolios/"+portfolio.data.id+"/report?company=AMH",app).href);
+      const reportRoute="/bd/portfolios/"+portfolio.data.id+"/report";
+      clientReportHref=reportRoute+"/client?company=AMH";
+      await page.goto(new URL(reportRoute+"?company=AMH",app).href);
       await page.getByRole("heading",{name:"TEST Multi-site Delivery delivery report"}).waitFor();
       await page.getByText("TEST - Engineering production support",{exact:false}).first().waitFor();
       await page.getByText("TEST - Engineering and permitting",{exact:false}).first().waitFor();
@@ -195,5 +201,75 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await page.screenshot({path:"horizon-browser-artifacts/portfolio-delivery.png"});
     });
   }
+
+  if(oversightHref){
+    await check("Owner oversight retains advisory evidence and freezes a clean owner report",async()=>{
+      await page.goto(new URL(oversightHref,app).href);
+      await page.locator("summary").filter({hasText:/^Add assignment$/}).click();
+      const team=page.locator("form").filter({has:page.getByRole("button",{name:"Save representation assignment"})});
+      await team.locator('[name="role"]').selectOption("representative");
+      for(const [key,val] of Object.entries({name:"TEST Representative",source_url:"https://example.invalid/authority",
+        starts_on:"2020-01-01",authority_scope:"TEST advisory authority. Owner retains approval."})){
+        await team.locator(`[name="${key}"]`).fill(val);
+      }
+      await team.getByRole("button",{name:"Save representation assignment"}).click();
+      await page.getByText("TEST Representative / Owner's representative").waitFor();
+      await page.locator("summary").filter({hasText:/^Add sourced oversight record$/}).click();
+      const rec=page.locator("form").filter({has:page.getByRole("button",{name:"Save oversight record"})});
+      await rec.locator('[name="kind"]').selectOption("change_recommendation");
+      await rec.locator('[name="responsibility"]').selectOption("owner");
+      await rec.locator('[name="assignment_id"]').selectOption({label:"TEST Representative / Owner's representative"});
+      for(const [key,val] of Object.entries({title:"TEST Advisory Change",observed_on:"2020-01-03",
+        source_url:"https://example.invalid/private-record",internal_note:"INTERNAL MARGIN SENTINEL",
+        owner_summary:"Review the proposed access change before directing the contractor.",budget:"7.19"})){
+        await rec.locator(`[name="${key}"]`).fill(val);
+      }
+      await rec.getByRole("button",{name:"Save oversight record"}).click();
+      await page.locator("summary").filter({hasText:/^TEST Advisory Change/}).click();
+      const review=page.locator("form").filter({has:page.getByRole("button",{name:"Record oversight review"})});
+      await review.locator('[name="review_source"]').fill("https://example.invalid/independent");
+      await review.locator('[name="confirm"]').check();
+      await review.getByRole("button",{name:"Record oversight review"}).click();
+      await page.locator("summary").filter({hasText:/TEST Advisory Change.*reviewed/}).waitFor();
+      await page.locator("summary").filter({hasText:/^Freeze reviewed owner report$/}).click();
+      const report=page.locator("form").filter({has:page.getByRole("button",{name:"Save reviewed owner report"})});
+      for(const [key,val] of Object.entries({title:"TEST Owner Advisory Report",period_start:"2020-01-01",
+        period_end:"2020-01-05",review_note:"TEST approved wording."})){
+        await report.locator(`[name="${key}"]`).fill(val);
+      }
+      await report.locator('[name="confirm"]').check();
+      await report.getByRole("button",{name:"Save reviewed owner report"}).click();
+      await page.getByRole("link",{name:/TEST Owner Advisory Report/}).click();
+      await page.getByRole("heading",{name:"TEST Owner Advisory Report"}).waitFor();
+      const reportText=await page.locator("#owner-report").innerText();
+      assert.match(reportText,/Review the proposed access change/);
+      assert.match(reportText,/Recommendations are advisory/);
+      assert.doesNotMatch(reportText,/INTERNAL MARGIN SENTINEL|private-record|7\.19/i);
+      await page.screenshot({path:"horizon-browser-artifacts/owner-advisory-report.png"});
+    });
+  }
+
+  if(oversightHref){
+    for(const [label,width,height,scheme,href,title] of [
+      ["mobile",390,844,"dark",oversightHref,"Owner's representation"],
+      ["tablet",768,1024,"light",engineeringHref,"Feasibility and engineering"],
+      ["laptop",1280,800,"light",permitsHref,"Permit register"],
+      ["desktop",1440,1000,"dark",productionHref,"Professional service fees"],
+    ]){
+      if(!href)continue;
+      await check(label+" "+scheme+" service workspace stays within viewport",async()=>{
+        await page.setViewportSize({width,height});
+        await page.emulateMedia({colorScheme:scheme});
+        await page.goto(new URL(href,app).href);
+        if(scheme==="dark")await page.evaluate(()=>document.documentElement.classList.add("dark"));
+        await page.getByRole("heading",{name:title,exact:true}).waitFor();
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1), "Unexpected page-level horizontal overflow");
+        await page.screenshot({path:`horizon-browser-artifacts/${label}-${scheme}-service.png`});
+      });
+    }
+    await page.setViewportSize({width:1440,height:1000});
+    await page.emulateMedia({colorScheme:"light"});
+  }
+  return {oversightHref,clientReportHref};
 
 }

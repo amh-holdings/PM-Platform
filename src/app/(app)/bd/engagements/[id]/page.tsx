@@ -69,6 +69,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
     production: { label: "Open drawing production", href: "/bd/engagements/" + engagement.id + "/engineering" },
     sourcing: opportunity?.data ? { label: "Open opportunity sourcing", href: parent!.href + "/sourcing" } : undefined,
     permitting: { label: "Open permit register", href: "/bd/engagements/" + engagement.id + "/permits" },
+    oversight: { label: "Open owner oversight", href: "/bd/engagements/" + engagement.id + "/oversight" },
     construction: associatedProject ? { label: "Open project dashboard", href: "/projects/" + associatedProject } : undefined,
     reporting: associatedProject ? { label: "Open construction reports", href: "/projects/" + associatedProject + "/reports" } : undefined,
   };

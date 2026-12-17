@@ -224,7 +224,35 @@ try {
   await exerciseCommercialBrowser({ page, db, urls, opportunity, check });
   if (existsSync("db/migrations/0124_internal_engagement_workspaces.sql")) {
     const { exerciseEngagementBrowser } = await import("./engagement-browser.mjs");
-    await exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId: auth.user.id });
+    const internal = await exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId: auth.user.id });
+    if(internal.oversightHref && internal.clientReportHref) {
+      await check("BD-role direct URLs cannot reach owner oversight or client report export", async () => {
+        const viewerEmail = "horizon-bd-viewer@example.invalid";
+        const viewerPassword = randomUUID() + "!aB1";
+        const viewer = await db.auth.admin.createUser({email:viewerEmail,password:viewerPassword,email_confirm:true});
+        assert.ifError(viewer.error);
+        const profile = await db.from("profiles").upsert({id:viewer.data.user.id,email:viewerEmail,role:"bd"});
+        assert.ifError(profile.error);
+        const restricted = await browser.newContext();
+        try {
+          await restricted.route("**/*", async r=>{
+            if(["localhost","127.0.0.1"].includes(new URL(r.request().url()).hostname))await r.continue();
+            else await r.abort();
+          });
+          const signed=await restricted.newPage();
+          await signed.goto(new URL("/bd/dashboard",app).href);
+          await signed.getByRole("button",{name:"Sign in with a password instead"}).click();
+          await signed.getByLabel("Email",{exact:true}).fill(viewerEmail);
+          await signed.getByLabel("Password",{exact:true}).fill(viewerPassword);
+          await signed.getByRole("button",{name:"Sign in",exact:true}).click();
+          await signed.getByRole("heading",{name:"Preconstruction command center",exact:true}).waitFor();
+          await signed.goto(new URL(internal.oversightHref,app).href);
+          assert.equal(await signed.getByRole("heading",{name:"Owner's representation",exact:true}).count(),0);
+          const exportResponse=await restricted.request.get(new URL(internal.clientReportHref,app).href);
+          assert.equal(exportResponse.status(),404);
+        } finally {await restricted.close();}
+      });
+    }
   }
 } catch (error) {
   await page.screenshot({ path: "horizon-browser-artifacts/setup-state.png" }).catch(() => {});
