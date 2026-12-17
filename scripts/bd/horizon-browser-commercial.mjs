@@ -23,6 +23,9 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await form.getByLabel("Source file URL").fill("https://example.invalid/" + label);
     await form.getByLabel("Review basis").fill("TEST - reviewed source and fields.");
     await form.getByRole("button", { name: "Save template revision" }).click();
+    const result = form.getByRole("status");
+    await result.waitFor();
+    assert.equal(await result.innerText(), "Reviewed template revision saved.");
     await page.getByLabel("Reviewed template revision").selectOption({label:name+" / TEST 1"});
   }
   await check("Start estimate in the app and approve a priced synthetic proposal", async () => {

@@ -153,7 +153,7 @@ export function OwnerFormMapper({
   function prepareMapping() {
     if (!workbook || !reconciled || !confirmed) throw new Error("Review and reconcile the workbook mapping first.");
     populateWorkbook(workbook, groups);
-    return { version: 1, workbookSha256: workbook.sha256, mapping };
+    return { version: 1, workbookSha256: workbook.sha256, mapping: Object.fromEntries(Object.entries(mapping)) };
   }
 
   function saveMapping() {
