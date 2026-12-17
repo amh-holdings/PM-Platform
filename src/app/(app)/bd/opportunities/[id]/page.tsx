@@ -139,6 +139,9 @@ export default async function OpportunityPage({
   const latest = latestMap.get(opp.id);
   const lite = oppLite(opp);
   const open = isOpenStage(opp.stage);
+  const engagement = effective === "full"
+    ? await db.from("service_engagements").select("id").eq("opportunity_id", opp.id).maybeSingle()
+    : null;
   const reviewer = open && await readDbRole() === "phil";
   const [reviewBasis, scenarioHistory] = reviewer ? await Promise.all([
     db.rpc("bd_scenario_basis", { p_opportunity: opp.id }),
@@ -327,6 +330,8 @@ export default async function OpportunityPage({
             />
           </div>
         </header>
+        {engagement?.data && <Link className="inline-block text-sm font-medium text-primary underline"
+          href={"/bd/engagements/" + engagement.data.id}>Open delivery engagement</Link>}
         <CommercialWorkspace key={opp.id} opportunityId={opp.id} open={open} estimate={estimate} scenario={reviewScenario ?? (bs.sheet&&!bs.error?{sheet:bs.sheet,gc:bs.gc,prices:scenarioPrices}:null)} scenarioHistory={scenarioHistory?.data ?? []} systemMw={lite.size_mw_dc==null?null:Number(lite.size_mw_dc)} latestPrice={latest?.price??null} workingValue={lite.est_value??null} weighted={open&&value!==null?weighted:null} probability={open?probabilityOf(lite):null} storageMwh={mwh} bidDate={keyDate??null} dateLabel={dateIsDecision?"Expected decision":"Bid due"} dateText={keyDue?.text??null} dataIssue={dataIssue} submitted={bidRows.map(b=>({id:b.id,date:b.submitted_on,label:REVISION_LABEL[b.revision_type as keyof typeof REVISION_LABEL]??b.revision_type,price:b.price,margin:b.margin_pct==null?null:Number(b.margin_pct),basis:frozenCommercialBasis(snapshotByBid.get(b.id),b.price),equipment:b.equipment_basis}))} attention={attention} coverage={{priced:estimate?.priced??null,scope:estimate?.scope??null,documents:recordResult.error?null:docs.length,verified:recordResult.error?null:docs.filter(r=>r.status==="verified").length,takeoff:takeoff.error?null:takeoffCount,quotes:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.length,confirmed:!canRunRfp||quoteResult?.error||roundResult?.error?null:currentQuotes.filter(q=>q.lines_confirmed_at).length,risks:recordResult.error?null:activeRecords("risk").length,rfis:recordResult.error?null:activeRecords("rfi").length,tasks:taskResult.error?null:openTasks.length}} />
         {dataIssue&&<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-700 dark:text-amber-300">Some source records could not be loaded. Unavailable values are not evidence of readiness; open the relevant section to investigate.</div>}
         {open&&<section className="overflow-hidden rounded-xl border bg-card">

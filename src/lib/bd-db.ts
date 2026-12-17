@@ -251,6 +251,10 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      service_engagements: Table<import("@/lib/service-engagements").ServiceEngagement,
+        "engagement_type"|"operating_company"|"service_codes">;
+      service_engagement_milestones: Table<import("@/lib/service-engagements").ServiceMilestone,
+        "engagement_id"|"milestone_key"|"service_code"|"label"|"sequence">;
       bd_proposal_template_versions: Table<import("@/lib/bd-template-versions").ProposalTemplateVersion,
         "template_name"|"revision"|"file_sha256"|"source_url"|"review_note">;
       bd_handoff_procurement_drafts: Table<{

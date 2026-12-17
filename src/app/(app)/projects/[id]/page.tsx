@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { bdClient } from "@/lib/bd-db";
 import { redirect } from "next/navigation";
 
 import {
@@ -38,11 +40,22 @@ export default async function ProjectDashboardPage({ params }: { params: Params 
   await syncScheduleDates(supabase, params.id);
   await ensureWeeklySnapshot(supabase, params.id);
 
+  const bd = bdClient(supabase);
+  const [engagement, origin] = effective === "full" ? await Promise.all([
+    bd.from("service_engagements").select("id").eq("project_id", params.id).maybeSingle(),
+    bd.from("bd_opportunities").select("id").eq("project_id", params.id).limit(1).maybeSingle(),
+  ]) : [null, null];
+  const inherited = !engagement?.data && origin?.data
+    ? await bd.from("service_engagements").select("id").eq("opportunity_id", origin.data.id).maybeSingle()
+    : null;
+  const engagementId = engagement?.data?.id ?? inherited?.data?.id;
   const data = await loadDashboard(supabase, params.id, effective, { showFinancials, showCosts });
 
   return (
     <div className="space-y-6">
       <DashboardHeadline data={data} />
+      {engagementId && <Link className="inline-block text-sm font-medium text-primary underline"
+        href={"/bd/engagements/" + engagementId}>Open delivery engagement</Link>}
 
       <div className="grid items-start gap-6 lg:grid-cols-5">
         <div className="lg:col-span-2">

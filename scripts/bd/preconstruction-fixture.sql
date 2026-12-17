@@ -1,6 +1,7 @@
 -- Isolated integration test fixture. Never use for a live database.
 create role anon; create role authenticated;
 create schema auth;
+grant usage on schema auth to authenticated;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.actor',true),'')::uuid$$;
 create function public.current_user_role() returns text language sql stable as $$select current_setting('test.role',true)$$;
 create table public.profiles(id uuid primary key);

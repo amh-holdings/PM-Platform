@@ -15,6 +15,7 @@ const TABS = [
     label: "Opportunities",
     match: (p: string) => p.startsWith("/bd/pipeline") || p.startsWith("/bd/opportunities") || p.startsWith("/bd/portfolios"),
   },
+  { href: "/bd/engagements", label: "Engagements", match: (p: string) => p.startsWith("/bd/engagements"), restricted: true },
   { href: "/bd/clients", label: "Clients", match: (p: string) => p.startsWith("/bd/clients") },
   { href: "/rfp", label: "RFPs & RFQs", match: (p: string) => p.startsWith("/rfp"), restricted: true },
   { href: "/bd/quotes", label: "Bids & Quotes", match: (p: string) => p.startsWith("/bd/quotes"), restricted: true },

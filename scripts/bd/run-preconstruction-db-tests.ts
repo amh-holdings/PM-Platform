@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-3])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-4])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -253,6 +253,39 @@ async function main(){
   assert.deepEqual((await q<{extended_price:string}>("select extended_price from procurement_order_lines order by line_no"))
     .map(line=>Number(line.extended_price)),[33.73,66.27]);
   console.log("Procurement handoff draft scope, cent reconciliation, permissions and retry checked.");
+  const engagementKinds=[
+    ["epc",["commercial","sourcing","construction","engineering","permitting","reporting"]],
+    ["preconstruction",["commercial","sourcing","feasibility","engineering","permitting","reporting"]],
+    ["engineering_permitting",["commercial","engineering","permitting"]],
+    ["rfp_estimating",["commercial","sourcing"]],
+    ["owner_representation",["commercial","oversight","reporting"]],
+    ["engineering_support",["commercial","production"]],
+  ] as const;
+  for(const [index,[kind,services]] of Array.from(engagementKinds.entries())){
+    const parent=id(100+index);
+    await q("insert into bd_opportunities(id,company_id,name) values($1,$2,$3)",[parent,company,"TEST "+kind]);
+    await q("set role authenticated");
+    await role("bd");
+    const add=(codes:readonly string[])=>q<{id:string}>(`insert into service_engagements(
+      opportunity_id,engagement_type,operating_company,service_codes) values($1,$2,$3,$4::text[]) returning id`,
+      [parent,kind,index===0?"AHC":"AMH",codes]);
+    await assert.rejects(()=>add(services),/row-level security/);
+    await role("phil");
+    await assert.rejects(()=>add(["commercial","not_a_service"]),/available services/);
+    const [{id:engagementId}]=await add(services);
+    assert.equal((await q("select * from service_engagement_milestones where engagement_id=$1",[engagementId])).length,services.length);
+    await assert.rejects(()=>q("update service_engagement_milestones set status='verified' where engagement_id=$1 and milestone_key='scope'",[engagementId]),/check constraint/);
+    await q(`update service_engagement_milestones set status='verified',assigned_to='TEST Lead',
+      evidence_url='https://example.invalid/contract' where engagement_id=$1 and milestone_key='scope'`,[engagementId]);
+    await assert.rejects(()=>q("update service_engagement_milestones set status='planned' where engagement_id=$1 and milestone_key='scope'",[engagementId]),/Preserve the verified/);
+    await role("bd");
+    assert.equal((await q("select * from service_engagements where id=$1",[engagementId])).length,0);
+    assert.equal((await q("select * from service_engagement_milestones where engagement_id=$1",[engagementId])).length,0);
+    await q("reset role");
+    await role("phil");
+  }
+  assert.equal((await q("select * from service_engagements where project_id=$1",[project])).length,0,"legacy EPC stays unchanged");
+  console.log("All six engagement types, milestone requirements and existing authorization checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }
