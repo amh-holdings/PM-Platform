@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
+import {permitRegisterSchedule,type ServicePermit,type PermitDependency} from "../../src/lib/service-permits";
 import {PGlite} from "@electric-sql/pglite";
 async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-6])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-7])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -389,6 +390,57 @@ async function main(){
   assert.equal((await q("select * from engineering_deliverable_revisions")).length,0);
   await q("reset role");await role("phil");
   console.log("Feasibility source, EOR criteria and 60 percent, independent field and QA, and revision issue gates checked.");
+  const createPermit=(identifier:string,engagement=eng)=>q<ServicePermit>(`insert into service_permits(
+    engagement_id,identifier,title,jurisdiction,research_url,verified_on,requirements,submission_owner,
+    start_on,target_on,review_days,turnaround_days,owner_extra_cycles)
+    values($1,$2,'TEST permit','TEST AHJ','https://example.invalid/research','2020-01-01','TEST requirements',
+      'TEST lead','2020-01-01','2020-02-01',10,2,1) returning *`,[engagement,identifier]);
+  await assert.rejects(()=>createPermit("Wrong scope",fixedEngagement),/no permitting scope/);
+  const [permit]=await createPermit("01"), [dependent]=await createPermit("02");
+  const link=async (child:string,parent:string)=>
+    q<PermitDependency>("insert into service_permit_dependencies(permit_id,predecessor_id) values($1,$2) returning *",[child,parent]);
+  const dependencies=await link(dependent.id,permit.id);
+  await assert.rejects(()=>link(permit.id,dependent.id),/cycle/);
+  const iso=(value:unknown)=>value instanceof Date?value.toISOString().slice(0,10):String(value);
+  const networkPermits=[permit,dependent].map(row=>({...row,start_on:iso(row.start_on),target_on:iso(row.target_on)}));
+  const schedule=permitRegisterSchedule(networkPermits,dependencies);
+  assert.equal(schedule[1].pricingFinish,"2020-01-21");
+  assert.equal(schedule[1].ownerFinish,"2020-02-14");
+  assert.equal(schedule[1].floatDays,-13);
+  const permitStatus=(status:string,reference:string,application:string|null=null)=>q(
+    "select transition_service_permit($1,$2,'2020-01-05',$3,'Synthetic lifecycle','https://example.invalid/actual',$4)",
+    [permit.id,status,reference,application]);
+  const permitEvent=(kind:string,reference:string,related:string|null=null,feeCents:number|null=null)=>
+    q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url,related_event_id,fee_cents)
+      values($1,$2,'2020-01-04',$3,'Synthetic event','https://example.invalid/event',$4,$5) returning id`,
+      [permit.id,kind,reference,related,feeCents]);
+  await assert.rejects(()=>permitStatus("ready","Ready 1"),/portal audit/);
+  for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed"])await permitEvent(kind,kind);
+  await assert.rejects(()=>permitStatus("ready","Ready 1"),/required permit checklist/);
+  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
+    values($1,'TEST drainage plans','https://example.invalid/check','2020-01-04')`,[permit.id]);
+  await permitStatus("ready","Ready 1");
+  await assert.rejects(()=>permitStatus("submitted","Sub 1"),/application revision/);
+  const [{id:app1}]=await permitEvent("application","A1");
+  await permitStatus("submitted","Sub 1",app1);await permitStatus("agency_review","Cycle 1");
+  const [{id:comment}]=await permitEvent("comment","C1");
+  await assert.rejects(()=>permitStatus("approved","Approval 1"),/agency comments/);
+  await permitStatus("revision_required","Revisions");
+  await assert.rejects(()=>permitStatus("ready","Ready 2"),/outstanding agency comments/);
+  await permitEvent("response","R1",comment);
+  const [{id:app2}]=await permitEvent("application","A2");
+  await permitStatus("ready","Ready 2");await assert.rejects(()=>permitStatus("submitted","Sub 2",app1),/new application revision/);
+  await permitStatus("submitted","Sub 2",app2);
+  await permitEvent("fee","Receipt",null,12345);
+  await permitStatus("agency_review","Cycle 2");
+  await permitEvent("condition","Condition 1");
+  await permitStatus("approved","Approval 1");await permitStatus("closed","Archive");
+  assert.equal((await q<{status:string}>("select status from service_permits where id=$1",[permit.id]))[0].status,"closed");
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from service_permits")).length,0);
+  await assert.rejects(()=>permitStatus("approved","Restricted"),/Not authorized/);
+  await q("reset role");await role("phil");
+  console.log("Permit research to approval, evidence, application revisions, fees, conditions and float checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

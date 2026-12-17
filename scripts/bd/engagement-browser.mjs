@@ -11,6 +11,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
   ];
   let productionHref;
   let engineeringHref;
+  let permitsHref;
   for (const [kind, label, services] of examples) {
     await check("Configured engagement uses only relevant services: " + label, async () => {
       const title = "TEST - " + label;
@@ -30,10 +31,13 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       assert.deepEqual(displayed, ["Contracted scope", ...services]);
       assert.equal(await page.getByRole("progressbar", { name: "Verified milestones" }).getAttribute("max"), String(services.length + 1));
 
+      if(kind==="engineering_permitting"){
+        permitsHref=await page.getByRole("link",{name:"Open permit register"}).getAttribute("href",{timeout:1000}).catch(()=>null);
+      }
       if (kind === "engineering_support") {
         await page.locator("summary").filter({ hasText: "Verify scope and delivery authority" }).click();
         const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Save milestone" }) });
-        await form.getByLabel("Status", { exact: true }).selectOption("verified");
+        await form.locator('select[name="status"]').selectOption("verified");
         await form.getByRole("button", { name: "Save milestone" }).click();
         await form.getByRole("alert").getByText(/cite the source/).waitFor();
         await form.getByLabel("Responsible party").fill("TEST - Reviewer");
@@ -136,6 +140,32 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await issue.getByRole("button",{name:"Record actual issuance"}).click();
       await rev.locator("summary").filter({hasText:/issued/}).waitFor();
       await page.screenshot({ path:"horizon-browser-artifacts/engineering-issue.png" });
+    });
+  }
+
+  if(permitsHref) {
+    await check("Permit register projects time and blocks readiness without protocol", async ()=>{
+      await page.goto(new URL(permitsHref,app).href);
+      const register=page.locator("form").filter({has:page.getByRole("button",{name:"Save researched permit"})});
+      for(const [label,value] of Object.entries({
+        "Permit identifier":"TEST-PL1","Permit name":"TEST Land disturbance","Jurisdiction":"TEST County",
+        "Verified jurisdiction source URL":"https://example.invalid/ahj","Research verification date":"2020-01-01",
+        "Submission owner":"TEST Permit Lead","Planning start date":"2020-02-01","Required owner date":"2020-02-15",
+        "Pricing review days":"10","Revision turnaround days":"2","Additional owner review cycles":"1","Requirements":"TEST drainage plans",
+      })) await register.getByLabel(label,{exact:true}).fill(value);
+      await register.getByRole("button",{name:"Save researched permit"}).click();
+      await page.getByText(/Protocol evidence outstanding/).waitFor();
+      await page.getByText(/Float -8 days/).waitFor();
+      await page.locator("summary").filter({hasText:/^Record permit status evidence$/}).click();
+      const status=page.locator("form").filter({has:page.getByRole("button",{name:"Save lifecycle status"})});
+      await status.getByLabel("Actual date").fill("2020-01-04");
+      await status.getByLabel("Source evidence URL").fill("https://example.invalid/test-status");
+      await status.getByLabel("Status reference").fill("Ready 1");
+      await status.getByLabel("Status evidence note").fill("TEST readiness should be blocked.");
+      await status.getByLabel("I reviewed the actual lifecycle evidence.").check();
+      await status.getByRole("button",{name:"Save lifecycle status"}).click();
+      await status.getByRole("alert").getByText(/portal audit/).waitFor();
+      await page.screenshot({path:"horizon-browser-artifacts/permit-readiness.png"});
     });
   }
 
