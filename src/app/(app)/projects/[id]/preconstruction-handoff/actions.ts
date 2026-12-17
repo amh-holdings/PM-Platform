@@ -15,3 +15,16 @@ export async function applyHandoff(projectId:string,kind:"budget"|"milestones",_
  for(const p of [`/projects/${projectId}`,`/projects/${projectId}/costs`,`/projects/${projectId}/schedule`,`/projects/${projectId}/preconstruction-handoff`])revalidatePath(p);
  return {saved:Date.now()};
 }
+
+export async function createHandoffProcurementDraft(projectId:string,bidderId:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ if(form.get("confirm")!=="on")return {error:"Confirm the reviewed vendor quote and scope."};
+ const source=String(form.get("quote_source")??"").trim(),note=String(form.get("review_note")??"").trim();
+ const {error}=await bdClient(createClient()).rpc("create_bd_procurement_handoff_draft",{
+  p_project:projectId,p_bidder:bidderId,p_source:source,p_note:note,
+ });
+ if(error)return {error:error.message};
+ revalidatePath(`/projects/${projectId}/preconstruction-handoff`);
+ revalidatePath(`/projects/${projectId}/procurement`);
+ return {saved:Date.now()};
+}

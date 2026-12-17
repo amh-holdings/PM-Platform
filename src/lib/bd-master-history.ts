@@ -71,3 +71,21 @@ export function analyzeMaster(s:MasterSheets,catalog:readonly string[],today:str
  const report:MasterReport={rowCount:bid.length,eligibleCount:eligible,referenceOnlyCount:excluded,projectCount:projects.length,stateCount:new Set(bid.map(r=>str(r.get("State")))).size,summaryCount:summaries.length,reconciledCount:reconciled,totalCents:cents.toString(),missingScale,missingMwac,missingWageBasis:missingWage,unmappedCodes:unmapped,issues,warnings};
  return {report,rates};
 }
+
+export function archivedBidLine(sheets: MasterSheets, row: number) {
+ if(!Number.isInteger(row)||row<2)return null;
+ const rows = sheets["Bid Lines"];
+ const raw = rows?.[row - 1];
+ if(!Array.isArray(raw)||!Array.isArray(rows[0]))return null;
+ const headers = rows[0].map(str);
+ const get = (name: string) => raw[headers.indexOf(name)];
+ const state = str(get("State")), project = str(get("Project")), code = str(get("Code"));
+ const firm = str(get("Sub / Supplier")), scope = str(get("Line Item"));
+ const bidDate = date(get("Bid Date")), amount = num(get("Price ($)")), originalEligibility = str(get("In Stats"));
+ if(!state||!project||!code||!firm||!scope||!validDate(bidDate)||!isFiniteNum(amount)||amount<0||
+    !["Yes","No"].includes(originalEligibility))return null;
+ return {
+  state, project, code, firm, scope, bidDate, amount, originalEligibility, row,
+  source: str(get("Source")), wage: str(get("Wage Basis")), mwDc: num(get("MWdc")), mwAc: num(get("MWac")),
+ };
+}

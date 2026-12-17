@@ -1,5 +1,7 @@
 // Read-only preflight and canonical validation for normalized historical observations.
 // Do not infer wage basis, scale, dates, or scope from incomplete legacy workbooks.
+import { verifiedRateBasis } from "./bd-benchmarks";
+
 export const RATE_HEADERS = ["state","line_code","scope","firm","source_project","bid_date","scale_basis","scale_quantity","amount","wage_basis","source_url","source_ref","in_stats","notes"] as const;
 const REQUIRED = RATE_HEADERS.filter(k=>k!=="in_stats"&&k!=="notes");
 export type RateImportRow = {
@@ -43,7 +45,7 @@ export function validateRateImport(matrix:unknown[][],codes:readonly string[],to
   if(!iso(bid_date)||bid_date>today)errors.push("original bid date");
   if(!["mwdc","mwac","site","lf"].includes(scale_basis)||scale_quantity===null||scale_quantity<=0||(scale_basis==="site"&&scale_quantity!==1))errors.push("scaling basis/quantity");
   if(amount===null||amount<0)errors.push("quoted amount");
-  if(!wage_basis)errors.push("wage basis");
+  if(!verifiedRateBasis(wage_basis)||!verifiedRateBasis(scope))errors.push("verified wage basis and scope");
   if(!/^https?:\/\/[^\s]+$/i.test(source_url)||!source_ref)errors.push("source URL/row");
   if(!["yes","no","true","false","1","0",""].includes(eligibility))errors.push("benchmark eligibility");
   const key=JSON.stringify([source_url,source_ref,line_code,scale_basis]);

@@ -13,6 +13,18 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
   const proposals = urls.get("Proposals");
   let draft;
   let reviewedMargin;
+  const quoteUrl = "https://example.invalid/horizon-buy-side-quote";
+  const vendorName = "TEST Horizon Civil Partner";
+  async function registerTemplate(label, name) {
+    await page.locator("summary").filter({ hasText: /^Register a reviewed template revision$/ }).click();
+    const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Save template revision" }) });
+    await form.getByLabel("Template name").fill(name);
+    await form.getByLabel("Revision", { exact: true }).fill("TEST 1");
+    await form.getByLabel("Source file URL").fill("https://example.invalid/" + label);
+    await form.getByLabel("Review basis").fill("TEST - reviewed source and fields.");
+    await form.getByRole("button", { name: "Save template revision" }).click();
+    await page.getByLabel("Reviewed template revision").selectOption({label:name+" / TEST 1"});
+  }
   await check("Start estimate in the app and approve a priced synthetic proposal", async () => {
     // Register the fictional official response before testing normal approval.
     const question = "TEST RFI HZN-001 - Confirm width of fire access road";
@@ -37,7 +49,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.ifError(milestone.error);
     const sheet = await db.from("bid_sheets").select("id").eq("opportunity_id", id).single();
     assert.ifError(sheet.error);
-    const lines = await db.from("bid_sheet_lines").select("id,section").eq("sheet_id", sheet.data.id);
+    const lines = await db.from("bid_sheet_lines").select("id,section,code").eq("sheet_id", sheet.data.id);
     assert.ifError(lines.error);
     assert(lines.data.length > 50, "Expected a populated AHC estimate template");
     const sectionBudgets = { B: 620000, C: 4120000, D: 8300000, E: 2600000, F: 2800000, G: 850000 };
@@ -52,6 +64,18 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
         assert.ifError(result.error);
       }
     }
+    const civilLine = lines.data.find(line => line.code === "C-1");
+    assert(civilLine, "The civil scope fixture requires a mobilization line");
+    const vendor = await db.from("bid_sheet_bidders").insert({
+      sheet_id: sheet.data.id, section: "C", name: vendorName, proposal_url: quoteUrl,
+    }).select("id").single();
+    assert.ifError(vendor.error);
+    const quote = await db.from("bid_sheet_bids").insert({
+      line_id: civilLine.id, bidder_id: vendor.data.id, amount: 77932.17, scope: "included",
+    });
+    assert.ifError(quote.error);
+    const carry = await db.from("bid_sheet_lines").update({ carry_bidder_id: vendor.data.id }).eq("id", civilLine.id);
+    assert.ifError(carry.error);
     assert(await check("Decider reviews and applies a pricing scenario to the working estimate", async () => {
       await page.goto(urls.get("Command center").href);
       const scenario = page.locator("details").filter({ has: page.getByRole("heading", { name: "Scenario analysis" }) });
@@ -138,6 +162,8 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await page.getByRole("button", { name: "Save reviewed mapping" }).click();
     const savedMapping = await pendingMapping;
     assert.deepEqual(JSON.parse(await readFile(await savedMapping.path(), "utf8")), mappingFile);
+    await registerTemplate("owner-workbook", "TEST Horizon Owner Workbook");
+    await page.getByLabel("I reviewed the allocations, target cells and original owner workbook.").check();
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export populated owner XLSX" }).click();
     const download = await pending;
@@ -162,6 +188,8 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
       mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       buffer: Buffer.from(input),
     });
+    await page.getByLabel("Template contains no internal pricing or stale project information.").check();
+    await registerTemplate("company-docx", "TEST Horizon Company Proposal");
     await page.getByLabel("Template contains no internal pricing or stale project information.").check();
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Populate approved proposal" }).click();
@@ -243,6 +271,21 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.equal(totalCost, cents(Number(draft.snapshot.rollup.sell) - Number(draft.snapshot.rollup.profit)));
     assert(tasks.data.some((task) => task.task_name === "TEST - Mobilization"));
     console.log("HORIZON APP HANDOFF", JSON.stringify({ contract: Number(draft.price), buySide: totalCost / 100, costCodes: costs.data.length, milestones: tasks.data.length }));
+    const quoteCard = page.locator("details").filter({ has: page.locator("summary").filter({ hasText: vendorName }) });
+    await quoteCard.locator("summary").click();
+    const purchaseDraft = quoteCard.locator("form");
+    assert.equal(await purchaseDraft.getByLabel("Verified buy-side quote URL").inputValue(), quoteUrl);
+    await purchaseDraft.getByLabel("Reviewed scope basis").fill("TEST - verified included civil mobilization.");
+    await purchaseDraft.getByLabel("I reviewed the vendor, quoted scope and quoted amounts.").check();
+    await purchaseDraft.getByRole("button", { name: "Create procurement draft" }).click();
+    const procurementLink = page.getByRole("link", { name: "Open imported procurement draft" });
+    await procurementLink.waitFor();
+    const purchaseOrder = await db.from("procurement_orders").select("status,signed_at,total_value")
+      .eq("project_id",projectId).eq("vendor_name",vendorName).single();
+    assert.ifError(purchaseOrder.error);
+    assert.equal(purchaseOrder.data.status,"draft");
+    assert.equal(purchaseOrder.data.signed_at,null);
+    assert.equal(cents(purchaseOrder.data.total_value),7793217);
     await page.screenshot({ path: "horizon-browser-artifacts/construction-handoff.png" });
   });
 }

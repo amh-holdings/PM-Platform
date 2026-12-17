@@ -134,6 +134,9 @@ export type BdReferenceRate = {
  id:string; state:string; line_code:string; scope:string; firm:string; source_project:string;
  bid_date:string; scale_basis:string; scale_quantity:number; amount:number; wage_basis:string;
  source_url:string; source_ref:string; in_stats:boolean; notes:string|null; created_at:string; created_by:string|null;
+ master_archive_id?: string | null;
+ master_bid_row?: number | null;
+ mapping_evidence?: import("@/lib/database.types").Json;
 };
 export type BdProjectHandoff = {
   project_id:string; opportunity_id:string; awarded_bid_id:string|null; proposal_draft_id:string|null;
@@ -227,6 +230,10 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
       apply_bd_handoff_budget: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
       apply_bd_handoff_milestones: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
+      create_bd_procurement_handoff_draft: {
+        Args: { p_project: string; p_bidder: string; p_source: string; p_note: string };
+        Returns: string;
+      };
       bd_scenario_basis: {
         Args: { p_opportunity: string };
         Returns: import("@/lib/database.types").Json;
@@ -244,6 +251,12 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      bd_proposal_template_versions: Table<import("@/lib/bd-template-versions").ProposalTemplateVersion,
+        "template_name"|"revision"|"file_sha256"|"source_url"|"review_note">;
+      bd_handoff_procurement_drafts: Table<{
+        project_id: string; bidder_id: string; order_id: string; source_url: string;
+        review_note: string; reviewed_by: string; reviewed_at: string;
+      }, "project_id"|"bidder_id"|"order_id">;
       bd_scenario_applications: Table<import("@/lib/bd-scenarios").ScenarioApplication, "opportunity_id">;
       bd_permit_plan_revisions:Table<BdPermitPlanRevision,"opportunity_id"|"jurisdiction"|"jurisdiction_source"|"reviewed_on"|"start_date"|"activities"|"protocol"|"review_note">;
       bd_alert_rule_revisions:Table<BdAlertRuleRevision,"review_note">;

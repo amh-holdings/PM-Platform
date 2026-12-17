@@ -137,6 +137,37 @@ try {
     await form.getByRole("button", { name: "Create frozen draft" }).click();
     await form.getByRole("alert").getByText(/Start the bid sheet first|estimate is incomplete|Resolve missing prices/).waitFor();
   });
+  await check("Save a reviewed permit schedule while incomplete protocol blocks readiness", async () => {
+    await page.goto(urls.get("Schedule").href);
+    const plan = page.locator("section").filter({ has: page.getByRole("heading", { name: "Reviewed permit dependency plan" }) });
+    const eastDay = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+    await plan.getByLabel("Jurisdiction", { exact: true }).fill("TEST - Kent County");
+    await plan.getByLabel("Jurisdiction source URL").fill("https://example.invalid/jurisdiction");
+    await plan.getByLabel("Research reviewed on").fill(eastDay);
+    await plan.getByLabel("Planning start").fill("2027-02-01");
+    await plan.getByLabel("Required owner date").fill("2027-03-01");
+    await plan.getByLabel("Activity title").fill("TEST - County application review");
+    await plan.getByLabel("Responsible party").fill("TEST - Permit lead");
+    await plan.getByLabel("Requirements / submission contents").fill("TEST - site plans and drainage report");
+    await plan.getByLabel("Source URL", { exact: true }).fill("https://example.invalid/review");
+    await plan.getByLabel("Verified on").fill(eastDay);
+    await plan.getByLabel("Duration basis").selectOption("published");
+    await plan.getByLabel("Preparation days").fill("3");
+    await plan.getByLabel("Review days per cycle").fill("7");
+    await plan.getByLabel("Revision days between cycles").fill("2");
+    await plan.getByLabel("Additional owner-case cycles").fill("1");
+    await plan.getByText("10 days / 2027-02-11").waitFor();
+    await plan.getByText("19 days / 2027-02-20").waitFor();
+    await plan.getByText(/Protocol incomplete.*Not ready for submission/).waitFor();
+    await plan.getByLabel("Review note").fill("TEST - retained published timelines with protocol incomplete.");
+    await plan.getByLabel("Confirm reviewed planning basis").check();
+    await plan.getByRole("button", { name: "Save reviewed permit plan" }).click();
+    await plan.getByText("Reviewed permit plan saved.").waitFor();
+    const record = await db.from("bd_permit_plan_revisions").select("review_note")
+      .eq("opportunity_id", urls.get("Command center").pathname.split("/").pop()).single();
+    assert.ifError(record.error);
+    assert.match(record.data.review_note, /protocol incomplete/);
+  });
   let consecutiveWorkspaceFailures = 0;
   workspaceLoop: for (const [label, width, height] of [
     ["desktop", 1440, 1000], ["laptop", 1280, 800], ["tablet", 768, 1024], ["mobile", 390, 844],
@@ -167,6 +198,17 @@ try {
       }
     }
   }
+  for (const [label, width, height] of [["desktop", 1440, 1000], ["mobile", 390, 844]]) {
+    await check(label + " dark-mode estimating screen", async () => {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.setViewportSize({ width, height });
+      await page.goto(urls.get("Estimating").href);
+      await page.evaluate(() => document.documentElement.classList.add("dark"));
+      await page.getByRole("heading", { name: "Estimating", exact: true }).first().waitFor();
+      await page.screenshot({ path: `horizon-browser-artifacts/${label}-dark-estimating.png` });
+    });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await exerciseCommercialBrowser({ page, db, urls, opportunity, check });
 } catch (error) {

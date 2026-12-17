@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|20)_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-3])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -78,6 +78,29 @@ async function main(){
   assert.equal((await q("select * from bd_master_history_imports")).length,1);
   assert.equal((await q("select * from bd_reference_rates")).length,0,"archiving does not create verified carry candidates");
   console.log("Master workbook archival integration checks passed.");
+  const archiveId = id(80);
+  const archivedSheets = {
+    "By State": [], Projects: [], "Read Me": [],
+    "Bid Lines": [["State","Project","Code","Line Item","Sub / Supplier","Bid Date","Price ($)","In Stats"],
+      ["DE","TEST site","Legacy","Civil","TEST vendor","2020-01-02",100.25,"No"]],
+  };
+  await q(`insert into bd_master_history_imports(id,filename,sha256,source_sheets,report)
+    values($1,'TEST.xlsx',$2,$3::jsonb,'{}')`,[archiveId,"c".repeat(64),JSON.stringify(archivedSheets)]);
+  const mapArchive = (amount: number, wage: string, included: boolean) => q(
+    `insert into bd_reference_rates(state,line_code,scope,firm,source_project,bid_date,scale_basis,scale_quantity,amount,
+      wage_basis,source_url,source_ref,in_stats,master_archive_id,master_bid_row,mapping_evidence)
+      values('DE','C-1','Civil','TEST vendor','TEST site','2020-01-02','site',1,$1,$2,
+      'https://example.invalid/bid','Bid Lines row 2',$3,$4,2,
+      '{"wage":"https://example.invalid/w","scope":"https://example.invalid/s","scale":"https://example.invalid/q"}')`,
+    [amount,wage,included,archiveId],
+  );
+  await assert.rejects(()=>mapArchive(100,"Open shop",false),/archived bidder/);
+  await assert.rejects(()=>mapArchive(100.25,"Unknown",false),/must be verified/);
+  await assert.rejects(()=>mapArchive(100.25,"Open shop",true),/excluded/);
+  await mapArchive(100.25,"Open shop",false);
+  await assert.rejects(()=>mapArchive(100.25,"Open shop",false),/duplicate|unique/i);
+  await assert.rejects(()=>q("update bd_reference_rates set in_stats=true where master_archive_id=$1",[archiveId]),/excluded/);
+  console.log("Verified archived rate mapping, immutable source and benchmark exclusions checked.");
   const assembly=id(20),item=id(21);
   await q("insert into bd_quantity_assemblies(id,name,revision,kind,estimate_code,width_ft,depth_in,waste_pct,specification_url,notes) values($1,'Test road',1,'linear_volume','C-7',12,6,10,'https://example.invalid/spec','Test only')",[assembly]);
   await q("insert into takeoff_items(id,opportunity_id,label,quantity,unit) values($1,$2,'Road length',270,'LF')",[item,opp]);
@@ -150,7 +173,44 @@ async function main(){
   await q("reset role");
   await assert.rejects(() => q("delete from bd_scenario_applications"),/immutable/);
   console.log("Reviewed scenario source, stale-price, authorization, atomic application and retry checked.");
-  const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
+  const carriedVendor=id(90),historicalVendor=id(91);
+  const templateHash="d".repeat(64);
+  const template=(owner:string|null,revision:string,hash:string,ownerHash=hash)=>q(
+    `insert into bd_proposal_template_versions(owner_id,template_name,revision,file_sha256,source_url,review_note,owner_mapping)
+     values($1,'TEST template',$2,$3,'https://example.invalid/file','Synthetic review',$4::jsonb)`,
+    [owner,revision,hash,owner?JSON.stringify({version:1,workbookSha256:ownerHash,mapping:{}}):null],
+  );
+  await q("set role authenticated");
+  await role("bd");await assert.rejects(()=>template(null,"r1",templateHash),/row-level security/);
+  await role("phil");
+  await template(null,"r1",templateHash);
+  await template(null,"r2",templateHash);
+  await assert.rejects(()=>template(null,"R1",templateHash),/duplicate|unique/i);
+  await assert.rejects(()=>template(company,"r1",templateHash,"e".repeat(64)),/check constraint/);
+  await template(company,"r1",templateHash);
+  await template(otherCompany,"r1",templateHash);
+  await q("reset role");
+  await assert.rejects(()=>q("update bd_proposal_template_versions set revision='rewritten'"),/immutable/);
+  console.log("Proposal template revision identity, workbook pairing, permissions and immutability checked.");
+  const snapshot={
+    rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0},
+    bidders:[
+      {id:carriedVendor,name:"TEST trade partner",section:"C",carried:true},
+      {id:historicalVendor,name:"Past Bids - TEST",section:"C",carried:false},
+    ],
+    lines:[
+      {id:id(92),section:"C",code:"C-1",name:"Mobilize",install:"sub"},
+      {id:id(93),section:"C",code:"C-2",name:"Survey",install:"sub",carry_bidder_id:carriedVendor},
+      {id:id(94),section:"C",code:"C-3",name:"Excluded item",install:"sub"},
+      {id:id(95),section:"C",code:"C-4",name:"Historical item",install:"sub",carry_bidder_id:historicalVendor},
+    ],
+    bids:[
+      {line_id:id(92),bidder_id:carriedVendor,scope:"included",amount:33.73},
+      {line_id:id(93),bidder_id:carriedVendor,scope:"included",amount:66.27},
+      {line_id:id(94),bidder_id:carriedVendor,scope:"excluded",amount:80,plug:12},
+      {line_id:id(95),bidder_id:historicalVendor,scope:"included",amount:50},
+    ],
+  };
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");
   await q("select transition_bd_proposal($1,'review')",[draft]);
@@ -171,6 +231,28 @@ async function main(){
   assert.equal((await q("select * from cost_codes")).length,1);
   await q("select apply_bd_handoff_milestones($1,$2::jsonb)",[project,JSON.stringify({[milestone]:"1"})]);
   assert.equal((await q("select * from schedule_tasks")).length,1);
+  const draftPo=(site=project,vendor=carriedVendor,source="https://example.invalid/vendor-quote")=>
+    q<{ id: string }>("select create_bd_procurement_handoff_draft($1,$2,$3,'Synthetic scope review') as id",[site,vendor,source]);
+  await q("set role authenticated");
+  await role("bd");
+  await assert.rejects(()=>draftPo(),/commercial reviewer/);
+  await role("phil");
+  await assert.rejects(()=>draftPo(id(99)),/awarded proposal/);
+  await assert.rejects(()=>draftPo(project,historicalVendor),/No explicitly carried/);
+  await assert.rejects(()=>draftPo(project,carriedVendor,""),/quote URL/);
+  const [{id:poId}]=await draftPo();
+  assert.equal((await draftPo())[0].id,poId);
+  assert.equal((await q("select * from bd_handoff_procurement_drafts")).length,1);
+  await q("reset role");
+  const po=await q<{status:string;signed_at:string|null;total_value:string}>(
+    "select status,signed_at,total_value from procurement_orders where id=$1",[poId],
+  );
+  assert.equal(po[0].status,"draft");
+  assert.equal(po[0].signed_at,null);
+  assert.equal(Number(po[0].total_value),100);
+  assert.deepEqual((await q<{extended_price:string}>("select extended_price from procurement_order_lines order by line_no"))
+    .map(line=>Number(line.extended_price)),[33.73,66.27]);
+  console.log("Procurement handoff draft scope, cent reconciliation, permissions and retry checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

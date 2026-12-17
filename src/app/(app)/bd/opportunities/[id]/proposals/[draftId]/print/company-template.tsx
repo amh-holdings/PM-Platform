@@ -1,13 +1,10 @@
 "use client";
 import {useState} from "react";
+import {TemplateVersions} from "../../template-versions";
+import {templateFileFingerprint,type ProposalTemplateVersion} from "@/lib/bd-template-versions";
 import {unzipSync,zipSync,strFromU8,strToU8} from "fflate";
-export function CompanyTemplate({fields,approved}:{fields:Record<string,string>;approved:boolean}){
- const [file,setFile]=useState<File|null>(null),[message,setMessage]=useState(""),[confirmed,setConfirmed]=useState(false);
- async function generate(){
-  if(!file||!approved||!confirmed)return;
-  try{
-   if(!/\.docx$/i.test(file.name)||file.size>20*1024*1024)throw Error("Choose a DOCX template under 20 MB.");
-   const files=unzipSync(new Uint8Array(await file.arrayBuffer()));
+function fillDocument(buffer:ArrayBuffer,fields:Record<string,string>){
+   const files=unzipSync(new Uint8Array(buffer));
    if(Object.keys(files).some(k=>/vbaProject|embeddings\//i.test(k)))throw Error("Use a plain DOCX without embedded objects or macros.");
    let count=0;const used=new Set<string>();
    for(const key of Object.keys(files).filter(k=>/^word\/(document|header\d+|footer\d+)\.xml$/.test(k))){
@@ -29,8 +26,66 @@ export function CompanyTemplate({fields,approved}:{fields:Record<string,string>;
     files[key]=strToU8(new XMLSerializer().serializeToString(doc));
    }
    if(!count||!used.has("PRICE")||!used.has("PROJECT"))throw Error("Template must include {{PROJECT}} and {{PRICE}}.");
-   const url=URL.createObjectURL(new Blob([new Uint8Array(zipSync(files))],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}));const a=document.createElement("a");a.href=url;a.download=file.name.replace(/\.docx$/i,"")+"-populated.docx";a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);setMessage(count+" fields filled. Review the generated document before issuing.");
-  }catch(e){setMessage(e instanceof Error?e.message:"Template export failed.");}
+   return {count,bytes:zipSync(files)};
+}
+
+export function CompanyTemplate({fields,approved,reviewer,versions,opportunityId,draftId}:{
+ fields:Record<string,string>;approved:boolean;reviewer:boolean;versions:ProposalTemplateVersion[];
+ opportunityId:string;draftId:string;
+}){
+ const [file,setFile]=useState<{name:string;buffer:ArrayBuffer;fingerprint:string}|null>(null);
+ const [selected,setSelected]=useState<ProposalTemplateVersion|null>(null);
+ const [message,setMessage]=useState("");
+ const [confirmed,setConfirmed]=useState(false);
+ const [loading,setLoading]=useState(false);
+ const correctRevision=!!file&&(!selected||file.fingerprint===selected.file_sha256);
+ function prepare(){
+  if(!file||!correctRevision||!confirmed)throw Error("Review the selected DOCX before proceeding.");
+  return fillDocument(file.buffer,fields);
  }
- return <details className="rounded-xl border bg-card p-4 print:hidden"><summary className="cursor-pointer font-semibold">Use existing company proposal template</summary><div className="mt-3 space-y-3"><p className="text-sm text-muted-foreground">Prepare a copy of your existing DOCX once with the fields below. The platform fills these fields from the approved snapshot and retains other template content and formatting. Review pagination and all unchanged text before sending.</p><div className="flex flex-wrap gap-1.5">{Object.keys(fields).map(k=><code key={k} className="rounded bg-muted px-2 py-1 text-xs">{"{{"+k+"}}"}</code>)}</div><input type="file" accept=".docx" onChange={e=>{setFile(e.target.files?.[0]??null);setConfirmed(false)}}/><label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Template contains no internal pricing or stale project information.</label><button disabled={!file||!approved||!confirmed} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" onClick={()=>void generate()}>Populate approved proposal</button>{message&&<p role="status" className="text-sm">{message}</p>}{!approved&&<p className="text-xs text-muted-foreground">Export requires an approved revision.</p>}</div></details>
+ async function load(input:File){
+  setLoading(true);setFile(null);setConfirmed(false);setMessage("");
+  try{
+   if(!/\.docx$/i.test(input.name)||input.size>20*1024*1024)throw Error("Choose a DOCX template under 20 MB.");
+   const buffer=await input.arrayBuffer();
+   setFile({name:input.name,buffer,fingerprint:await templateFileFingerprint(buffer)});
+  }catch(error){setMessage(error instanceof Error?error.message:"Unable to read template.");}
+  finally{setLoading(false);}
+ }
+ function generate(){
+  if(!file||!approved)return;
+  try{
+   const {count,bytes}=prepare();
+   const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}));
+   const link=document.createElement("a");
+   link.href=url;link.download=file.name.replace(/\.docx$/i,"")+"-populated.docx";link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),5000);
+   setMessage(count+" fields filled. Review the generated document before issuing.");
+  }catch(error){setMessage(error instanceof Error?error.message:"Template export failed.");}
+ }
+ return <details className="rounded-xl border bg-card p-4 print:hidden">
+  <summary className="cursor-pointer font-semibold">Use existing company proposal template</summary>
+  <div className="mt-3 space-y-3">
+   <p className="text-sm text-muted-foreground">Add these fields to a copy of your DOCX template. The export fills them from the approved proposal snapshot.</p>
+   <div className="flex flex-wrap gap-1.5">{Object.keys(fields).map(k=><code key={k} className="rounded bg-muted px-2 py-1 text-xs">{"{{"+k+"}}"}</code>)}</div>
+   <label className="block text-sm">Original company DOCX
+    <input className="mt-1 block" type="file" accept=".docx" disabled={loading}
+     onChange={event=>{const input=event.target.files?.[0];if(input)void load(input);}}/>
+   </label>
+   <label className="flex gap-2 text-sm">
+    <input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>
+    Template contains no internal pricing or stale project information.
+   </label>
+   <button disabled={!correctRevision||!approved||!confirmed} className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" onClick={generate}>
+    Populate approved proposal
+   </button>
+   {message&&<p role="status" className="text-sm">{message}</p>}
+   {!approved&&<p className="text-xs text-muted-foreground">Export requires an approved revision.</p>}
+   {reviewer&&<TemplateVersions opportunityId={opportunityId} draftId={draftId} kind="company" versions={versions}
+    selected={selected} selectVersion={version=>{setSelected(version);setConfirmed(false);}}
+    fingerprint={file?.fingerprint??null} verified={correctRevision&&confirmed}
+    prepare={()=>{prepare();return null;}}
+   />}
+  </div>
+ </details>;
 }

@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { TemplateVersions } from "../../template-versions";
+import { templateFileFingerprint, type ProposalTemplateVersion } from "@/lib/bd-template-versions";
 import { ownerLineAllocations, readOwnerMapping, type OwnerFormMapping, type OwnerTarget } from "@/lib/bd-owner-form-mapping";
 import type {SellLine} from "@/lib/owner-sell-allocation";
 import {unzipSync,zipSync,strFromU8,strToU8} from "fflate";
@@ -51,7 +53,13 @@ function populateWorkbook(workbook: Workbook, groups: Map<string, Map<string, nu
   return zipSync(files);
 }
 
-export function OwnerFormMapper({ lines, total, approved }: { lines: SellLine[]; total: number; approved: boolean }) {
+export function OwnerFormMapper({
+  lines, total, approved, reviewer, versions, opportunityId, draftId,
+}: {
+  lines: SellLine[]; total: number; approved: boolean; reviewer: boolean;
+  versions: ProposalTemplateVersion[]; opportunityId: string; draftId: string;
+}) {
+  const [selected, setSelected] = useState<ProposalTemplateVersion | null>(null);
   const [workbook, setWorkbook] = useState<Workbook | null>(null);
   const [mapping, setMapping] = useState<OwnerFormMapping>({});
   const [confirmed, setConfirmed] = useState(false);
@@ -81,6 +89,7 @@ export function OwnerFormMapper({ lines, total, approved }: { lines: SellLine[];
   }
 
   function changeTargets(code: string, targets: OwnerTarget[]) {
+    setSelected(null);
     setMapping(previous => ({ ...previous, [code]: targets }));
     setConfirmed(false);
     setError("");
@@ -97,9 +106,11 @@ export function OwnerFormMapper({ lines, total, approved }: { lines: SellLine[];
         throw new Error("Choose a plain XLSX under 20 MB.");
       }
       const buffer = await file.arrayBuffer();
-      const hash = await crypto.subtle.digest("SHA-256", buffer);
-      const fingerprint = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+      const fingerprint = await templateFileFingerprint(buffer);
       setWorkbook(readWorkbook(new Uint8Array(buffer), file.name, fingerprint));
+      if (selected?.file_sha256 === fingerprint) {
+        setMapping(readOwnerMapping(selected.owner_mapping, fingerprint, lines.map(line => line.code)));
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to read workbook.");
     } finally {
@@ -116,6 +127,7 @@ export function OwnerFormMapper({ lines, total, approved }: { lines: SellLine[];
       if (file.size > 512 * 1024) throw new Error("Choose a mapping file under 512 KB.");
       const raw: unknown = JSON.parse(await file.text());
       setMapping(readOwnerMapping(raw, workbook.sha256, lines.map(line => line.code)));
+      setSelected(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to read mapping.");
     } finally {
@@ -123,13 +135,31 @@ export function OwnerFormMapper({ lines, total, approved }: { lines: SellLine[];
     }
   }
 
-  const reconciled = !loadingMapping && !!workbook && !problems.size && mapped === total;
+  const reconciled = !loadingMapping && !!workbook && !problems.size && mapped === total &&
+    (!selected || selected.file_sha256 === workbook.sha256);
+
+  function chooseVersion(version: ProposalTemplateVersion | null) {
+    setSelected(version);
+    setConfirmed(false);
+    setError("");
+    setMapping({});
+    if (!version || !workbook || version.file_sha256 !== workbook.sha256) return;
+    try {
+      setMapping(readOwnerMapping(version.owner_mapping, workbook.sha256, lines.map(line => line.code)));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Unable to read the reviewed mapping.");
+    }
+  }
+  function prepareMapping() {
+    if (!workbook || !reconciled || !confirmed) throw new Error("Review and reconcile the workbook mapping first.");
+    populateWorkbook(workbook, groups);
+    return { version: 1, workbookSha256: workbook.sha256, mapping };
+  }
 
   function saveMapping() {
     if (!workbook || !reconciled || !confirmed) return;
     try {
-      populateWorkbook(workbook, groups);
-      const file = { version: 1, workbookSha256: workbook.sha256, mapping };
+      const file = prepareMapping();
       download(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }), "owner-mapping-v1.json");
       setError("");
     } catch (reason) {
@@ -248,6 +278,11 @@ export function OwnerFormMapper({ lines, total, approved }: { lines: SellLine[];
           </div>
         </>
       )}
+      {reviewer && <TemplateVersions
+        opportunityId={opportunityId} draftId={draftId} kind="owner" versions={versions}
+        selected={selected} selectVersion={chooseVersion} fingerprint={workbook?.sha256 ?? null}
+        verified={reconciled && confirmed} prepare={prepareMapping}
+      />}
       {!approved && <p className="text-xs text-muted-foreground">Workbook export requires an approved or submitted proposal.</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
