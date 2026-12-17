@@ -13,7 +13,8 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check }
     await check("Configured engagement uses only relevant services: " + label, async () => {
       const title = "TEST - " + label;
       const { data: parent, error } = await db.from("bd_opportunities")
-        .insert({ name: title, company_id: client.id, stage: "lead" }).select("id").single();
+        .insert({ name: title, company_id: client.id, stage: "lead",
+          next_follow_up_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10) }).select("id").single();
       assert.ifError(error);
       const base = new URL("/bd/engagements", app);
       base.searchParams.set("parent", "opportunity/" + parent.id);
