@@ -234,6 +234,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         Args: { p_project: string; p_bidder: string; p_source: string; p_note: string };
         Returns: string;
       };
+      portfolio_delivery_snapshot: {Args:{p_portfolio:string;p_company:string};Returns:import("@/lib/database.types").Json};
       transition_service_permit: {
         Args: {p_permit:string;p_status:string;p_on:string;p_ref:string;p_note:string;p_source:string;p_application:string|null};Returns:string;
       };
@@ -261,6 +262,8 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      portfolio_contractor_reviews: Table<import("@/lib/portfolio-delivery").PortfolioContractorReview,
+        "portfolio_id"|"opportunity_id"|"contractor"|"scope"|"decision"|"decision_basis"|"source_url"|"reviewed_on">;
       service_permits: Table<import("@/lib/service-permits").ServicePermit,
         "engagement_id"|"identifier"|"title"|"jurisdiction"|"research_url"|"verified_on"|"requirements"|"submission_owner"|"start_on"|"review_days">;
       service_permit_dependencies: Table<import("@/lib/service-permits").PermitDependency,"permit_id"|"predecessor_id">;

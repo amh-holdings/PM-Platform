@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 
 export async function exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId }) {
   const examples = [
@@ -12,6 +14,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
   let productionHref;
   let engineeringHref;
   let permitsHref;
+  const portfolioSites=[];
   for (const [kind, label, services] of examples) {
     await check("Configured engagement uses only relevant services: " + label, async () => {
       const title = "TEST - " + label;
@@ -19,6 +22,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
         .insert({ name: title, company_id: client.id, stage: "lead",
           next_follow_up_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10) }).select("id").single();
       assert.ifError(error);
+      if(["engineering_support","engineering_permitting","epc"].includes(kind))portfolioSites.push(parent.id);
       const base = new URL("/bd/engagements", app);
       base.searchParams.set("parent", "opportunity/" + parent.id);
       await page.goto(base.href);
@@ -166,6 +170,29 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await status.getByRole("button",{name:"Save lifecycle status"}).click();
       await status.getByRole("alert").getByText(/portal audit/).waitFor();
       await page.screenshot({path:"horizon-browser-artifacts/permit-readiness.png"});
+    });
+  }
+
+  if(existsSync("db/migrations/0128_portfolio_delivery_reporting.sql")){
+    await check("Internal portfolio reconciles multiple sites and client export omits pricing", async()=>{
+      const portfolio=await db.from("bd_portfolios").insert({company_id:client.id,name:"TEST Multi-site Delivery"}).select("id").single();
+      assert.ifError(portfolio.error);
+      const attach=await db.from("bd_opportunities").update({portfolio_id:portfolio.data.id}).in("id",portfolioSites);
+      assert.ifError(attach.error);
+      await page.goto(new URL("/bd/portfolios/"+portfolio.data.id+"/report?company=AMH",app).href);
+      await page.getByRole("heading",{name:"TEST Multi-site Delivery delivery report"}).waitFor();
+      await page.getByText("TEST - Engineering production support",{exact:false}).first().waitFor();
+      await page.getByText("TEST - Engineering and permitting",{exact:false}).first().waitFor();
+      assert.equal(await page.getByText("TEST - EPC construction",{exact:false}).count(),0);
+      const pending=page.waitForEvent("download");
+      await page.getByRole("link",{name:"Download client progress CSV"}).click();
+      const artifact=await pending;
+      const path="horizon-browser-artifacts/portfolio-client-progress.csv";
+      await artifact.saveAs(path);
+      const content=await readFile(path,"utf8");
+      assert.match(content,/TEST - Engineering production support/);
+      assert.doesNotMatch(content,/EPC construction|1234\.68|actual costs|contractor|margin|buy-side/i);
+      await page.screenshot({path:"horizon-browser-artifacts/portfolio-delivery.png"});
     });
   }
 

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
 import {permitRegisterSchedule,type ServicePermit,type PermitDependency} from "../../src/lib/service-permits";
+import {clientPortfolioCsv,portfolioFinancialTotals,type PortfolioDeliverySite} from "../../src/lib/portfolio-delivery";
 import {PGlite} from "@electric-sql/pglite";
 async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-7])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-8])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -441,6 +442,28 @@ async function main(){
   await assert.rejects(()=>permitStatus("approved","Restricted"),/Not authorized/);
   await q("reset role");await role("phil");
   console.log("Permit research to approval, evidence, application revisions, fees, conditions and float checked.");
+  await q("update bd_opportunities set portfolio_id=$1 where id=$2",[portfolio,id(105)]);
+  await q("insert into bd_opportunities(id,company_id,name,project_id,portfolio_id) values($1,$2,'Duplicate link',$3,$4)",
+    [id(150),company,project,portfolio]);
+  const snapshotOf=async(companyName:string)=>(await q<{rows:PortfolioDeliverySite[]|null}>(
+    "select portfolio_delivery_snapshot($1,$2) as rows",[portfolio,companyName]))[0].rows;
+  const amh=(await snapshotOf("AMH"))!;
+  const ahc=(await snapshotOf("AHC"))!;
+  assert.deepEqual(amh.map(site=>site.name).sort(),["TEST engineering_permitting","TEST engineering_support"]);
+  assert.equal(ahc.length,1,"a project linked from two opportunities counts as one site");
+  const amhTotals=portfolioFinancialTotals(amh),ahcTotals=portfolioFinancialTotals(ahc);
+  assert.equal(String(amhTotals.fee_cents.cents),"1447086");
+  assert.equal(String(amhTotals.actual_cents.cents),"12345");
+  assert.equal(String(ahcTotals.epc_estimate_cents.cents),"10000");
+  assert.equal(amhTotals.epc_estimate_cents.recorded,0);
+  const csv=clientPortfolioCsv([...amh,{...amh[0],name:"=2+2"}]);
+  assert.match(csv,/"TEST engineering_support"/);
+  assert.match(csv,/"'=2\+2"/);
+  assert.doesNotMatch(csv,/1447086|12345|internal margin|buy-side|contractor|cost_cents/i);
+  await q("grant select on public.bd_precon_records to authenticated");
+  await q("set role authenticated");await role("bd");assert.equal(await snapshotOf("AMH"),null);
+  await q("reset role");await role("phil");
+  console.log("Portfolio site deduplication, entity isolation, exact totals and client-safe fields checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }
