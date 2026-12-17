@@ -70,7 +70,7 @@ export default async function OversightPage({params}:{params:{id:string}}){
   const base="/bd/engagements/"+params.id+"/oversight";
   return <div className="space-y-5">
     <header><Link href={"/bd/engagements/"+params.id} className="text-sm underline">Engagement dashboard</Link>
-      <h1 className="mt-2 text-2xl font-semibold">Owner's representation</h1>
+      <h1 className="mt-2 text-2xl font-semibold">Owner&apos;s representation</h1>
       <p className="text-sm text-muted-foreground">Independent observations, advisory recommendations, and documented owner decisions.</p>
       {project&&<div className="mt-2 flex flex-wrap gap-3 text-sm">{[["Field reports","field-reports"],["Construction schedule","schedule"],["RFI register","rfis"],
         ["Procurement","procurement"],["Change orders","change-orders"]].map(([label,slug])=>

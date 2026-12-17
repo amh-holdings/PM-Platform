@@ -123,6 +123,8 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await page.locator('select[name^="map_"]').selectOption(estimateLine.data.id);
       await page.locator('[name="confirm_mapping"]').check();
       await page.getByRole("button", { name: "Import mapped pricing" }).click();
+      await page.waitForURL(opportunityUrl + "/bid-sheet");
+      await page.goto(quoteImportUrl);
       await page.getByText(/1 quote\(s\) already imported/).waitFor();
       const quotePrice = await db.from("bid_sheet_bids").select("amount").eq("line_id", estimateLine.data.id).single();
       assert.ifError(quotePrice.error);
