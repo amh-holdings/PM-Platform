@@ -526,6 +526,87 @@ async function main(){
   const [{id:lockMatch}]=await makeFee(nextSite,"fixed","Matched fixed site");
   await approveFee(lockMatch);await activateFee(lockMatch);
   console.log("Fixed pricing carried across portfolio sites and existing signed comment terms verified.");
+  // Carry a complete distributed-generation engagement through the delivery registers and its portfolio snapshot.
+  const dgOpportunity=id(101);
+  const dgPortfolio=id(212);
+  await q("insert into bd_portfolios(id,company_id,name) values($1,$2,'TEST DG Delivery')",[dgPortfolio,company]);
+  await q("update bd_opportunities set portfolio_id=$1 where id=$2",[dgPortfolio,dgOpportunity]);
+  const [{id:dgFee}]=await makeFee(paused,"fixed","DG contracted scope");
+  await approveFee(dgFee);await activateFee(dgFee);
+  await putIntake(paused);
+  for(const kind of ["constraint","source_document","survey","geotechnical","environmental","interconnection","owner_budget","criteria"]){
+    await q(`insert into engineering_site_records(engagement_id,kind,title,notes,jurisdiction,source_url,reviewed_on,status,budget_cents)
+      values($1,$2,$2,'Reviewed synthetic DG source','VA','https://example.invalid/dg-source','2020-01-02','verified',$3)`,
+      [paused,kind,kind==="owner_budget"?9876543:null]);
+  }
+  await assign(paused,"electrical","partner","TEST Electrical Partner",false,"TEST Independent Engineering");
+  const [{id:dgEor}]=await assign(paused,"civil","eor","TEST DG EOR",true);
+  const [{id:dgField}]=await assign(paused,"civil","field","TEST DG Field");
+  const [{id:dgQa}]=await assign(paused,"civil","qa","TEST DG QA");
+  await engReview(pausedDrawing,"criteria",dgEor);
+  await advance(pausedDrawing,"working");await advance(pausedDrawing,"review");
+  await engReview(pausedDrawing,"constructability",dgField);await engReview(pausedDrawing,"qa",dgQa);
+  await advance(pausedDrawing,"issued","2020-01-05");
+  const [dgPermit]=await createPermit("TEST DG grading",paused);
+  for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed","condition"]){
+    await q(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
+      values($1,$2,'2020-01-04',$2,'Synthetic DG protocol','https://example.invalid/dg-protocol')`,[dgPermit.id,kind]);
+  }
+  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
+    values($1,'TEST DG approved layout','https://example.invalid/dg-layout','2020-01-04')`,[dgPermit.id]);
+  const [{id:dgApplication}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
+    values($1,'application','2020-01-04','DG R1','Synthetic application','https://example.invalid/dg-application') returning id`,[dgPermit.id]);
+  for(const status of ["ready","submitted","agency_review","approved"]){
+    await q("select transition_service_permit($1,$2,'2020-01-05',$2,'Synthetic DG decision','https://example.invalid/dg-decision',$3)",
+      [dgPermit.id,status,status==="submitted"?dgApplication:null]);
+  }
+  await q("insert into rfp_rounds(id,opportunity_id,label) values($1,$2,'TEST DG contractor evaluation')",[id(213),dgOpportunity]);
+  await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'TEST DG Bidder','civil','received')",[id(214),id(213)]);
+  await q("insert into rfp_bid_lines(id,bidder_id,package,description,amount,sort_order) values($1,$2,'civil','DG site package',911.37,1)",[id(215),id(214)]);
+  await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=911.37 where id=$1",[id(214)]);
+  await q(`update service_engagement_milestones set status='verified',assigned_to='TEST DG delivery lead',
+    evidence_url='https://example.invalid/dg-readiness' where engagement_id=$1 and milestone_key in ('packages','feasibility','design','permit','report')`,[paused]);
+  const [{rows:dgReport}]=await q<{rows:PortfolioDeliverySite[]}>(
+    "select portfolio_delivery_snapshot($1,'AMH') as rows",[dgPortfolio]);
+  assert.equal(dgReport.length,1);
+  assert.equal(dgReport[0].project_id,null);
+  assert.equal(Number(dgReport[0].verified_work),6);
+  assert.equal(Number(dgReport[0].deliverable_issued),1);
+  assert.equal(Number(dgReport[0].permit_approved),1);
+  assert.equal(dgReport[0].owner_budget_cents,"9876543");
+  assert.equal(dgReport[0].fee_cents,"123468");
+  assert.match(clientPortfolioCsv(dgReport),/TEST preconstruction/);
+  assert.doesNotMatch(clientPortfolioCsv(dgReport),/9876543|123468|DG Bidder/);
+
+  const [{id:scopeFee}]=await makeFee(eng,"fixed","Permit response scope","additional_scope");
+  await approveFee(scopeFee);
+  await assert.rejects(()=>activateFee(scopeFee,undefined,null),/Amanda/);
+  await activateFee(scopeFee);
+  const retainerActual=54321;
+  await q(`insert into service_actual_costs(engagement_id,kind,posted_on,cents,description,source_url,source_ref)
+    values($1,'partner','2020-01-06',$2,'Synthetic partner delivery','https://example.invalid/partner','DG-PORTFOLIO-1')`,
+    [eng,retainerActual]);
+  const recomputed=portfolioFinancialTotals((await snapshotOf("AMH"))!);
+  assert.equal(String(recomputed.fee_cents.cents),String(1200150+5*123468));
+  assert.equal(String(recomputed.actual_cents.cents),String(actual+retainerActual));
+  assert.equal(Number(retainerTotal)-retainerActual,1145829);
+
+  const [{id:escalated}]=await oversight("escalation",representative,"owner","Escalate the outstanding permit timing.");
+  await reviewOversight(escalated);
+  const [{id:ownerBudget}]=await oversight("owner_budget",representative,"owner","Owner reviewed the updated budget basis.",null,102030);
+  await reviewOversight(ownerBudget);
+  const [{id:ownerSchedule}]=await q<{id:string}>(`insert into owner_rep_records(
+    engagement_id,assignment_id,kind,responsibility,observed_on,title,internal_note,owner_summary,source_url,baseline_on,forecast_on)
+    values($1,$2,'schedule','contractor','2020-01-03','TEST schedule review','Internal forecast note',
+      'Milestone moved by two days.','https://example.invalid/dg-schedule','2020-01-07','2020-01-09') returning id`,[ownerEngagement,representative]);
+  await reviewOversight(ownerSchedule);
+  const [{id:updatedOwnerReport}]=await q<{id:string}>(`select freeze_owner_oversight_report(
+    $1,'TEST Owner Escalation','2020-01-01','2020-01-06','Synthetic second review') as id`,[ownerEngagement]);
+  const updatedOwner=(await q<{report_json:unknown}>("select report_json from owner_rep_reports where id=$1",[updatedOwnerReport]))[0].report_json;
+  assert.match(JSON.stringify(updatedOwner),/Escalate the outstanding permit timing/);
+  assert.match(JSON.stringify(updatedOwner),/Milestone moved by two days/);
+  assert.doesNotMatch(JSON.stringify(updatedOwner),/102030|Internal forecast note/);
+  console.log("DG readiness handoff, retainer actuals, additional scope and owner escalation reconciled.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }
