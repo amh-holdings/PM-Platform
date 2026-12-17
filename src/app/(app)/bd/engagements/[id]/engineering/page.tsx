@@ -50,7 +50,7 @@ function RevisionCard({ item, reviews, team }: {item:DeliverableRevision;reviews
           <label className="block">Review decision<textarea className={control} name="note" required maxLength={3000}/></label>
         </ActionForm>;
       })}
-      {next&&<ActionForm action={advanceEngineeringRevision.bind(null,item.engagement_id,item.id,next)}
+      {next&&<ActionForm key={next+":"+pending.length} action={advanceEngineeringRevision.bind(null,item.engagement_id,item.id,next)}
         submitLabel={next==="working"?"Start deliverable work":next==="review"?"Open issue review":"Record actual issuance"}>
         {next==="issued"&&<div className="space-y-2">
           <div className={grid}><Field label="Issue date" name="issued_on" type="date" required/>

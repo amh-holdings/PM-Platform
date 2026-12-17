@@ -74,9 +74,9 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       const roundUrl = page.url();
       const roundId = new URL(roundUrl).pathname.split("/").at(-1);
       const addBidder = page.locator("form").filter({ has: page.getByRole("button", { name: "Add bidder" }) });
-      await addBidder.getByLabel("Firm").fill("TEST Civil Bidder");
-      await addBidder.getByLabel("Package").selectOption("civil");
-      await addBidder.getByLabel("Status").selectOption("received");
+      await addBidder.locator('[name="firm"]').fill("TEST Civil Bidder");
+      await addBidder.locator('[name="package"]').selectOption("civil");
+      await addBidder.locator('[name="status"]').selectOption("received");
       await addBidder.getByRole("button", { name: "Add bidder" }).click();
       await page.getByText("TEST Civil Bidder", { exact: true }).first().waitFor();
       const bidder = await db.from("rfp_bidders").select("id").eq("round_id", roundId).single();
@@ -221,8 +221,19 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
         await review.getByRole("button",{name:label}).click();
         await review.waitFor({state:"detached"});
       }
+      await page.reload();
+      await rev.locator("summary").click();
+      await issue.getByLabel("Issue date").fill("2020-01-05");
+      await issue.getByLabel("Issue evidence URL").fill("https://example.invalid/issued");
+      await issue.getByLabel("The revision was issued").check();
+      const issued = rev.locator("summary").filter({hasText:/issued/});
       await issue.getByRole("button",{name:"Record actual issuance"}).click();
-      await rev.locator("summary").filter({hasText:/issued/}).waitFor();
+      const issueError=issue.getByRole("alert").filter({hasText:/\S/});
+      await issued.or(issueError).first().waitFor();
+      if(await issueError.isVisible())throw new Error("Issue rejected after both reviews: "+await issueError.innerText());
+      const persisted=await db.from("engineering_deliverable_revisions").select("status,issued_on,issue_evidence").eq("engagement_id",engagementId).eq("document_code","D-01").single();
+      assert.ifError(persisted.error);
+      assert.deepEqual(persisted.data,{status:"issued",issued_on:"2020-01-05",issue_evidence:"https://example.invalid/issued"});
       await page.screenshot({ path:"horizon-browser-artifacts/engineering-issue.png" });
     });
   }
