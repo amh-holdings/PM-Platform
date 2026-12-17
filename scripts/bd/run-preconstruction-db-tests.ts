@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|20)_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -119,6 +119,37 @@ async function main(){
   await assert.rejects(()=>q("update bd_permit_plan_revisions set jurisdiction='Altered'"),/immutable/);
   console.log("Reviewed permit plan migration, permissions and immutability checked.");
 
+  const fingerprint = async (site = opp) => (await q<{ hash: string }>(
+    "select bd_scenario_basis($1)->>'fingerprint' as hash", [site],
+  ))[0].hash;
+  const applyScenario = (hash: string, request = id(70), site = opp, evidence: string | null = "https://example.invalid/schedule") =>
+    q<{ id: string }>(`select apply_bd_reviewed_scenario(
+      $1,$2,$3,9.50,6.25,18.5,0,'Synthetic review decision',$4,null
+    ) as id`,[site,request,hash,evidence]);
+  const basis = await fingerprint();
+  await q("set role authenticated");
+  await role("bd");
+  assert.equal(await fingerprint(), null);
+  await assert.rejects(() => applyScenario(basis), /commercial reviewer/);
+  await role("phil");
+  await assert.rejects(() => applyScenario(basis,id(70),otherOpp), /not found/);
+  await assert.rejects(() => applyScenario(basis,id(70),opp,null), /schedule basis/);
+  await assert.rejects(() => q("insert into bd_scenario_applications(opportunity_id) values($1)",[opp]), /permission denied/);
+  await q("reset role");
+  await q("update bid_sheet_bids set amount=101 where line_id=$1",[line]);
+  await q("set role authenticated");
+  await assert.rejects(() => applyScenario(basis), /estimate changed/);
+  const current = await fingerprint();
+  const [{ id: scenarioId }] = await applyScenario(current);
+  assert.equal((await applyScenario(current))[0].id,scenarioId,"same request returns its original decision");
+  const inputs = await q<{ construction_weeks: string; profit_pct: string; contingency_pct: string }>(
+    "select construction_weeks,profit_pct,contingency_pct from bid_sheets where id=$1",[sheet],
+  );
+  assert.deepEqual(Object.values(inputs[0]).map(Number),[18.5,9.5,6.25]);
+  assert.equal((await q("select * from bd_scenario_applications")).length,1);
+  await q("reset role");
+  await assert.rejects(() => q("delete from bd_scenario_applications"),/immutable/);
+  console.log("Reviewed scenario source, stale-price, authorization, atomic application and retry checked.");
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");

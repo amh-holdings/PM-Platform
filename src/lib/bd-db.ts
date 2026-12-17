@@ -227,11 +227,24 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
       apply_bd_handoff_budget: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
       apply_bd_handoff_milestones: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
+      bd_scenario_basis: {
+        Args: { p_opportunity: string };
+        Returns: import("@/lib/database.types").Json;
+      };
+      apply_bd_reviewed_scenario: {
+        Args: {
+          p_opportunity: string; p_request: string; p_fingerprint: string;
+          p_margin: number; p_contingency: number; p_weeks: number; p_escalation: number;
+          p_note: string; p_schedule_source: string | null; p_escalation_source: string | null;
+        };
+        Returns: string;
+      };
       import_bd_quote: { Args: { p_opp_id: string; p_bidder_id: string; p_mapping: import("@/lib/database.types").Json }; Returns: string };
       transition_bd_proposal: { Args: { p_draft_id: string; p_action: string; p_submitted_on?: string | null; p_proposal_url?: string | null }; Returns: string };
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      bd_scenario_applications: Table<import("@/lib/bd-scenarios").ScenarioApplication, "opportunity_id">;
       bd_permit_plan_revisions:Table<BdPermitPlanRevision,"opportunity_id"|"jurisdiction"|"jurisdiction_source"|"reviewed_on"|"start_date"|"activities"|"protocol"|"review_note">;
       bd_alert_rule_revisions:Table<BdAlertRuleRevision,"review_note">;
       bd_vendor_revisions:Table<BdVendorRevision,"vendor_key"|"legal_name"|"status"|"trade"|"verification_url"|"verified_on"|"notes">;

@@ -5,12 +5,14 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import XLSX from "xlsx";
 
 const cents = (n) => Math.round(Number(n) * 100);
-const day = (days = 0) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+const day = (days = 0) => new Date(Date.now() + days * 86400000)
+  .toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 
 export async function exerciseCommercialBrowser({ page, db, urls, opportunity, check }) {
   const id = urls.get("Command center").pathname.split("/").pop();
   const proposals = urls.get("Proposals");
   let draft;
+  let reviewedMargin;
   await check("Start estimate in the app and approve a priced synthetic proposal", async () => {
     // Register the fictional official response before testing normal approval.
     const question = "TEST RFI HZN-001 - Confirm width of fire access road";
@@ -50,6 +52,27 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
         assert.ifError(result.error);
       }
     }
+    assert(await check("Decider reviews and applies a pricing scenario to the working estimate", async () => {
+      await page.goto(urls.get("Command center").href);
+      const scenario = page.locator("details").filter({ has: page.getByRole("heading", { name: "Scenario analysis" }) });
+      await scenario.locator("summary").click();
+      const submit = scenario.getByRole("button", { name: "Approve and apply scenario" });
+      assert(await submit.isDisabled(), "Unchanged assumptions must not be applied");
+      const margin = scenario.getByRole("slider", { name: "Margin %" });
+      const original = Number(await margin.inputValue());
+      const next = original + 0.5;
+      await margin.press("ArrowRight");
+      assert.equal(Number(await margin.inputValue()), next);
+      await scenario.getByLabel("Review basis").fill("TEST - approve a changed working margin.");
+      await scenario.getByLabel("I reviewed the pricing basis, assumptions and resulting price.").check();
+      await submit.click();
+      await page.waitForFunction(() => document.body.textContent.includes("Recent scenario applications"));
+      const result = await db.from("bd_scenario_applications").select("applied_inputs")
+        .eq("opportunity_id", id).single();
+      assert.ifError(result.error);
+      assert.equal(Number(result.data.applied_inputs.profit_pct), next);
+      reviewedMargin = next;
+    }), "A reviewed working scenario is required for this fixture");
     await page.goto(proposals.href);
     const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Create frozen draft" }) });
     await form.getByLabel("Revision", { exact: true }).selectOption("final");
@@ -67,6 +90,7 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     assert.ifError(result.error);
     draft = result.data;
     assert(cents(draft.price) > 0);
+    assert.equal(Number(draft.snapshot.sheet.profit_pct), reviewedMargin);
     console.log("HORIZON APP PRICE", JSON.stringify({
       sell: Number(draft.price), profit: Number(draft.snapshot.rollup.profit),
       cost: (cents(draft.price) - cents(draft.snapshot.rollup.profit)) / 100,
@@ -157,8 +181,13 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await submission.getByLabel("Submitted date").fill(day());
     await submission.getByLabel("Sent proposal link").fill("https://example.invalid/horizon-test-proposal");
     await submission.locator('input[name="confirm_submitted"]').check();
+    assert(await submission.evaluate(form => form.checkValidity()), "Submission inputs must use the application's Eastern business date");
     await submission.getByRole("button", { name: "Record actual submission" }).click();
-    await page.getByText(/^final \/ submitted \/ /i).waitFor();
+    const submittedHeading = page.getByText(/^final \/ submitted \/ /i);
+    const submissionError = submission.locator('[role=alert]').filter({ hasText: /\S/ });
+    await submittedHeading.or(submissionError).first().waitFor();
+    if (await submissionError.isVisible()) throw new Error("Proposal submission rejected: " + await submissionError.innerText());
+    await submittedHeading.waitFor();
     await page.goto(urls.get("Command center").href);
     const trend = page.getByRole("img", { name: "Submitted and current working price trend" });
     const dots = await trend.locator("circle").all();

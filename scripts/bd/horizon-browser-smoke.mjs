@@ -46,6 +46,7 @@ async function check(name, test) {
     await test();
     report.passed++;
     console.log("PASS", name);
+    return true;
   } catch (error) {
     report.failed++;
     console.error("FAIL", name, error.message);
@@ -53,6 +54,7 @@ async function check(name, test) {
     console.error("VISIBLE SUMMARY", (await page.locator("body").innerText()).slice(0, 3000));
     console.error("FORM ALERTS", await page.getByRole("alert").allTextContents());
     await page.screenshot({ path: "horizon-browser-artifacts/failure-" + report.failed + ".png" }).catch(() => {});
+    return false;
   }
 }
 
