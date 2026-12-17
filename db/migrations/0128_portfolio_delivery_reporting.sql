@@ -53,7 +53,7 @@ with scoped as (
     (round(p.contract_value*100))::text as contract_cents,
     case when p_company='AHC' then cc.estimate_cents end as epc_estimate_cents,
     case when p_company='AHC' then cc.actual_cents end as epc_actual_cents,
-    d.deliverable_count,d.deliverable_issued,pr.permit_count,pr.permit_ready,pr.permit_approved,
+    d.deliverable_count,d.deliverable_issued,pr.permit_count,pr.permit_ready,pr.permit_approved,pr.permit_revisions,
     sc.milestone_count,sc.milestone_complete,sc.next_milestone,sc.delayed_milestones,
     m.work_count,m.verified_work,m.blocked_work,coalesce(m.scope_verified,false) scope_verified,r.open_risks,eng.open_issues
   from scoped s
@@ -72,8 +72,10 @@ with scoped as (
     from public.cost_codes where project_id=s.project_id) cc on true
   left join lateral (select count(*) deliverable_count,count(*) filter(where status='issued') deliverable_issued
     from public.engineering_deliverable_revisions where engagement_id=s.engagement_id and status<>'superseded') d on true
-  left join lateral (select count(*) permit_count,count(*) filter(where status<>'research') permit_ready,
-    count(*) filter(where status in('approved','closed')) permit_approved
+  left join lateral (select count(*) permit_count,
+    count(*) filter(where status in('ready','submitted','agency_review','approved','closed')) permit_ready,
+    count(*) filter(where status in('approved','closed')) permit_approved,
+    count(*) filter(where status='revision_required') permit_revisions
     from public.service_permits where engagement_id=s.engagement_id) pr on true
   left join lateral (
     select count(*) milestone_count,count(*) filter(where coalesce(pct_complete,0)>=100 or lower(status)='complete') milestone_complete,

@@ -29,7 +29,7 @@ export default async function PortfolioDeliveryPage({params,searchParams}:{param
   const comparisons=(comparison.data??[]).filter(row=>siteNames.has(row.opportunity_id));
   const visibleFinancials = (Object.keys(PORTFOLIO_FINANCIALS) as (keyof typeof PORTFOLIO_FINANCIALS)[])
     .filter(key=>company==="AHC"||!key.startsWith("epc_"));
-  const sum=(key:"work_count"|"verified_work"|"permit_approved"|"permit_count"|"delayed_milestones"|"blocked_work"|"open_risks"|"open_issues")=>
+  const sum=(key:"work_count"|"verified_work"|"permit_approved"|"permit_count"|"delayed_milestones"|"blocked_work"|"open_risks"|"open_issues"|"permit_revisions")=>
     sites.reduce((total,site)=>total+site[key],0);
   return <div className="space-y-5">
     <header className="space-y-3">
@@ -45,7 +45,7 @@ export default async function PortfolioDeliveryPage({params,searchParams}:{param
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         {[["Sites",sites.length],["Verified engagement milestones",ratio(sum("verified_work"),sum("work_count"))],
           ["Permits approved",ratio(sum("permit_approved"),sum("permit_count"))],
-          ["Exceptions",sum("delayed_milestones")+sum("blocked_work")+sum("open_risks")+sum("open_issues")]]
+          ["Exceptions",sum("delayed_milestones")+sum("blocked_work")+sum("open_risks")+sum("open_issues")+sum("permit_revisions")]]
           .map(([key,total])=><div key={key}><dt className="text-xs text-muted-foreground">{key}</dt><dd className="text-lg font-semibold">{total}</dd></div>)}
       </dl>
     </Card>
@@ -72,7 +72,7 @@ export default async function PortfolioDeliveryPage({params,searchParams}:{param
                 ["Construction milestones complete",ratio(site.milestone_complete,site.milestone_count)],
                 ["Next forecast milestone",site.next_milestone??"Unreported"],
                 ["Permits ready or beyond",ratio(site.permit_ready,site.permit_count)],
-                ["Open risks",site.open_risks],["Engineering issues",site.open_issues],
+                ["Permits requiring revision",site.permit_revisions],["Open risks",site.open_risks],["Engineering issues",site.open_issues],
                 ["Blocked milestones",site.blocked_work],["Delayed construction milestones",site.delayed_milestones]]
                 .map(([key,total])=><div key={key}><dt className="text-xs text-muted-foreground">{key}</dt><dd>{total}</dd></div>)}
               {visibleFinancials.map(key=><div key={key}><dt className="text-xs text-muted-foreground">{PORTFOLIO_FINANCIALS[key]}</dt>

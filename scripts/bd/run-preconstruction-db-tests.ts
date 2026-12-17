@@ -429,6 +429,10 @@ async function main(){
   const [{id:comment}]=await permitEvent("comment","C1");
   await assert.rejects(()=>permitStatus("approved","Approval 1"),/agency comments/);
   await permitStatus("revision_required","Revisions");
+  const [{rows:revisionSnapshot}]=await q<{rows:PortfolioDeliverySite[]}>(
+    "select portfolio_delivery_snapshot($1,'AMH') as rows",[portfolio]);
+  assert.equal(revisionSnapshot[0].permit_ready,0);
+  assert.equal(revisionSnapshot[0].permit_revisions,1);
   await assert.rejects(()=>permitStatus("ready","Ready 2"),/outstanding agency comments/);
   await permitEvent("response","R1",comment);
   const [{id:app2}]=await permitEvent("application","A2");

@@ -6,7 +6,7 @@ export type PortfolioDeliverySite = {
   engagement_type:EngagementType; services:ServiceCode[];
   fee_cents:string|null;budget_cents:string|null;actual_cents:string|null;approved_pending:number;
   owner_budget_cents:string|null;contract_cents:string|null;epc_estimate_cents:string|null;epc_actual_cents:string|null;
-  deliverable_count:number;deliverable_issued:number;permit_count:number;permit_ready:number;permit_approved:number;
+  deliverable_count:number;deliverable_issued:number;permit_count:number;permit_ready:number;permit_approved:number;permit_revisions:number;
   milestone_count:number;milestone_complete:number;next_milestone:string|null;delayed_milestones:number;
   work_count:number;verified_work:number;blocked_work:number;scope_verified:boolean;open_risks:number;open_issues:number;
 };
