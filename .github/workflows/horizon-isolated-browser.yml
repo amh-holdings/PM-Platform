@@ -1,7 +1,7 @@
 name: Horizon isolated browser QA
 on:
   push:
-    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees]
+    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees, phase-5-engineering]
   workflow_dispatch:
 permissions:
   contents: read

@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-5])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-6])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -337,6 +337,58 @@ async function main(){
   await feeRound(2,commentFee);
   await assert.rejects(()=>feeRound(3,commentFee),/duplicate|unique/i);
   console.log("Fixed fee, portfolio retainer, gates and cent-exact profitability checked.");
+  const eng=retainerEngagement;
+  const paused=await findEngagement(id(101));
+  const putIntake=(engagement:string)=>q(`insert into engineering_site_records(engagement_id,kind,title,notes,jurisdiction,
+    source_url,reviewed_on,status) values($1,'intake','TEST Site','Synthetic site intake','VA','https://example.invalid/site','2020-01-02','verified')`,[engagement]);
+  await putIntake(eng);
+  const assign=(engagement:string,discipline:string,role:string,person:string,licensed=false,partner:string|null=null)=>
+    q<{id:string}>(`insert into engineering_assignments(engagement_id,discipline,reviewer_role,person,partner_org,assignment_url,
+      license_jurisdiction,license_reference,license_verified_on,license_expires_on,license_source)
+      values($1,$2,$3,$4,$5,'https://example.invalid/assignment',$6,$7,$8,$9,$10) returning id`,
+      [engagement,discipline,role,person,partner,...(licensed?["VA","TEST REGISTRATION","2020-01-01","2099-01-01","https://example.invalid/license"]:[null,null,null,null,null])]);
+  await assert.rejects(()=>assign(eng,"electrical","partner","TEST Electric"),/check constraint/);
+  const [{id:lead}]=await assign(eng,"civil","lead","TEST Author");
+  const [{id:eor}]=await assign(eng,"civil","eor","TEST EOR",true);
+  const [{id:unverifiedEor}]=await assign(eng,"civil","eor","TEST Unverified");
+  const [{id:field}]=await assign(eng,"civil","field","TEST Field");
+  const [{id:authorField}]=await assign(eng,"civil","field","TEST Author");
+  const [{id:qa}]=await assign(eng,"civil","qa","TEST QA");
+  const [{id:pausedAuthor}]=await assign(paused,"civil","lead","TEST Pending");
+  const drawing=(engagement:string,author:string,stage:string,rev:string)=>
+    q<{id:string}>(`insert into engineering_deliverable_revisions(engagement_id,document_code,title,revision,discipline,stage,author_id,source_url)
+      values($1,'SITE-P1','TEST Site Plan',$2,'civil',$3,$4,'https://example.invalid/drawing') returning id`,
+      [engagement,rev,stage,author]);
+  const [{id:sixty}]=await drawing(eng,lead,"sixty","60-A");
+  const [{id:pausedDrawing}]=await drawing(paused,pausedAuthor,"layout","LA");
+  const advance=(revision:string,target:string,issue:string|null=null)=>
+    q("select transition_engineering_revision($1,$2,$3,$4)",[revision,target,issue,issue?"https://example.invalid/issue":null]);
+  const engReview=(revision:string,kind:string,reviewer:string)=>
+    q(`insert into engineering_review_evidence(revision_id,kind,reviewer_id,evidence_url,reviewed_on,note)
+      values($1,$2,$3,'https://example.invalid/review','2020-01-03','Synthetic technical evidence')`,[revision,kind,reviewer]);
+  await assert.rejects(()=>advance(pausedDrawing,"working"),/authorization and deposit/);
+  await assert.rejects(()=>advance(sixty,"working"),/criteria approval/);
+  await assert.rejects(()=>engReview(sixty,"criteria",unverifiedEor),/verified coverage/);
+  await engReview(sixty,"criteria",eor);
+  await advance(sixty,"working");
+  await assert.rejects(()=>advance(sixty,"review"),/EOR acceptance/);
+  await engReview(sixty,"eor_sixty",eor);
+  await advance(sixty,"review");
+  await assert.rejects(()=>advance(sixty,"issued","2020-01-04"),/constructability review/);
+  await assert.rejects(()=>engReview(sixty,"constructability",authorField),/independent assigned field reviewer/);
+  await engReview(sixty,"constructability",field);
+  await engReview(sixty,"qa",qa);
+  await advance(sixty,"issued","2020-01-04");
+  const [{id:final}]=await drawing(eng,lead,"final","IFC-A");
+  await engReview(final,"criteria",eor);
+  await advance(final,"working");await advance(final,"review");
+  await engReview(final,"constructability",field);await engReview(final,"qa",qa);
+  await advance(final,"issued","2020-01-05");
+  assert.equal((await q<{status:string}>("select status from engineering_deliverable_revisions where id=$1",[sixty]))[0].status,"superseded");
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from engineering_deliverable_revisions")).length,0);
+  await q("reset role");await role("phil");
+  console.log("Feasibility source, EOR criteria and 60 percent, independent field and QA, and revision issue gates checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

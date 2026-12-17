@@ -224,7 +224,7 @@ try {
   await exerciseCommercialBrowser({ page, db, urls, opportunity, check });
   if (existsSync("db/migrations/0124_internal_engagement_workspaces.sql")) {
     const { exerciseEngagementBrowser } = await import("./engagement-browser.mjs");
-    await exerciseEngagementBrowser({ page, db, app, client, check });
+    await exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId: auth.user.id });
   }
 } catch (error) {
   await page.screenshot({ path: "horizon-browser-artifacts/setup-state.png" }).catch(() => {});

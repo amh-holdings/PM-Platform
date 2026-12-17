@@ -1,0 +1,150 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { bdClient } from "@/lib/bd-db";
+import { ASSIGNMENT_ROLES, DELIVERY_STAGES, DISCIPLINES, ENGINEERING_REVIEWS, SITE_KINDS, type DeliverableRevision, type EngineeringAssignment, type EngineeringReview } from "@/lib/engagement-engineering";
+import { formatCurrency } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
+import { ActionForm } from "../../../_components/action-form";
+import { Card, Empty } from "../../../_components/fields";
+import { addEngineeringRecord, advanceEngineeringRevision, recordEngineeringReview } from "./actions";
+
+const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
+const grid="grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
+
+function Field({ name, label, type="text", required=false, value }: {
+  name:string;label:string;type?:string;required?:boolean;value?:string;
+}) {
+  return <label className="block text-sm">{label}<input name={name} type={type} className={control} required={required} defaultValue={value}/></label>;
+}
+function Select({ name,label,options }: {name:string;label:string;options:[string,string][]}) {
+  return <label className="block text-sm">{label}<select className={control} name={name} required>
+    <option value="">Choose</option>{options.map(([id,text])=><option key={id} value={id}>{text}</option>)}
+  </select></label>;
+}
+
+function RevisionCard({ item, reviews, team }: {item:DeliverableRevision;reviews:EngineeringReview[];team:EngineeringAssignment[]}) {
+  const applicable: (keyof typeof ENGINEERING_REVIEWS)[] = item.status==="draft" && item.stage!=="production" ? ["criteria"]
+    : item.status==="working" && item.stage==="sixty" ? ["eor_sixty"]
+    : item.status==="review" ? ["constructability","qa"] : [];
+  const pending = applicable.filter(kind=>!reviews.some(review=>review.kind===kind));
+  const next = item.status==="draft" ? "working" : item.status==="working" ? "review" : item.status==="review" ? "issued" : null;
+  const roleByReview = {criteria:"eor",eor_sixty:"eor",constructability:"field",qa:"qa"} as const;
+  return <details className="rounded-md border p-3 text-sm">
+    <summary className="cursor-pointer font-semibold">{item.document_code} / {item.title} / {item.revision} / {item.status}</summary>
+    <div className="mt-3 space-y-3">
+      <p>{DELIVERY_STAGES[item.stage]} / {item.discipline}{item.due_on?" / Due "+item.due_on:""}</p>
+      <p><a className="underline" href={item.source_url}>Drawing or document revision</a></p>
+      {item.issue_evidence&&<p><a className="underline" href={item.issue_evidence}>Issue evidence {item.issued_on}</a></p>}
+      {reviews.map(review=><p key={review.id} className="rounded border p-2">
+        {ENGINEERING_REVIEWS[review.kind]} / {team.find(person=>person.id===review.reviewer_id)?.person??"Assigned reviewer"} / {review.reviewed_on} / <a href={review.evidence_url} className="underline">Evidence</a>
+      </p>)}
+      {pending.map(kind=>{
+        const reviewers=team.filter(person=>person.reviewer_role===roleByReview[kind]);
+        return <ActionForm key={kind} action={recordEngineeringReview.bind(null,item.engagement_id,item.id)} submitLabel={"Record "+ENGINEERING_REVIEWS[kind]}>
+          <input type="hidden" name="kind" value={kind}/>
+          <div className={grid}>
+            <Select label="Assigned reviewer" name="reviewer_id" options={reviewers.map(person=>[person.id,person.person+" / "+person.discipline])}/>
+            <Field label="Review date" name="reviewed_on" type="date" required/>
+            <Field label="Review evidence URL" name="evidence_url" type="url" required/>
+          </div>
+          <label className="block">Review decision<textarea className={control} name="note" required maxLength={3000}/></label>
+        </ActionForm>;
+      })}
+      {next&&<ActionForm action={advanceEngineeringRevision.bind(null,item.engagement_id,item.id,next)}
+        submitLabel={next==="working"?"Start deliverable work":next==="review"?"Open issue review":"Record actual issuance"}>
+        {next==="issued"&&<div className="space-y-2">
+          <div className={grid}><Field label="Issue date" name="issued_on" type="date" required/>
+            <Field label="Issue evidence URL" name="issue_evidence" type="url" required/></div>
+          <label className="flex gap-2"><input name="confirm_issue" type="checkbox" required/>The revision was issued under the recorded authority.</label>
+        </div>}
+      </ActionForm>}
+    </div>
+  </details>;
+}
+
+export default async function EngineeringPage({params}:{params:{id:string}}) {
+  const db=bdClient(createClient());
+  const [engagement,site,assignments,deliverables]=await Promise.all([
+    db.from("service_engagements").select("service_codes,operating_company").eq("id",params.id).maybeSingle(),
+    db.from("engineering_site_records").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
+    db.from("engineering_assignments").select("*").eq("engagement_id",params.id).order("discipline"),
+    db.from("engineering_deliverable_revisions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
+  ]);
+  if(!engagement.data||!engagement.data.service_codes.some(code=>["engineering","feasibility","production"].includes(code)))notFound();
+  if(site.error||assignments.error||deliverables.error)return <Card><Empty>Engineering workspace records are unavailable.</Empty></Card>;
+  const reviews=deliverables.data.length?await db.from("engineering_review_evidence").select("*")
+    .in("revision_id",deliverables.data.map(item=>item.id)):null;
+  const hasDelivery=engagement.data.service_codes.some(code=>["engineering","production"].includes(code));
+  const disciplines=DISCIPLINES.map(name=>[name,name] as [string,string]);
+  return <div className="space-y-5">
+    <header><Link href={"/bd/engagements/"+params.id} className="text-sm underline">Engagement dashboard</Link>
+      <h1 className="mt-2 text-2xl font-semibold">Feasibility and engineering</h1>
+      <p className="text-sm text-muted-foreground">Source records, assigned review authority and controlled drawing revisions.</p>
+    </header>
+    <Card title="Site intake and feasibility register">
+      <div className="space-y-2">{site.data.map(row=><details key={row.id} className="rounded border p-3 text-sm">
+        <summary className="cursor-pointer font-semibold">{SITE_KINDS[row.kind]} / {row.title} / {row.revision} / {row.status}</summary>
+        <p className="mt-2 whitespace-pre-wrap">{row.notes}</p>
+        <p className="mt-1 text-muted-foreground">{row.responsible_party??"Unassigned"}{row.due_on?" / Due "+row.due_on:""}{row.reviewed_on?" / Reviewed "+row.reviewed_on:""}</p>
+        {row.budget_cents!==null&&<p>Preliminary owner construction budget {formatCurrency(Number(row.budget_cents)/100)}</p>}
+        <a className="underline" href={row.source_url}>Supporting source</a>
+      </details>)}</div>
+      <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Add sourced site record</summary>
+        <ActionForm action={addEngineeringRecord.bind(null,params.id,"site")} submitLabel="Save site record revision">
+          <div className={grid}>
+            <Select name="kind" label="Record type" options={Object.entries(SITE_KINDS)}/>
+            <Field name="title" label="Title" required/><Field name="revision" label="Revision" required value="1"/>
+            <Select name="status" label="Status" options={[["open","Open"],["verified","Verified"],["resolved","Resolved"],["superseded","Superseded"]]}/>
+            <Field name="responsible_party" label="Responsible party"/>
+            <Field name="jurisdiction" label="Site licensing jurisdiction"/>
+            <Field name="source_url" label="Source URL" type="url" required/>
+            <Field name="reviewed_on" label="Reviewed date" type="date"/>
+            <Field name="due_on" label="Due date" type="date"/>
+            <Field name="budget" label="Preliminary owner budget ($)"/>
+          </div>
+          <label className="block">Requirements and findings<textarea name="notes" className={control} required maxLength={6000}/></label>
+        </ActionForm>
+      </details>
+    </Card>
+    {hasDelivery&&<>
+      <Card title="Engineering assignments and licenses">
+        <ul className="divide-y">{assignments.data.map(row=><li key={row.id} className="space-y-1 py-2 text-sm">
+          <strong>{row.person} / {ASSIGNMENT_ROLES[row.reviewer_role]} / {row.discipline}</strong>
+          {row.partner_org&&<p>Partner {row.partner_org}</p>}
+          <p>{row.license_source?<a className="underline" href={row.license_source}>{row.license_jurisdiction} license {row.license_reference} / Verified {row.license_verified_on} / Expires {row.license_expires_on}</a>:"License evidence unavailable"}</p>
+          <a className="underline" href={row.assignment_url}>Assignment source</a>
+        </li>)}</ul>
+        <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Add discipline or review assignment</summary>
+          <ActionForm action={addEngineeringRecord.bind(null,params.id,"assignment")} submitLabel="Save engineering assignment">
+            <div className={grid}>
+              <Select name="discipline" label="Discipline" options={disciplines}/>
+              <Select name="reviewer_role" label="Assigned role" options={Object.entries(ASSIGNMENT_ROLES)}/>
+              <Field name="person" label="Assignee" required/><Field name="partner_org" label="Engineering partner organization"/>
+              <Field name="source_url" label="Assignment source URL" type="url" required/>
+            </div>
+            <fieldset className="rounded border p-2"><legend>Verified professional license</legend><div className={grid}>
+              <Field name="license_jurisdiction" label="License jurisdiction"/><Field name="license_reference" label="License reference"/>
+              <Field name="license_verified_on" label="Verified date" type="date"/><Field name="license_expires_on" label="Expiration date" type="date"/>
+              <Field name="license_source" label="Licensing authority source URL" type="url"/>
+            </div></fieldset>
+          </ActionForm>
+        </details>
+      </Card>
+      <Card title="Deliverable revisions and issue gates">
+        {reviews?.error?<Empty>Review evidence unavailable.</Empty>:<div className="space-y-2">{deliverables.data.map(item=>
+          <RevisionCard key={item.id} item={item} reviews={(reviews?.data??[]).filter(row=>row.revision_id===item.id)} team={assignments.data}/>)}</div>}
+        <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Register a deliverable revision</summary>
+          <ActionForm action={addEngineeringRecord.bind(null,params.id,"deliverable")} submitLabel="Register drawing or document revision">
+            <div className={grid}>
+              <Field name="document_code" label="Document code" required/><Field name="title" label="Deliverable title" required/>
+              <Field name="revision" label="Revision" required/><Select name="discipline" label="Discipline" options={disciplines}/>
+              <Select name="stage" label="Deliverable stage" options={Object.entries(DELIVERY_STAGES)}/>
+              <Select name="author_id" label="Assigned author" options={assignments.data.filter(row=>["lead","partner","eor"].includes(row.reviewer_role)).map(row=>[row.id,row.person+" / "+row.discipline])}/>
+              <Field name="source_url" label="Revision source URL" type="url" required/><Field name="due_on" label="Delivery due date" type="date"/>
+            </div>
+          </ActionForm>
+        </details>
+      </Card>
+    </>}
+  </div>;
+}

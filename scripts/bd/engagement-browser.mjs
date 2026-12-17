@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export async function exerciseEngagementBrowser({ page, db, app, client, check }) {
+export async function exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId }) {
   const examples = [
     ["epc", "EPC construction", ["RFP and estimating", "Construction handoff", "Engineering", "Permitting", "Delivery reporting"]],
     ["preconstruction", "Complete preconstruction", ["RFP and estimating", "Feasibility", "Engineering", "Permitting", "Delivery reporting"]],
@@ -10,6 +10,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check }
     ["engineering_support", "Engineering production support", ["Drawing production"]],
   ];
   let productionHref;
+  let engineeringHref;
   for (const [kind, label, services] of examples) {
     await check("Configured engagement uses only relevant services: " + label, async () => {
       const title = "TEST - " + label;
@@ -40,6 +41,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check }
         await form.getByRole("button", { name: "Save milestone" }).click();
         await page.getByText("1 of 2 milestones verified").waitFor();
         await page.screenshot({ path: "horizon-browser-artifacts/engagement-production-support.png" });
+        engineeringHref = await page.getByRole("link", { name: "Open drawing production" }).getAttribute("href", { timeout: 1000 }).catch(() => null);
         productionHref = await page.getByRole("link", { name: "Manage professional service fees" }).getAttribute("href", { timeout: 1000 }).catch(() => null);
       }
     });
@@ -87,6 +89,53 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check }
       await costs.getByRole("button", { name: "Record actual cost" }).click();
       await page.getByText("$1,111.23", { exact: true }).waitFor();
       await page.screenshot({ path: "horizon-browser-artifacts/engagement-fees.png" });
+    });
+  }
+
+  if(engineeringHref) {
+    await check("Engineering issue requires independent field review and final QA", async () => {
+      const engagementId = engineeringHref.split("/").at(-2);
+      const active = await db.from("service_fee_revisions").select("id").eq("engagement_id",engagementId).eq("status","active").single();
+      assert.ifError(active.error);
+      const team = await db.from("engineering_assignments").insert([
+        { person:"TEST Drawing Author", reviewer_role:"lead" },
+        { person:"TEST Field Reviewer", reviewer_role:"field" },
+        { person:"TEST QA Reviewer", reviewer_role:"qa" },
+      ].map(person=>({...person,engagement_id:engagementId,discipline:"production",
+        assignment_url:"https://example.invalid/team",created_by:activeReviewerId}))).select("id,reviewer_role");
+      assert.ifError(team.error);
+      await page.goto(new URL(engineeringHref,app).href);
+      await page.getByText("Register a deliverable revision",{exact:true}).click();
+      const form = page.locator("form").filter({has:page.getByRole("button",{name:"Register drawing or document revision"})});
+      for(const [label,entry] of Object.entries({"Document code":"D-01","Deliverable title":"TEST production drawing","Revision":"1","Revision source URL":"https://example.invalid/drawing"})){
+        await form.getByLabel(label).fill(entry);
+      }
+      await form.getByLabel("Discipline").selectOption("production");
+      await form.getByLabel("Deliverable stage").selectOption("production");
+      await form.getByLabel("Assigned author").selectOption(team.data.find(row=>row.reviewer_role==="lead").id);
+      await form.getByRole("button",{name:"Register drawing or document revision"}).click();
+      const rev=page.locator("details").filter({has:page.locator("summary").filter({hasText:/^D-01/})});
+      await rev.locator("summary").click();
+      await rev.getByRole("button",{name:"Start deliverable work"}).click();
+      await rev.getByRole("button",{name:"Open issue review"}).click();
+      const issue=rev.locator("form").filter({has:page.getByRole("button",{name:"Record actual issuance"})});
+      await issue.getByLabel("Issue date").fill("2020-01-05");
+      await issue.getByLabel("Issue evidence URL").fill("https://example.invalid/issued");
+      await issue.getByLabel("The revision was issued").check();
+      await issue.getByRole("button",{name:"Record actual issuance"}).click();
+      await issue.getByRole("alert").getByText(/Independent constructability review and final QA/).waitFor();
+      for(const [role,label] of [["field","Record Independent constructability review"],["qa","Record Final engineering QA"]]){
+        const review=rev.locator("form").filter({has:page.getByRole("button",{name:label})});
+        await review.getByLabel("Assigned reviewer").selectOption(team.data.find(row=>row.reviewer_role===role).id);
+        await review.getByLabel("Review date").fill("2020-01-04");
+        await review.getByLabel("Review evidence URL").fill("https://example.invalid/check");
+        await review.getByLabel("Review decision").fill("TEST completed review.");
+        await review.getByRole("button",{name:label}).click();
+        await review.waitFor({state:"detached"});
+      }
+      await issue.getByRole("button",{name:"Record actual issuance"}).click();
+      await rev.locator("summary").filter({hasText:/issued/}).waitFor();
+      await page.screenshot({ path:"horizon-browser-artifacts/engineering-issue.png" });
     });
   }
 

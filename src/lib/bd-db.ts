@@ -234,6 +234,9 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         Args: { p_project: string; p_bidder: string; p_source: string; p_note: string };
         Returns: string;
       };
+      transition_engineering_revision: {
+        Args: {p_revision:string;p_status:string;p_issued_on:string|null;p_evidence:string|null}; Returns:string;
+      };
       transition_service_fee: {
         Args: {p_revision:string;p_action:string;p_note:string;p_signed:string|null;p_deposit:string|null;p_amanda:string|null};
         Returns: string;
@@ -255,6 +258,14 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      engineering_site_records: Table<import("@/lib/engagement-engineering").SiteRecord,
+        "engagement_id"|"kind"|"title"|"notes"|"source_url"|"status">;
+      engineering_assignments: Table<import("@/lib/engagement-engineering").EngineeringAssignment,
+        "engagement_id"|"discipline"|"reviewer_role"|"person"|"assignment_url">;
+      engineering_deliverable_revisions: Table<import("@/lib/engagement-engineering").DeliverableRevision,
+        "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
+      engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
+        "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
       service_catalog_versions: Table<import("@/lib/service-fees").CatalogVersion,
         "operating_company"|"service_code"|"name"|"revision"|"scope"|"inclusions"|"exclusions"|"deliverables"|"evidence_url">;
       service_fee_revisions: Table<import("@/lib/service-fees").FeeRevision,
