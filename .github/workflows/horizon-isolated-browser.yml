@@ -1,7 +1,7 @@
 name: Horizon isolated browser QA
 on:
   push:
-    branches: [qa-horizon-browser, phase-2-final-commercial-controls]
+    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees, phase-5-engineering, phase-6-permit-management, phase-7-portfolio-reporting, phase-8-owners-representation]
   workflow_dispatch:
 permissions:
   contents: read
@@ -77,6 +77,9 @@ jobs:
           jq -er '(.SERVICE_ROLE_KEY // .SECRET_KEY) | "SUPABASE_SERVICE_ROLE_KEY=" + .' "$RUNNER_TEMP/horizon-supabase.json" >> "$GITHUB_ENV"
           docker exec supabase_db_$(sed -n 's/^project_id = "\(.*\)"/\1/p' supabase/config.toml) psql -U postgres -At -c "select name from supabase_migrations.schema_migrations where name='0114_bd_commercial_integrity'" | grep -x 0114_bd_commercial_integrity
       - name: Boot application and verify login route
+        env:
+          RELAY_URL: http://127.0.0.1:3017
+          RELAY_SHARED_SECRET: horizon-isolated-quote-fixture
         shell: bash
         run: |
           set -euo pipefail

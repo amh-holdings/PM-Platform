@@ -1,6 +1,7 @@
 -- Isolated integration test fixture. Never use for a live database.
 create role anon; create role authenticated;
 create schema auth;
+grant usage on schema auth to authenticated;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.actor',true),'')::uuid$$;
 create function public.current_user_role() returns text language sql stable as $$select current_setting('test.role',true)$$;
 create table public.profiles(id uuid primary key);
@@ -55,3 +56,11 @@ create function public.bd_touch_updated_at() returns trigger language plpgsql as
 create trigger rfp_bidders_touch before update on public.rfp_bidders for each row execute function public.bd_touch_updated_at();
 
 create table public.takeoff_items(id uuid primary key default gen_random_uuid(),opportunity_id uuid not null references public.bd_opportunities(id),label text,quantity numeric,unit text not null,is_pay_item boolean not null default true,updated_at timestamptz not null default now());
+
+-- Base platform grants needed by the invoker-authorized portfolio reporting function.
+grant select on public.projects,public.cost_codes,public.schedule_tasks to authenticated;
+
+create table public.rfis(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
+create table public.project_submittals(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
+create table public.change_orders(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
+grant select on public.rfis,public.project_submittals,public.change_orders to authenticated;

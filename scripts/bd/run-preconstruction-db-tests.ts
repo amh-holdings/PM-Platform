@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
+import {permitRegisterSchedule,type ServicePermit,type PermitDependency} from "../../src/lib/service-permits";
+import {clientPortfolioCsv,portfolioFinancialTotals,type PortfolioDeliverySite} from "../../src/lib/portfolio-delivery";
 import {PGlite} from "@electric-sql/pglite";
 async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-3])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -253,6 +255,362 @@ async function main(){
   assert.deepEqual((await q<{extended_price:string}>("select extended_price from procurement_order_lines order by line_no"))
     .map(line=>Number(line.extended_price)),[33.73,66.27]);
   console.log("Procurement handoff draft scope, cent reconciliation, permissions and retry checked.");
+  const engagementKinds=[
+    ["epc",["commercial","sourcing","construction","engineering","permitting","reporting"]],
+    ["preconstruction",["commercial","sourcing","feasibility","engineering","permitting","reporting"]],
+    ["engineering_permitting",["commercial","engineering","permitting"]],
+    ["rfp_estimating",["commercial","sourcing"]],
+    ["owner_representation",["commercial","oversight","reporting"]],
+    ["engineering_support",["commercial","production"]],
+  ] as const;
+  for(const [index,[kind,services]] of Array.from(engagementKinds.entries())){
+    const parent=id(100+index);
+    await q("insert into bd_opportunities(id,company_id,name) values($1,$2,$3)",[parent,company,"TEST "+kind]);
+    await q("set role authenticated");
+    await role("bd");
+    const add=(codes:readonly string[])=>q<{id:string}>(`insert into service_engagements(
+      opportunity_id,engagement_type,operating_company,service_codes) values($1,$2,$3,$4::text[]) returning id`,
+      [parent,kind,index===0?"AHC":"AMH",codes]);
+    await assert.rejects(()=>add(services),/row-level security/);
+    await role("phil");
+    await assert.rejects(()=>add(["commercial","not_a_service"]),/available services/);
+    const [{id:engagementId}]=await add(services);
+    assert.equal((await q("select * from service_engagement_milestones where engagement_id=$1",[engagementId])).length,services.length);
+    await assert.rejects(()=>q("update service_engagement_milestones set status='verified' where engagement_id=$1 and milestone_key='scope'",[engagementId]),/check constraint/);
+    await q(`update service_engagement_milestones set status='verified',assigned_to='TEST Lead',
+      evidence_url='https://example.invalid/contract' where engagement_id=$1 and milestone_key='scope'`,[engagementId]);
+    await assert.rejects(()=>q("update service_engagement_milestones set status='planned' where engagement_id=$1 and milestone_key='scope'",[engagementId]),/Preserve the verified/);
+    await role("bd");
+    assert.equal((await q("select * from service_engagements where id=$1",[engagementId])).length,0);
+    assert.equal((await q("select * from service_engagement_milestones where engagement_id=$1",[engagementId])).length,0);
+    await q("reset role");
+    await role("phil");
+  }
+  assert.equal((await q("select * from service_engagements where project_id=$1",[project])).length,0,"legacy EPC stays unchanged");
+  console.log("All six engagement types, milestone requirements and existing authorization checked.");
+  await q("update bd_opportunities set portfolio_id=$1 where id=$2",[portfolio,id(102)]);
+  const catalog = (await q<{id:string}>(`insert into service_catalog_versions(
+    operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,evidence_url)
+    values('AMH','commercial','TEST scope','1','Scope','In','Out','Deliverable','https://example.invalid/scope') returning id`))[0].id;
+  const findEngagement=async(parent:string)=>(await q<{id:string}>("select id from service_engagements where opportunity_id=$1",[parent]))[0].id;
+  const fixedEngagement=await findEngagement(id(105));
+  const retainerEngagement=await findEngagement(id(102));
+  const makeFee=(engagement:string,mode:string,revision:string,purpose="base",rate:number|null=3456,fixedBase=123456)=>{
+    const fixed=mode==="fixed";
+    return q<{id:string;fee_cents:string;budget_cents:string;portfolio_id:string|null}>(`insert into service_fee_revisions(
+      engagement_id,catalog_version_id,revision,purpose,mode,term_months,base_fee_cents,jurisdiction_cents,complexity_cents,
+      hours,labor_rate_cents,partner_cents,other_cost_cents,basis,evidence_url)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,12.35,$10,2345,12,'Synthetic basis','https://example.invalid/fee')
+      returning id,fee_cents,budget_cents,portfolio_id`,
+      [engagement,catalog,revision,purpose,mode,fixed?1:6,fixed?fixedBase:200000,fixed?33:250,fixed?-21:-100,rate]);
+  };
+  const [{id:fixedFee,fee_cents:fixedTotal,budget_cents:costBudget}]=await makeFee(fixedEngagement,"fixed","Fix 1");
+  assert.equal(Number(fixedTotal),123468);
+  assert.equal(Number(costBudget),45039);
+  const [{id:retainerFee,fee_cents:retainerTotal,portfolio_id:feePortfolio}]=await makeFee(retainerEngagement,"retainer","Ret 1");
+  assert.equal(Number(retainerTotal),1200150);
+  assert.equal(feePortfolio,portfolio);
+  const [{id:unknownFee}]=await makeFee(fixedEngagement,"fixed","Unknown","amendment",null);
+  const approveFee=(fee:string)=>q("select transition_service_fee($1,'approve','Synthetic review')",[fee]);
+  const activateFee=(fee:string,deposit:string|null="https://example.invalid/deposit",amanda:string|null="https://example.invalid/amanda",existingTerms:string|null=null)=>
+    q("select transition_service_fee($1,'activate','Synthetic acceptance','https://example.invalid/signed',$2,$3,$4)",[fee,deposit,amanda,existingTerms]);
+  const importCost=()=>q(`insert into service_actual_costs(engagement_id,kind,posted_on,cents,description,source_url,source_ref)
+    values($1,'labor','2020-01-02',12345,'Synthetic cost','https://example.invalid/cost','one')`,[fixedEngagement]);
+  await assert.rejects(importCost,/Activate/);
+  await role("bd");await assert.rejects(()=>approveFee(fixedFee),/authorized/);
+  await role("phil");
+  await assert.rejects(()=>approveFee(unknownFee),/cost basis/);
+  await approveFee(fixedFee);await approveFee(retainerFee);
+  await assert.rejects(()=>activateFee(fixedFee,null),/signed proposal and deposit/);
+  await assert.rejects(()=>activateFee(fixedFee,undefined,null),/Amanda/);
+  await activateFee(fixedFee);await activateFee(retainerFee);
+  await importCost();
+  await assert.rejects(importCost,/duplicate|unique/i);
+  const actual=Number((await q<{total:string}>("select sum(cents) as total from service_actual_costs where engagement_id=$1",[fixedEngagement]))[0].total);
+  assert.equal(Number(fixedTotal)-actual,111123,"fixed-fee actual gross profit");
+  assert.equal(Number(costBudget)-actual,32694,"fixed-fee remaining budget");
+  assert.equal(Number(retainerTotal)-Number(costBudget),1155111,"retainer planned profit");
+  const feeRound=(n:number,fee:string|null)=>q(`insert into service_comment_rounds(engagement_id,round_number,fee_revision_id,source_url)
+    values($1,$2,$3,'https://example.invalid/comments')`,[fixedEngagement,n,fee]);
+  await feeRound(1,null);
+  await assert.rejects(()=>feeRound(2,fixedFee),/separate active fee/);
+  const [{id:commentFee}]=await makeFee(fixedEngagement,"fixed","Extra comment","additional_comments");
+  await approveFee(commentFee);
+  await assert.rejects(()=>activateFee(commentFee,undefined,null),/Amanda/);
+  await activateFee(commentFee,undefined,null,"https://example.invalid/existing-signed-terms");
+  await feeRound(2,commentFee);
+  await assert.rejects(()=>feeRound(3,commentFee),/duplicate|unique/i);
+  console.log("Fixed fee, portfolio retainer, gates and cent-exact profitability checked.");
+  const eng=retainerEngagement;
+  const paused=await findEngagement(id(101));
+  const putIntake=(engagement:string)=>q(`insert into engineering_site_records(engagement_id,kind,title,notes,jurisdiction,
+    source_url,reviewed_on,status) values($1,'intake','TEST Site','Synthetic site intake','VA','https://example.invalid/site','2020-01-02','verified')`,[engagement]);
+  await putIntake(eng);
+  const assign=(engagement:string,discipline:string,role:string,person:string,licensed=false,partner:string|null=null)=>
+    q<{id:string}>(`insert into engineering_assignments(engagement_id,discipline,reviewer_role,person,partner_org,assignment_url,
+      license_jurisdiction,license_reference,license_verified_on,license_expires_on,license_source)
+      values($1,$2,$3,$4,$5,'https://example.invalid/assignment',$6,$7,$8,$9,$10) returning id`,
+      [engagement,discipline,role,person,partner,...(licensed?["VA","TEST REGISTRATION","2020-01-01","2099-01-01","https://example.invalid/license"]:[null,null,null,null,null])]);
+  await assert.rejects(()=>assign(eng,"electrical","partner","TEST Electric"),/check constraint/);
+  const [{id:lead}]=await assign(eng,"civil","lead","TEST Author");
+  const [{id:eor}]=await assign(eng,"civil","eor","TEST EOR",true);
+  const [{id:unverifiedEor}]=await assign(eng,"civil","eor","TEST Unverified");
+  const [{id:field}]=await assign(eng,"civil","field","TEST Field");
+  const [{id:authorField}]=await assign(eng,"civil","field","TEST Author");
+  const [{id:qa}]=await assign(eng,"civil","qa","TEST QA");
+  const [{id:pausedAuthor}]=await assign(paused,"civil","lead","TEST Pending");
+  const drawing=(engagement:string,author:string,stage:string,rev:string)=>
+    q<{id:string}>(`insert into engineering_deliverable_revisions(engagement_id,document_code,title,revision,discipline,stage,author_id,source_url)
+      values($1,'SITE-P1','TEST Site Plan',$2,'civil',$3,$4,'https://example.invalid/drawing') returning id`,
+      [engagement,rev,stage,author]);
+  const [{id:sixty}]=await drawing(eng,lead,"sixty","60-A");
+  const [{id:pausedDrawing}]=await drawing(paused,pausedAuthor,"layout","LA");
+  const advance=(revision:string,target:string,issue:string|null=null)=>
+    q("select transition_engineering_revision($1,$2,$3,$4)",[revision,target,issue,issue?"https://example.invalid/issue":null]);
+  const engReview=(revision:string,kind:string,reviewer:string)=>
+    q(`insert into engineering_review_evidence(revision_id,kind,reviewer_id,evidence_url,reviewed_on,note)
+      values($1,$2,$3,'https://example.invalid/review','2020-01-03','Synthetic technical evidence')`,[revision,kind,reviewer]);
+  await assert.rejects(()=>advance(pausedDrawing,"working"),/authorization and deposit/);
+  await assert.rejects(()=>advance(sixty,"working"),/criteria approval/);
+  await assert.rejects(()=>engReview(sixty,"criteria",unverifiedEor),/verified coverage/);
+  await engReview(sixty,"criteria",eor);
+  await advance(sixty,"working");
+  await assert.rejects(()=>advance(sixty,"review"),/EOR acceptance/);
+  await engReview(sixty,"eor_sixty",eor);
+  await advance(sixty,"review");
+  await assert.rejects(()=>advance(sixty,"issued","2020-01-04"),/constructability review/);
+  await assert.rejects(()=>engReview(sixty,"constructability",authorField),/independent assigned field reviewer/);
+  await engReview(sixty,"constructability",field);
+  await engReview(sixty,"qa",qa);
+  await advance(sixty,"issued","2020-01-04");
+  const [{id:final}]=await drawing(eng,lead,"final","IFC-A");
+  await engReview(final,"criteria",eor);
+  await advance(final,"working");await advance(final,"review");
+  await engReview(final,"constructability",field);await engReview(final,"qa",qa);
+  await advance(final,"issued","2020-01-05");
+  assert.equal((await q<{status:string}>("select status from engineering_deliverable_revisions where id=$1",[sixty]))[0].status,"superseded");
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from engineering_deliverable_revisions")).length,0);
+  await q("reset role");await role("phil");
+  console.log("Feasibility source, EOR criteria and 60 percent, independent field and QA, and revision issue gates checked.");
+  const createPermit=(identifier:string,engagement=eng)=>q<ServicePermit>(`insert into service_permits(
+    engagement_id,identifier,title,jurisdiction,research_url,verified_on,requirements,submission_owner,
+    start_on,target_on,review_days,turnaround_days,owner_extra_cycles)
+    values($1,$2,'TEST permit','TEST AHJ','https://example.invalid/research','2020-01-01','TEST requirements',
+      'TEST lead','2020-01-01','2020-02-01',10,2,1) returning *`,[engagement,identifier]);
+  await assert.rejects(()=>createPermit("Wrong scope",fixedEngagement),/no permitting scope/);
+  const [permit]=await createPermit("01"), [dependent]=await createPermit("02");
+  const link=async (child:string,parent:string)=>
+    q<PermitDependency>("insert into service_permit_dependencies(permit_id,predecessor_id) values($1,$2) returning *",[child,parent]);
+  const dependencies=await link(dependent.id,permit.id);
+  await assert.rejects(()=>link(permit.id,dependent.id),/cycle/);
+  const iso=(value:unknown)=>value instanceof Date?value.toISOString().slice(0,10):String(value);
+  const networkPermits=[permit,dependent].map(row=>({...row,start_on:iso(row.start_on),target_on:iso(row.target_on)}));
+  const schedule=permitRegisterSchedule(networkPermits,dependencies);
+  assert.equal(schedule[1].pricingFinish,"2020-01-21");
+  assert.equal(schedule[1].ownerFinish,"2020-02-14");
+  assert.equal(schedule[1].floatDays,-13);
+  const permitStatus=(status:string,reference:string,application:string|null=null)=>q(
+    "select transition_service_permit($1,$2,'2020-01-05',$3,'Synthetic lifecycle','https://example.invalid/actual',$4)",
+    [permit.id,status,reference,application]);
+  const permitEvent=(kind:string,reference:string,related:string|null=null,feeCents:number|null=null)=>
+    q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url,related_event_id,fee_cents)
+      values($1,$2,'2020-01-04',$3,'Synthetic event','https://example.invalid/event',$4,$5) returning id`,
+      [permit.id,kind,reference,related,feeCents]);
+  await assert.rejects(()=>permitStatus("ready","Ready 1"),/portal audit/);
+  for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed"])await permitEvent(kind,kind);
+  await assert.rejects(()=>permitStatus("ready","Ready 1"),/required permit checklist/);
+  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
+    values($1,'TEST drainage plans','https://example.invalid/check','2020-01-04')`,[permit.id]);
+  await permitStatus("ready","Ready 1");
+  await assert.rejects(()=>permitStatus("submitted","Sub 1"),/application revision/);
+  const [{id:app1}]=await permitEvent("application","A1");
+  await permitStatus("submitted","Sub 1",app1);await permitStatus("agency_review","Cycle 1");
+  const [{id:comment}]=await permitEvent("comment","C1");
+  await assert.rejects(()=>permitStatus("approved","Approval 1"),/agency comments/);
+  await permitStatus("revision_required","Revisions");
+  const [{rows:revisionSnapshot}]=await q<{rows:PortfolioDeliverySite[]}>(
+    "select portfolio_delivery_snapshot($1,'AMH') as rows",[portfolio]);
+  assert.equal(revisionSnapshot[0].permit_ready,0);
+  assert.equal(revisionSnapshot[0].permit_revisions,1);
+  await assert.rejects(()=>permitStatus("ready","Ready 2"),/outstanding agency comments/);
+  await permitEvent("response","R1",comment);
+  const [{id:app2}]=await permitEvent("application","A2");
+  await permitStatus("ready","Ready 2");await assert.rejects(()=>permitStatus("submitted","Sub 2",app1),/new application revision/);
+  await permitStatus("submitted","Sub 2",app2);
+  await permitEvent("fee","Receipt",null,12345);
+  await permitStatus("agency_review","Cycle 2");
+  await permitEvent("condition","Condition 1");
+  await permitStatus("approved","Approval 1");await permitStatus("closed","Archive");
+  assert.equal((await q<{status:string}>("select status from service_permits where id=$1",[permit.id]))[0].status,"closed");
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from service_permits")).length,0);
+  await assert.rejects(()=>permitStatus("approved","Restricted"),/Not authorized/);
+  await q("reset role");await role("phil");
+  console.log("Permit research to approval, evidence, application revisions, fees, conditions and float checked.");
+  await q("update bd_opportunities set portfolio_id=$1 where id=$2",[portfolio,id(105)]);
+  await q("insert into bd_opportunities(id,company_id,name,project_id,portfolio_id) values($1,$2,'Duplicate link',$3,$4)",
+    [id(150),company,project,portfolio]);
+  const snapshotOf=async(companyName:string)=>(await q<{rows:PortfolioDeliverySite[]|null}>(
+    "select portfolio_delivery_snapshot($1,$2) as rows",[portfolio,companyName]))[0].rows;
+  const amh=(await snapshotOf("AMH"))!;
+  const ahc=(await snapshotOf("AHC"))!;
+  assert.deepEqual(amh.map(site=>site.name).sort(),["TEST engineering_permitting","TEST engineering_support"]);
+  assert.equal(ahc.length,1,"a project linked from two opportunities counts as one site");
+  const amhTotals=portfolioFinancialTotals(amh),ahcTotals=portfolioFinancialTotals(ahc);
+  assert.equal(String(amhTotals.fee_cents.cents),"1447086");
+  assert.equal(String(amhTotals.actual_cents.cents),"12345");
+  assert.equal(String(ahcTotals.epc_estimate_cents.cents),"10000");
+  assert.equal(amhTotals.epc_estimate_cents.recorded,0);
+  const csv=clientPortfolioCsv([...amh,{...amh[0],name:"=2+2"}]);
+  assert.match(csv,/"TEST engineering_support"/);
+  assert.match(csv,/"'=2\+2"/);
+  assert.doesNotMatch(csv,/1447086|12345|internal margin|buy-side|contractor|cost_cents/i);
+  await q("grant select on public.bd_precon_records to authenticated");
+  await q("set role authenticated");await role("bd");assert.equal(await snapshotOf("AMH"),null);
+  await q("reset role");await role("phil");
+  console.log("Portfolio site deduplication, entity isolation, exact totals and client-safe fields checked.");
+  const ownerEngagement=await findEngagement(id(104));
+  await q("update bd_opportunities set project_id=$1 where id=$2",[project,id(104)]);
+  const assignment=(name:string,role:string)=>q<{id:string}>(`insert into owner_rep_assignments(
+    engagement_id,name,role,authority_scope,source_url,starts_on)
+    values($1,$2,$3,'Synthetic defined authority','https://example.invalid/authority','2020-01-01') returning id`,[ownerEngagement,name,role]);
+  const [{id:representative}]=await assignment("TEST Independent Representative","representative");
+  const [{id:ownerContact}]=await assignment("TEST Owner Decision Contact","owner_contact");
+  const oversight=(kind:string,assigned:string,responsibility:string,summary:string|null,progress:number|null=null,amount:number|null=null,
+    relatedKind:string|null=null,relatedId:string|null=null)=>q<{id:string}>(`insert into owner_rep_records(
+      engagement_id,assignment_id,kind,responsibility,observed_on,title,internal_note,owner_summary,source_url,
+      progress_pct,budget_cents,related_kind,related_id)
+      values($1,$2,$3,$4,'2020-01-03','TEST review','INTERNAL RESTRICTED COST NOTE',$5,
+      'https://example.invalid/private-source',$6,$7,$8,$9) returning id`,
+    [ownerEngagement,assigned,kind,responsibility,summary,progress,amount,relatedKind,relatedId]);
+  const reviewOversight=(rec:string)=>q("select review_owner_oversight_record($1,'https://example.invalid/independent')",[rec]);
+  const [{id:observation}]=await oversight("observation",representative,"contractor","Verify laydown access before mobilization.");
+  await assert.rejects(()=>reviewOversight(observation),/authorization and deposit/);
+  const [{id:ownerFee}]=await makeFee(ownerEngagement,"fixed","Owner base");
+  await approveFee(ownerFee);await activateFee(ownerFee);
+  await reviewOversight(observation);
+  await assert.rejects(()=>oversight("owner_decision",representative,"owner","Invalid assumed action."),/owner contact/);
+  const [{id:ownerDecision}]=await oversight("owner_decision",ownerContact,"owner","Owner recorded approval of access planning.");
+  await reviewOversight(ownerDecision);
+  const [{id:changeReview}]=await oversight("change_recommendation",representative,"owner","Review proposed alternate gate.",null,719);
+  await reviewOversight(changeReview);
+  const [{id:rfi}]=await q<{id:string}>("insert into rfis(project_id) values($1) returning id",[project]);
+  const [{id:rfiReview}]=await oversight("rfi_review",representative,"designer","Design response pending.",null,null,"rfi",rfi);
+  await reviewOversight(rfiReview);
+  await assert.rejects(()=>oversight("rfi_review",representative,"designer","Foreign source",null,null,"rfi",id(999)),/linked project/);
+  const [{id:progressRecord}]=await oversight("progress",representative,"contractor","Mobilization progress observed.",12.5);
+  await reviewOversight(progressRecord);
+  await oversight("escalation",representative,"owner","DRAFT SHOULD NOT EXPORT");
+  const freezeOwner=()=>q<{id:string}>(`select freeze_owner_oversight_report($1,'TEST Owner Advisory','2020-01-01','2020-01-05','Synthetic review') as id`,
+    [ownerEngagement]);
+  const [{id:ownerReport}]=await freezeOwner();
+  assert.equal((await freezeOwner())[0].id,ownerReport);
+  const frozenOwner=(await q<{report_json:unknown}>("select report_json from owner_rep_reports where id=$1",[ownerReport]))[0].report_json;
+  assert.match(JSON.stringify(frozenOwner),/Review proposed alternate gate/);
+  assert.match(JSON.stringify(frozenOwner),/owner_decision/);
+  assert.doesNotMatch(JSON.stringify(frozenOwner),/RESTRICTED|private-source|DRAFT SHOULD NOT EXPORT|719/);
+  assert.equal(Number((await q<{contract_value:string}>("select contract_value from projects where id=$1",[project]))[0].contract_value),120);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from owner_rep_reports")).length,0);
+  await assert.rejects(freezeOwner,/Not authorized/);
+  await q("reset role");await role("phil");
+  console.log("Owner representation authority, sources, advisory review, permissions and clean frozen report checked.");
+  const addLockedSite=async(n:number)=>{
+    await q("insert into bd_opportunities(id,company_id,name,portfolio_id) values($1,$2,$3,$4)",[id(n),company,"TEST fixed-rate site "+n,portfolio]);
+    return (await q<{id:string}>(`insert into service_engagements(opportunity_id,engagement_type,operating_company,service_codes)
+      values($1,'rfp_estimating','AMH','{commercial}') returning id`,[id(n)]))[0].id;
+  };
+  const lockedSite=await addLockedSite(210),nextSite=await addLockedSite(211);
+  const [{id:lockFirst}]=await makeFee(lockedSite,"fixed","First fixed site");
+  await approveFee(lockFirst);await activateFee(lockFirst);
+  const [{id:lockMismatch}]=await makeFee(nextSite,"fixed","Mismatched fixed site","base",3456,123457);
+  await approveFee(lockMismatch);
+  await assert.rejects(()=>activateFee(lockMismatch),/first contracted site set this portfolio fixed rate/);
+  const [{id:lockMatch}]=await makeFee(nextSite,"fixed","Matched fixed site");
+  await approveFee(lockMatch);await activateFee(lockMatch);
+  console.log("Fixed pricing carried across portfolio sites and existing signed comment terms verified.");
+  // Carry a complete distributed-generation engagement through the delivery registers and its portfolio snapshot.
+  const dgOpportunity=id(101);
+  const dgPortfolio=id(212);
+  await q("insert into bd_portfolios(id,company_id,name) values($1,$2,'TEST DG Delivery')",[dgPortfolio,company]);
+  await q("update bd_opportunities set portfolio_id=$1 where id=$2",[dgPortfolio,dgOpportunity]);
+  const [{id:dgFee}]=await makeFee(paused,"fixed","DG contracted scope");
+  await approveFee(dgFee);await activateFee(dgFee);
+  await putIntake(paused);
+  for(const kind of ["constraint","source_document","survey","geotechnical","environmental","interconnection","owner_budget","criteria"]){
+    await q(`insert into engineering_site_records(engagement_id,kind,title,notes,jurisdiction,source_url,reviewed_on,status,budget_cents)
+      values($1,$2,$2,'Reviewed synthetic DG source','VA','https://example.invalid/dg-source','2020-01-02','verified',$3)`,
+      [paused,kind,kind==="owner_budget"?9876543:null]);
+  }
+  await assign(paused,"electrical","partner","TEST Electrical Partner",false,"TEST Independent Engineering");
+  const [{id:dgEor}]=await assign(paused,"civil","eor","TEST DG EOR",true);
+  const [{id:dgField}]=await assign(paused,"civil","field","TEST DG Field");
+  const [{id:dgQa}]=await assign(paused,"civil","qa","TEST DG QA");
+  await engReview(pausedDrawing,"criteria",dgEor);
+  await advance(pausedDrawing,"working");await advance(pausedDrawing,"review");
+  await engReview(pausedDrawing,"constructability",dgField);await engReview(pausedDrawing,"qa",dgQa);
+  await advance(pausedDrawing,"issued","2020-01-05");
+  const [dgPermit]=await createPermit("TEST DG grading",paused);
+  for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed","condition"]){
+    await q(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
+      values($1,$2,'2020-01-04',$2,'Synthetic DG protocol','https://example.invalid/dg-protocol')`,[dgPermit.id,kind]);
+  }
+  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
+    values($1,'TEST DG approved layout','https://example.invalid/dg-layout','2020-01-04')`,[dgPermit.id]);
+  const [{id:dgApplication}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
+    values($1,'application','2020-01-04','DG R1','Synthetic application','https://example.invalid/dg-application') returning id`,[dgPermit.id]);
+  for(const status of ["ready","submitted","agency_review","approved"]){
+    await q("select transition_service_permit($1,$2,'2020-01-05',$2,'Synthetic DG decision','https://example.invalid/dg-decision',$3)",
+      [dgPermit.id,status,status==="submitted"?dgApplication:null]);
+  }
+  await q("insert into rfp_rounds(id,opportunity_id,label) values($1,$2,'TEST DG contractor evaluation')",[id(213),dgOpportunity]);
+  await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'TEST DG Bidder','civil','received')",[id(214),id(213)]);
+  await q("insert into rfp_bid_lines(id,bidder_id,package,description,amount,sort_order) values($1,$2,'civil','DG site package',911.37,1)",[id(215),id(214)]);
+  await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=911.37 where id=$1",[id(214)]);
+  await q(`update service_engagement_milestones set status='verified',assigned_to='TEST DG delivery lead',
+    evidence_url='https://example.invalid/dg-readiness' where engagement_id=$1 and milestone_key in ('packages','feasibility','design','permit','report')`,[paused]);
+  const [{rows:dgReport}]=await q<{rows:PortfolioDeliverySite[]}>(
+    "select portfolio_delivery_snapshot($1,'AMH') as rows",[dgPortfolio]);
+  assert.equal(dgReport.length,1);
+  assert.equal(dgReport[0].project_id,null);
+  assert.equal(Number(dgReport[0].verified_work),6);
+  assert.equal(Number(dgReport[0].deliverable_issued),1);
+  assert.equal(Number(dgReport[0].permit_approved),1);
+  assert.equal(dgReport[0].owner_budget_cents,"9876543");
+  assert.equal(dgReport[0].fee_cents,"123468");
+  assert.match(clientPortfolioCsv(dgReport),/TEST preconstruction/);
+  assert.doesNotMatch(clientPortfolioCsv(dgReport),/9876543|123468|DG Bidder/);
+
+  const [{id:scopeFee}]=await makeFee(eng,"fixed","Permit response scope","additional_scope");
+  await approveFee(scopeFee);
+  await assert.rejects(()=>activateFee(scopeFee,undefined,null),/Amanda/);
+  await activateFee(scopeFee);
+  const retainerActual=54321;
+  await q(`insert into service_actual_costs(engagement_id,kind,posted_on,cents,description,source_url,source_ref)
+    values($1,'partner','2020-01-06',$2,'Synthetic partner delivery','https://example.invalid/partner','DG-PORTFOLIO-1')`,
+    [eng,retainerActual]);
+  const recomputed=portfolioFinancialTotals((await snapshotOf("AMH"))!);
+  assert.equal(String(recomputed.fee_cents.cents),String(1200150+5*123468));
+  assert.equal(String(recomputed.actual_cents.cents),String(actual+retainerActual));
+  assert.equal(Number(retainerTotal)-retainerActual,1145829);
+
+  const [{id:escalated}]=await oversight("escalation",representative,"owner","Escalate the outstanding permit timing.");
+  await reviewOversight(escalated);
+  const [{id:ownerBudget}]=await oversight("owner_budget",representative,"owner","Owner reviewed the updated budget basis.",null,102030);
+  await reviewOversight(ownerBudget);
+  const [{id:ownerSchedule}]=await q<{id:string}>(`insert into owner_rep_records(
+    engagement_id,assignment_id,kind,responsibility,observed_on,title,internal_note,owner_summary,source_url,baseline_on,forecast_on)
+    values($1,$2,'schedule','contractor','2020-01-03','TEST schedule review','Internal forecast note',
+      'Milestone moved by two days.','https://example.invalid/dg-schedule','2020-01-07','2020-01-09') returning id`,[ownerEngagement,representative]);
+  await reviewOversight(ownerSchedule);
+  const [{id:updatedOwnerReport}]=await q<{id:string}>(`select freeze_owner_oversight_report(
+    $1,'TEST Owner Escalation','2020-01-01','2020-01-06','Synthetic second review') as id`,[ownerEngagement]);
+  const updatedOwner=(await q<{report_json:unknown}>("select report_json from owner_rep_reports where id=$1",[updatedOwnerReport]))[0].report_json;
+  assert.match(JSON.stringify(updatedOwner),/Escalate the outstanding permit timing/);
+  assert.match(JSON.stringify(updatedOwner),/Milestone moved by two days/);
+  assert.doesNotMatch(JSON.stringify(updatedOwner),/102030|Internal forecast note/);
+  console.log("DG readiness handoff, retainer actuals, additional scope and owner escalation reconciled.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

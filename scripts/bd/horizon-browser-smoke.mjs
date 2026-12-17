@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { chromium } from "playwright";
@@ -69,7 +70,7 @@ try {
   });
   assert.equal(report.failed, 0, "Login is required");
   const opportunity = "TEST - Horizon Solar Energy";
-  await check("Create Horizon Solar 35 MWdc through the opportunity form", async () => {
+  await check("Create Horizon Solar 35 MWdc and 20 MWh BESS through the opportunity form", async () => {
     await page.getByRole("link", { name: "Opportunities", exact: true }).click();
     await page.getByRole("link", { name: "New opportunity", exact: true }).click();
     await page.getByLabel("Project name").fill(opportunity);
@@ -77,12 +78,14 @@ try {
     await page.getByLabel("State", { exact: true }).fill("DE");
     await page.getByLabel("County", { exact: true }).fill("Kent");
     await page.getByLabel("Size (MW DC)").fill("35");
+    await page.getByLabel("Storage (MWh)").fill("20");
     await page.getByRole("button", { name: "Create opportunity", exact: true }).click();
     await page.getByRole("heading", { name: opportunity, exact: true }).waitFor();
     const { data, error } = await db.from("bd_opportunities")
-      .select("name,size_mw_dc").eq("name", opportunity).single();
+      .select("name,size_mw_dc,size_mwh").eq("name", opportunity).single();
     assert.ifError(error);
     assert.equal(Number(data.size_mw_dc), 35);
+    assert.equal(Number(data.size_mwh), 20);
   });
   assert.equal(report.failed, 0, "Horizon opportunity is required");
   const workspaces = [
@@ -221,6 +224,38 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await exerciseCommercialBrowser({ page, db, urls, opportunity, check });
+  if (existsSync("db/migrations/0124_internal_engagement_workspaces.sql")) {
+    const { exerciseEngagementBrowser } = await import("./engagement-browser.mjs");
+    const internal = await exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId: auth.user.id });
+    if(internal.oversightHref && internal.clientReportHref) {
+      await check("BD-role direct URLs cannot reach owner oversight or client report export", async () => {
+        const viewerEmail = "horizon-bd-viewer@example.invalid";
+        const viewerPassword = randomUUID() + "!aB1";
+        const viewer = await db.auth.admin.createUser({email:viewerEmail,password:viewerPassword,email_confirm:true});
+        assert.ifError(viewer.error);
+        const profile = await db.from("profiles").upsert({id:viewer.data.user.id,email:viewerEmail,role:"bd"});
+        assert.ifError(profile.error);
+        const restricted = await browser.newContext();
+        try {
+          await restricted.route("**/*", async r=>{
+            if(["localhost","127.0.0.1"].includes(new URL(r.request().url()).hostname))await r.continue();
+            else await r.abort();
+          });
+          const signed=await restricted.newPage();
+          await signed.goto(new URL("/bd/dashboard",app).href);
+          await signed.getByRole("button",{name:"Sign in with a password instead"}).click();
+          await signed.getByLabel("Email",{exact:true}).fill(viewerEmail);
+          await signed.getByLabel("Password",{exact:true}).fill(viewerPassword);
+          await signed.getByRole("button",{name:"Sign in",exact:true}).click();
+          await signed.getByRole("heading",{name:"Preconstruction command center",exact:true}).waitFor();
+          await signed.goto(new URL(internal.oversightHref,app).href);
+          assert.equal(await signed.getByRole("heading",{name:"Owner's representation",exact:true}).count(),0);
+          const exportResponse=await restricted.request.get(new URL(internal.clientReportHref,app).href);
+          assert.equal(exportResponse.status(),404);
+        } finally {await restricted.close();}
+      });
+    }
+  }
 } catch (error) {
   await page.screenshot({ path: "horizon-browser-artifacts/setup-state.png" }).catch(() => {});
   throw error;

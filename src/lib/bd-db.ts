@@ -234,6 +234,21 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         Args: { p_project: string; p_bidder: string; p_source: string; p_note: string };
         Returns: string;
       };
+      review_owner_oversight_record: {Args:{p_record:string;p_review_source:string};Returns:string};
+      freeze_owner_oversight_report: {
+        Args:{p_engagement:string;p_title:string;p_start:string;p_end:string;p_note:string};Returns:string;
+      };
+      portfolio_delivery_snapshot: {Args:{p_portfolio:string;p_company:string};Returns:import("@/lib/database.types").Json};
+      transition_service_permit: {
+        Args: {p_permit:string;p_status:string;p_on:string;p_ref:string;p_note:string;p_source:string;p_application:string|null};Returns:string;
+      };
+      transition_engineering_revision: {
+        Args: {p_revision:string;p_status:string;p_issued_on:string|null;p_evidence:string|null}; Returns:string;
+      };
+      transition_service_fee: {
+        Args: {p_revision:string;p_action:string;p_note:string;p_signed:string|null;p_deposit:string|null;p_amanda:string|null;p_existing_terms:string|null};
+        Returns: string;
+      };
       bd_scenario_basis: {
         Args: { p_opportunity: string };
         Returns: import("@/lib/database.types").Json;
@@ -251,6 +266,41 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       transfer_bd_project: { Args: { p_opp_id: string; p_name: string; p_client: string | null; p_contract: number | null; p_mw: number | null; p_zip: string | null; p_ntp: string | null; p_cod: string | null }; Returns: string };
     };
     Tables: T & {
+      project_submittals: Table<{id:string;project_id:string;submittal_no:number;subject:string|null;submitted_on:string},
+        "project_id"|"submittal_no"|"submitted_on">;
+      owner_rep_assignments: Table<import("@/lib/owner-representation").OversightAssignment,
+        "engagement_id"|"name"|"role"|"authority_scope"|"source_url"|"starts_on">;
+      owner_rep_records: Table<import("@/lib/owner-representation").OversightRecord,
+        "engagement_id"|"assignment_id"|"kind"|"responsibility"|"observed_on"|"title"|"internal_note"|"source_url">;
+      owner_rep_reports: Table<import("@/lib/owner-representation").OversightReport,
+        "engagement_id"|"title"|"period_start"|"period_end"|"report_json"|"review_note"|"reviewed_by">;
+      portfolio_contractor_reviews: Table<import("@/lib/portfolio-delivery").PortfolioContractorReview,
+        "portfolio_id"|"opportunity_id"|"contractor"|"scope"|"decision"|"decision_basis"|"source_url"|"reviewed_on">;
+      service_permits: Table<import("@/lib/service-permits").ServicePermit,
+        "engagement_id"|"identifier"|"title"|"jurisdiction"|"research_url"|"verified_on"|"requirements"|"submission_owner"|"start_on"|"review_days">;
+      service_permit_dependencies: Table<import("@/lib/service-permits").PermitDependency,"permit_id"|"predecessor_id">;
+      service_permit_checklist: Table<import("@/lib/service-permits").PermitChecklist,"permit_id"|"title">;
+      service_permit_events: Table<import("@/lib/service-permits").PermitEvent,"permit_id"|"kind"|"event_on"|"reference"|"notes"|"source_url">;
+      engineering_site_records: Table<import("@/lib/engagement-engineering").SiteRecord,
+        "engagement_id"|"kind"|"title"|"notes"|"source_url"|"status">;
+      engineering_assignments: Table<import("@/lib/engagement-engineering").EngineeringAssignment,
+        "engagement_id"|"discipline"|"reviewer_role"|"person"|"assignment_url">;
+      engineering_deliverable_revisions: Table<import("@/lib/engagement-engineering").DeliverableRevision,
+        "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
+      engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
+        "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      service_catalog_versions: Table<import("@/lib/service-fees").CatalogVersion,
+        "operating_company"|"service_code"|"name"|"revision"|"scope"|"inclusions"|"exclusions"|"deliverables"|"evidence_url">;
+      service_fee_revisions: Table<import("@/lib/service-fees").FeeRevision,
+        "engagement_id"|"catalog_version_id"|"revision"|"purpose"|"mode"|"base_fee_cents"|"basis"|"evidence_url">;
+      service_fee_events: Table<import("@/lib/service-fees").ServiceFeeEvent, "revision_id"|"event"|"note"|"actor_id">;
+      service_actual_costs: Table<import("@/lib/service-fees").ServiceCost,
+        "engagement_id"|"kind"|"posted_on"|"cents"|"description"|"source_url"|"source_ref">;
+      service_comment_rounds: Table<import("@/lib/service-fees").CommentRound, "engagement_id"|"round_number"|"source_url">;
+      service_engagements: Table<import("@/lib/service-engagements").ServiceEngagement,
+        "engagement_type"|"operating_company"|"service_codes">;
+      service_engagement_milestones: Table<import("@/lib/service-engagements").ServiceMilestone,
+        "engagement_id"|"milestone_key"|"service_code"|"label"|"sequence">;
       bd_proposal_template_versions: Table<import("@/lib/bd-template-versions").ProposalTemplateVersion,
         "template_name"|"revision"|"file_sha256"|"source_url"|"review_note">;
       bd_handoff_procurement_drafts: Table<{
