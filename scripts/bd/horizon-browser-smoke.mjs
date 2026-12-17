@@ -204,9 +204,15 @@ try {
       await page.setViewportSize({ width, height });
       await page.goto(urls.get("Estimating").href);
       await page.evaluate(() => document.documentElement.classList.add("dark"));
-      const signOut = page.getByRole("button", { name: "Sign out" });
-      const signOutColor = await signOut.evaluate(element => getComputedStyle(element).color);
-      const headerColor = await page.getByRole("link", { name: "AHC PM" }).evaluate(element => getComputedStyle(element).color);
+      await page.getByRole("button", { name: "Sign out" }).evaluate(async button => {
+        // Reading computed styles starts the color transition after the theme change.
+        getComputedStyle(button).color;
+        await Promise.all(button.getAnimations().map(animation => animation.finished));
+      });
+      const signOutColor = await page.getByRole("button", { name: "Sign out" })
+        .evaluate(button => getComputedStyle(button).color);
+      const headerColor = await page.getByRole("link", { name: "AHC PM" })
+        .evaluate(link => getComputedStyle(link).color);
       assert.equal(signOutColor, headerColor, "Sign out follows readable dark-mode foreground text");
       await page.getByRole("heading", { name: "Estimating", exact: true }).first().waitFor();
       await page.screenshot({ path: `horizon-browser-artifacts/${label}-dark-estimating.png` });
