@@ -40,6 +40,24 @@ const sell=ownerSellLines({sheet:{precon_weeks:0,construction_weeks:0,closeout_w
 if(!sell||sell.reduce((sum,x)=>sum+x.cents,0)!==41000||sell.find(x=>x.code==="H-INS")?.cents!==300)throw Error("Owner sell allocation did not reconcile.");
 console.log("Owner allocation cents tie-out passed");
 
+import { ownerLineAllocations, readOwnerMapping } from "../../src/lib/bd-owner-form-mapping";
+const odd = { code: "C-1", label: "Civil", cents: 10001 };
+const destinations = [
+  { sheet: "Owner", cell: "A1", basisPoints: 5000 },
+  { sheet: "Owner", cell: "XFD1048576", basisPoints: 5000 },
+];
+assert.deepEqual(ownerLineAllocations(odd, destinations, ["Owner"]).map(row => row.cents), [5001, 5000]);
+assert.equal(ownerLineAllocations({ ...odd, cents: Number.MAX_SAFE_INTEGER }, destinations, ["Owner"])
+  .reduce((sum, row) => sum + row.cents, 0), Number.MAX_SAFE_INTEGER);
+assert.throws(() => ownerLineAllocations(odd, destinations.slice(0, 1), ["Owner"]), /100%/);
+assert.throws(() => ownerLineAllocations(odd, [destinations[0], destinations[0]], ["Owner"]), /same cell/);
+assert.throws(() => ownerLineAllocations(odd, [{ ...destinations[0], cell: "XFE1" }], ["Owner"]), /invalid/);
+const mappingVersion = { version: 1, workbookSha256: "a".repeat(64), mapping: { "C-1": destinations } };
+assert.deepEqual(readOwnerMapping(mappingVersion, mappingVersion.workbookSha256, [odd.code])[odd.code], destinations);
+assert.throws(() => readOwnerMapping(mappingVersion, "b".repeat(64), [odd.code]), /different workbook/);
+assert.equal(readOwnerMapping({ "C-1": { sheet: "Owner", cell: "a1" } }, "", [odd.code])[odd.code][0].basisPoints, 10_000);
+console.log("Owner form split allocation and workbook revision checks passed");
+
 // Frozen commercial comparison: reject missing/partial or unreconciled snapshots.
 import { frozenCommercialBasis, commercialBridge } from "../../src/lib/bd-commercial-evolution";
 import type { Json } from "../../src/lib/database.types";

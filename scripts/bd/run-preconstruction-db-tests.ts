@@ -5,7 +5,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-8])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -104,6 +104,21 @@ async function main(){
   assert.equal((await q("select * from bd_alert_rule_revisions")).length,2);
   assert.equal((await q("select * from bd_vendor_revisions")).length,1);
   console.log("Commercial control revision integrity checks passed.");
+  const insertPermitPlan = () => q(`insert into bd_permit_plan_revisions
+    (opportunity_id,jurisdiction,jurisdiction_source,reviewed_on,start_date,activities,protocol,review_note)
+    values($1,'Test AHJ','https://example.invalid/ahj','2020-01-01','2020-01-02','[{}]','{}','Synthetic plan')`,[opp]);
+  await q("set role authenticated");
+  await role("bd");
+  await assert.rejects(insertPermitPlan, /row-level security/);
+  await role("phil");
+  await insertPermitPlan();
+  await role("bd");
+  assert.equal((await q("select * from bd_permit_plan_revisions")).length,0);
+  await q("reset role");
+  await role("phil");
+  await assert.rejects(()=>q("update bd_permit_plan_revisions set jurisdiction='Altered'"),/immutable/);
+  console.log("Reviewed permit plan migration, permissions and immutability checked.");
+
   const snapshot={rollup:{sections:{C:100},sell:120,profit:20,missing:0,selfPending:0}};
   await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',120,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[draft,opp,JSON.stringify(snapshot),JSON.stringify([{category:"civil",label:"Civil",amount:120}])]);
   assert.equal((await q("select * from bd_bids")).length,0,"draft does not count as submitted");

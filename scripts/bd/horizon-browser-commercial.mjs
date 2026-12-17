@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import XLSX from "xlsx";
@@ -77,23 +78,42 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     await page.getByRole("heading", { name: "Owner bid form mapping" }).waitFor();
     const sheetName = "Owner Pricing";
     const labels = { A: "General conditions", B: "Engineering", C: "Civil", D: "Equipment", E: "Mechanical", F: "Electrical", G: "Commissioning", H: "Other commercial" };
-    const scopeCodes = (await page.getByRole("table").locator("tbody tr td:first-child span").allTextContents())
-      .map((code) => code.trim());
-    assert(scopeCodes.length, "No owner allocation rows");
-    const buckets = [...new Set(scopeCodes.map((code) => code[0]))];
     const workbook = XLSX.utils.book_new();
-    const tab = XLSX.utils.aoa_to_sheet([["Horizon Solar 35 MWdc - TEST", "USD"], ...buckets.map((code) => [labels[code] ?? code, 0])]);
+    const tab = XLSX.utils.aoa_to_sheet([
+      ["Horizon Solar 35 MWdc - TEST", "USD"],
+      ...Object.values(labels).map((label) => [label, 0]),
+      ["Alternate civil scope", 0],
+    ]);
     XLSX.utils.book_append_sheet(workbook, tab, sheetName);
     const bytes = XLSX.write(workbook, { bookType: "xlsx", type: "buffer" });
     await page.locator('input[accept=".xlsx"]').setInputFiles({
       name: "Horizon_Owner_Pricing_TEST.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: bytes,
     });
-    const mapping = Object.fromEntries(scopeCodes.map((code) => [code, { sheet: sheetName, cell: "B" + (2 + buckets.indexOf(code[0])) }]));
-    await page.locator('input[accept=".json"]').setInputFiles({
-      name: "horizon-mapping.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(mapping)),
+    const scopeCodes = await page.locator("[data-scope-code]").evaluateAll(
+      (rows) => rows.map(row => row.dataset.scopeCode),
+    );
+    assert(scopeCodes.length, "No owner allocation rows");
+    const buckets = Object.keys(labels);
+    const mapping = Object.fromEntries(scopeCodes.map((code) => [code, [{
+      sheet: sheetName, cell: "B" + (2 + buckets.indexOf(code[0])), basisPoints: 10_000,
+    }]]));
+    const splitCode = scopeCodes.find(code => code.startsWith("C-"));
+    assert(splitCode, "A civil line is required for a split");
+    mapping[splitCode][0].basisPoints = 7500;
+    mapping[splitCode].push({ sheet: sheetName, cell: "B10", basisPoints: 2500 });
+    const mappingFile = { version: 1, workbookSha256: createHash("sha256").update(bytes).digest("hex"), mapping };
+    const loadMapping = (data) => page.locator('input[accept=".json"]').setInputFiles({
+      name: "horizon-mapping.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
     });
-    await page.getByText("0 scope allocations still need a valid target.", { exact: false }).waitFor();
-    await page.getByLabel("I reviewed the proposed allocation, target cells and original owner file.").check();
+    await loadMapping({ ...mappingFile, workbookSha256: "0".repeat(64) });
+    await page.getByRole("alert").getByText("This mapping version belongs to a different workbook.").waitFor();
+    await loadMapping(mappingFile);
+    await page.getByText("0 scope allocations need review.", { exact: false }).waitFor();
+    await page.getByLabel("I reviewed the allocations, target cells and original owner workbook.").check();
+    const pendingMapping = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Save reviewed mapping" }).click();
+    const savedMapping = await pendingMapping;
+    assert.deepEqual(JSON.parse(await readFile(await savedMapping.path(), "utf8")), mappingFile);
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Export populated owner XLSX" }).click();
     const download = await pending;
@@ -102,7 +122,8 @@ export async function exerciseCommercialBrowser({ page, db, urls, opportunity, c
     const exported = XLSX.read(await readFile(path), { type: "buffer" }).Sheets[sheetName];
     assert.equal(exported.A1.v, "Horizon Solar 35 MWdc - TEST");
     const total = buckets.reduce((sum, _, index) => sum + cents(exported["B" + (index + 2)].v), 0);
-    assert.equal(total, cents(draft.price));
+    assert(cents(exported.B10.v) > 0, "The alternately mapped cell must contain its split share");
+    assert.equal(total + cents(exported.B10.v), cents(draft.price));
   });
   await check("Populate and inspect the approved proposal DOCX", async () => {
     await page.goto(proposals.href);
