@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 
 export async function exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId }) {
   const examples = [
@@ -82,32 +83,75 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       const bidder = await db.from("rfp_bidders").select("id").eq("round_id", roundId).single();
       assert.ifError(bidder.error);
       const quoteUrl = roundUrl + "?lines=" + bidder.data.id;
-      await page.getByRole("link", { name: "Enter quote lines" }).click();
-      const addLine = page.locator("form").filter({ has: page.getByPlaceholder("Add a line") });
-      await addLine.getByPlaceholder("Add a line").fill("Civil site preparation");
-      await addLine.locator('[name="amount"]').fill("1900.27");
-      await addLine.getByRole("button", { name: "Add", exact: true }).click();
-      const line = page.locator("form").filter({ has: page.locator('input[value="Civil site preparation"]') });
-      await line.getByRole("button", { name: "Save", exact: true }).waitFor();
+      const fixtureAddress = new URL(process.env.RELAY_URL);
+      assert.equal(fixtureAddress.hostname, "127.0.0.1");
+      assert.equal(process.env.RELAY_SHARED_SECRET, "horizon-isolated-quote-fixture");
+      const quoteFiles = new Map([
+        ["TEST-civil-quote-R1.csv", 1900.27],
+        ["TEST-civil-quote-R2.csv", 2000.31],
+      ]);
+      const extractionFixture = createServer(async (request, response) => {
+        try {
+          assert.equal(request.method, "POST");
+          assert.equal(request.url, "/extract-bid");
+          assert.equal(request.headers.authorization, "Bearer horizon-isolated-quote-fixture");
+          const chunks = [];
+          for await (const chunk of request) chunks.push(chunk);
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          const amount = quoteFiles.get(body.file_name);
+          assert(amount !== undefined);
+          assert.equal(body.firm, "TEST Civil Bidder");
+          assert(body.text.includes("Civil site preparation," + amount));
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({
+            printed_total: amount,
+            lines: [{ package: "civil", description: "Civil site preparation", amount, source_ref: body.file_name + " row 2" }],
+          }));
+        } catch (error) {
+          response.writeHead(400, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ error: String(error) }));
+        }
+      });
+      await new Promise((resolve, reject) => {
+        extractionFixture.once("error", reject);
+        extractionFixture.listen(Number(fixtureAddress.port), fixtureAddress.hostname, resolve);
+      });
+      extractionFixture.unref();
+      async function uploadQuote(filename, link) {
+        await page.getByRole("link", { name: link, exact: true }).click();
+        await page.locator('input[type="file"][name="file"]').setInputFiles({
+          name: filename,
+          mimeType: "text/csv",
+          buffer: Buffer.from("Scope,Amount\nCivil site preparation," + quoteFiles.get(filename) + "\n"),
+        });
+        await page.getByRole("button", { name: "Read bid" }).click();
+        await page.getByText(filename + " row 2", { exact: true }).waitFor();
+      }
       async function confirm(amount) {
         await page.getByLabel("Actual quote total ($)").fill(amount);
         await page.getByRole("button", { name: "Confirm lines" }).click();
       }
-      await confirm("1900.28");
-      await page.getByRole("alert").getByText(/exactly \$0.00/).waitFor();
-      await confirm("1900.27");
-      await page.waitForURL(url => url.pathname === new URL(roundUrl).pathname && !url.search);
-      await page.getByText("Confirmed", { exact: true }).waitFor();
-      await page.goto(quoteUrl);
-      await line.locator('[name="amount"]').fill("2000.31");
-      await line.getByRole("button", { name: "Save", exact: true }).click();
-      await page.getByRole("button", { name: "Confirm lines" }).waitFor();
-      await confirm("2000.31");
-      await page.waitForURL(url => url.pathname === new URL(roundUrl).pathname && !url.search);
-      await page.getByText("Confirmed", { exact: true }).waitFor();
+      async function waitForConfirmedQuote() {
+        await page.waitForURL(url => url.pathname === new URL(roundUrl).pathname && !url.search);
+        await page.getByText("Confirmed", { exact: true }).waitFor();
+      }
+      try {
+        await uploadQuote("TEST-civil-quote-R1.csv", "Upload bid");
+        await confirm("1900.28");
+        await page.getByRole("alert").getByText(/exactly \$0.00/).waitFor();
+        await confirm("1900.27");
+        await waitForConfirmedQuote();
+        await uploadQuote("TEST-civil-quote-R2.csv", "Re-upload bid");
+        await confirm("2000.31");
+        await waitForConfirmedQuote();
+      } finally {
+        await new Promise(resolve => extractionFixture.close(resolve));
+      }
       const versions = await db.from("rfp_bid_versions").select("snapshot").eq("bidder_id", bidder.data.id).order("confirmed_at");
       assert.ifError(versions.error);
-      assert.deepEqual(versions.data.map(row => Number(row.snapshot.bidder.printed_total)), [1900.27, 2000.31]);
+      assert.deepEqual(versions.data.map(row => [
+        row.snapshot.bidder.source_file_name, Number(row.snapshot.bidder.printed_total), row.snapshot.lines[0].source_ref,
+      ]), [...quoteFiles].map(([filename, amount]) => [filename, amount, filename + " row 2"]));
       await page.goto(quoteUrl);
       await page.screenshot({ path: "horizon-browser-artifacts/rfp-advisory-quote-revision.png" });
       const opportunityId = sourcingHref.split("/").at(-2);
