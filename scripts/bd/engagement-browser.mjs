@@ -15,6 +15,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
   let engineeringHref;
   let permitsHref;
   let oversightHref;
+  let sourcingHref;
   const portfolioSites=[];
   let clientReportHref;
   for (const [kind, label, services] of examples) {
@@ -37,6 +38,9 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       assert.deepEqual(displayed, ["Contracted scope", ...services]);
       assert.equal(await page.getByRole("progressbar", { name: "Verified milestones" }).getAttribute("max"), String(services.length + 1));
 
+      if(kind==="rfp_estimating"){
+        sourcingHref=await page.getByRole("link",{name:"Open opportunity sourcing"}).getAttribute("href");
+      }
       if(kind==="owner_representation"){
         oversightHref=await page.getByRole("link",{name:"Open owner oversight"}).getAttribute("href",{timeout:1000}).catch(()=>null);
       }
@@ -59,6 +63,76 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       }
     });
   }
+  if (sourcingHref) {
+    await check("RFP-only engagement confirms exact quotes and preserves both revisions", async () => {
+      await page.goto(new URL(sourcingHref, app).href);
+      await page.getByRole("link", { name: "Manage RFPs" }).click();
+      await page.getByLabel("Round name").fill("TEST Advisory RFP 1");
+      await page.getByLabel("State", { exact: true }).fill("VA");
+      await page.getByRole("button", { name: "Start round" }).click();
+      await page.waitForURL(/\/rfp\/[0-9a-f-]{36}$/);
+      const roundUrl = page.url();
+      const roundId = new URL(roundUrl).pathname.split("/").at(-1);
+      const addBidder = page.locator("form").filter({ has: page.getByRole("button", { name: "Add bidder" }) });
+      await addBidder.getByLabel("Firm").fill("TEST Civil Bidder");
+      await addBidder.getByLabel("Package").selectOption("civil");
+      await addBidder.getByLabel("Status").selectOption("received");
+      await addBidder.getByRole("button", { name: "Add bidder" }).click();
+      await page.getByText("TEST Civil Bidder", { exact: true }).first().waitFor();
+      const bidder = await db.from("rfp_bidders").select("id").eq("round_id", roundId).single();
+      assert.ifError(bidder.error);
+      const quoteUrl = roundUrl + "?lines=" + bidder.data.id;
+      await page.getByRole("link", { name: "Enter quote lines" }).click();
+      const addLine = page.locator("form").filter({ has: page.getByPlaceholder("Add a line") });
+      await addLine.getByPlaceholder("Add a line").fill("Civil site preparation");
+      await addLine.locator('[name="amount"]').fill("1900.27");
+      await addLine.getByRole("button", { name: "Add", exact: true }).click();
+      const line = page.locator("form").filter({ has: page.locator('input[value="Civil site preparation"]') });
+      await line.getByRole("button", { name: "Save", exact: true }).waitFor();
+      async function confirm(amount) {
+        await page.getByLabel("Actual quote total ($)").fill(amount);
+        await page.getByRole("button", { name: "Confirm lines" }).click();
+      }
+      await confirm("1900.28");
+      await page.getByRole("alert").getByText(/exactly \$0.00/).waitFor();
+      await confirm("1900.27");
+      await page.waitForURL(roundUrl + "#leveling");
+      await page.goto(quoteUrl);
+      await line.locator('[name="amount"]').fill("2000.31");
+      await line.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: "Confirm lines" }).waitFor();
+      await confirm("2000.31");
+      await page.waitForURL(roundUrl + "#leveling");
+      const versions = await db.from("rfp_bid_versions").select("snapshot").eq("bidder_id", bidder.data.id).order("confirmed_at");
+      assert.ifError(versions.error);
+      assert.deepEqual(versions.data.map(row => Number(row.snapshot.bidder.printed_total)), [1900.27, 2000.31]);
+      await page.goto(quoteUrl);
+      await page.screenshot({ path: "horizon-browser-artifacts/rfp-advisory-quote-revision.png" });
+      const opportunityId = sourcingHref.split("/").at(-2);
+      const opportunityUrl = new URL(sourcingHref.replace(/\/sourcing$/, ""), app).href;
+      await page.goto(opportunityUrl + "/bid-sheet");
+      await page.getByRole("button", { name: "Start the bid sheet" }).click();
+      await page.getByRole("heading", { name: "How the price builds", exact: true }).waitFor();
+      const sheet = await db.from("bid_sheets").select("id").eq("opportunity_id", opportunityId).single();
+      assert.ifError(sheet.error);
+      const estimateLine = await db.from("bid_sheet_lines").select("id").eq("sheet_id", sheet.data.id).eq("code", "C-1").single();
+      assert.ifError(estimateLine.error);
+      const quoteImportUrl = opportunityUrl + "/quote-import";
+      await page.goto(quoteImportUrl);
+      await page.getByRole("link", { name: "Map prices" }).click();
+      await page.locator('select[name^="map_"]').selectOption(estimateLine.data.id);
+      await page.locator('[name="confirm_mapping"]').check();
+      await page.getByRole("button", { name: "Import mapped pricing" }).click();
+      await page.getByText(/1 quote\(s\) already imported/).waitFor();
+      const quotePrice = await db.from("bid_sheet_bids").select("amount").eq("line_id", estimateLine.data.id).single();
+      assert.ifError(quotePrice.error);
+      assert.equal(Number(quotePrice.data.amount), 2000.31);
+      const parent = await db.from("bd_opportunities").select("project_id").eq("id", opportunityId).single();
+      assert.ifError(parent.error);
+      assert.equal(parent.data.project_id, null);
+    });
+  }
+
   if (productionHref) {
     await check("Review fixed professional fee, enforce commercial gates and record actual costs", async () => {
       await page.goto(new URL("/bd/engagements/catalog", app).href);

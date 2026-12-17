@@ -488,7 +488,7 @@ export default async function RoundPage({
                           )}
                         </td>
                         <td className={tdClass}>
-                          {b.extracted_at ? (
+                          {b.extracted_at || myLines.length > 0 ? (
                             <Link
                               href={`/rfp/${round.id}?lines=${b.id}#bidder-${b.id}`}
                               scroll={false}
@@ -503,6 +503,14 @@ export default async function RoundPage({
                                   <Pill tone="bad">Does not foot</Pill>
                                 </span>
                               )}
+                            </Link>
+                          ) : b.status === "received" || b.status === "carried" ? (
+                            <Link
+                              href={`/rfp/${round.id}?lines=${b.id}#bidder-${b.id}`}
+                              scroll={false}
+                              className="text-xs font-medium underline-offset-4 hover:underline"
+                            >
+                              Enter quote lines
                             </Link>
                           ) : (
                             <span className="text-muted-foreground">-</span>
