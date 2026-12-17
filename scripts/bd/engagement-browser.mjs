@@ -96,13 +96,15 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await confirm("1900.28");
       await page.getByRole("alert").getByText(/exactly \$0.00/).waitFor();
       await confirm("1900.27");
-      await page.waitForURL(roundUrl + "#leveling");
+      await page.waitForURL(url => url.pathname === new URL(roundUrl).pathname && !url.search);
+      await page.getByText("Confirmed", { exact: true }).waitFor();
       await page.goto(quoteUrl);
       await line.locator('[name="amount"]').fill("2000.31");
       await line.getByRole("button", { name: "Save", exact: true }).click();
       await page.getByRole("button", { name: "Confirm lines" }).waitFor();
       await confirm("2000.31");
-      await page.waitForURL(roundUrl + "#leveling");
+      await page.waitForURL(url => url.pathname === new URL(roundUrl).pathname && !url.search);
+      await page.getByText("Confirmed", { exact: true }).waitFor();
       const versions = await db.from("rfp_bid_versions").select("snapshot").eq("bidder_id", bidder.data.id).order("confirmed_at");
       assert.ifError(versions.error);
       assert.deepEqual(versions.data.map(row => Number(row.snapshot.bidder.printed_total)), [1900.27, 2000.31]);
