@@ -119,12 +119,12 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await page.goto(new URL(engineeringHref,app).href);
       await page.getByText("Register a deliverable revision",{exact:true}).click();
       const form = page.locator("form").filter({has:page.getByRole("button",{name:"Register drawing or document revision"})});
-      for(const [label,entry] of Object.entries({"Document code":"D-01","Deliverable title":"TEST production drawing","Revision":"1","Revision source URL":"https://example.invalid/drawing"})){
-        await form.getByLabel(label).fill(entry);
+      for(const [key,entry] of Object.entries({document_code:"D-01",title:"TEST production drawing",revision:"1",source_url:"https://example.invalid/drawing"})){
+        await form.locator(`[name="${key}"]`).fill(entry);
       }
-      await form.getByLabel("Discipline").selectOption("production");
-      await form.getByLabel("Deliverable stage").selectOption("production");
-      await form.getByLabel("Assigned author").selectOption(team.data.find(row=>row.reviewer_role==="lead").id);
+      await form.locator('[name="discipline"]').selectOption("production");
+      await form.locator('[name="stage"]').selectOption("production");
+      await form.locator('[name="author_id"]').selectOption(team.data.find(row=>row.reviewer_role==="lead").id);
       await form.getByRole("button",{name:"Register drawing or document revision"}).click();
       const rev=page.locator("details").filter({has:page.locator("summary").filter({hasText:/^D-01/})});
       await rev.locator("summary").click();
@@ -138,7 +138,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await issue.getByRole("alert").getByText(/Independent constructability review and final QA/).waitFor();
       for(const [role,label] of [["field","Record Independent constructability review"],["qa","Record Final engineering QA"]]){
         const review=rev.locator("form").filter({has:page.getByRole("button",{name:label})});
-        await review.getByLabel("Assigned reviewer").selectOption(team.data.find(row=>row.reviewer_role===role).id);
+        await review.locator('[name="reviewer_id"]').selectOption(team.data.find(row=>row.reviewer_role===role).id);
         await review.getByLabel("Review date").fill("2020-01-04");
         await review.getByLabel("Review evidence URL").fill("https://example.invalid/check");
         await review.getByLabel("Review decision").fill("TEST completed review.");
@@ -213,7 +213,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
         await team.locator(`[name="${key}"]`).fill(val);
       }
       await team.getByRole("button",{name:"Save representation assignment"}).click();
-      await page.getByText("TEST Representative / Owner's representative").waitFor();
+      await page.locator("strong").filter({hasText:/^TEST Representative \/ Owner's representative$/}).waitFor();
       await page.locator("summary").filter({hasText:/^Add sourced oversight record$/}).click();
       const rec=page.locator("form").filter({has:page.getByRole("button",{name:"Save oversight record"})});
       await rec.locator('[name="kind"]').selectOption("change_recommendation");
