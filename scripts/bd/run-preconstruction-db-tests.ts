@@ -15,7 +15,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9]|50)_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -632,6 +632,25 @@ async function main(){
   await q("update service_engagements set service_codes='{commercial,feasibility,sourcing,permitting}' where id=$1",[rapidEngagement]);
   assert.equal((await q("select * from engineering_site_records where engagement_id=$1",[rapidEngagement])).length,1);
   assert.equal((await q("select * from service_engagement_milestones where engagement_id=$1",[rapidEngagement])).length,4);
+  // The frozen Rapid proposal requires individual price and commercial approvals.
+  const rapidDraft=id(223);
+  await q("update bd_opportunities set stage='bidding' where id=$1",[id(222)]);
+  const rapidPriceSnapshot={rollup:{missing:0,selfPending:0},prices:[{code:"C-1",price:{status:"priced",amount:100}},{code:"C-2",price:{status:"excluded",amount:0}}]};
+  await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',100,'epc_furnished','2027-01-01',$3::jsonb,$4::jsonb)",[rapidDraft,id(222),JSON.stringify(rapidPriceSnapshot),JSON.stringify([{category:"civil",label:"Civil",amount:100}])]);
+  await role("bd");await assert.rejects(()=>q("select transition_bd_proposal($1,'review')",[rapidDraft]),/Not authorized/);
+  await role("phil");await q("select transition_bd_proposal($1,'review')",[rapidDraft]);
+  await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[rapidDraft]),/Review evidence required/);
+  const priceEvidence=(index:number)=>q("insert into bd_rapid_price_reviews(draft_id,line_index,source_url,review_note) values($1,$2,'https://example.invalid/verified','TEST synthetic reviewed source')",[rapidDraft,index]);
+  await q("set role authenticated");
+  await priceEvidence(0);
+  await assert.rejects(()=>priceEvidence(2),/Choose a priced frozen line/);
+  await assert.rejects(()=>q("select transition_bd_proposal($1,'approve')",[rapidDraft]),/Review evidence required/);
+  await role("bd");await assert.rejects(()=>priceEvidence(1),/Not authorized|row-level security/);
+  await role("phil");await priceEvidence(1);
+  await q("select transition_bd_proposal($1,'approve')",[rapidDraft]);
+  await assert.rejects(()=>priceEvidence(1),/unapproved frozen draft|duplicate key/);
+  await q("reset role");
+  console.log("Rapid AMH frozen line and commercial price evidence gate passed; unauthorized direct transition and unreviewed approval denied.");
   const [{id:amhModule}]=await packageModule("AMH","TEST AMH package module");
   const [{id:ahcModule}]=await packageModule("AHC","TEST AHC package module");
   const createPackage=(revision:string,modules:string[])=>q<{id:string}>(`insert into service_package_versions

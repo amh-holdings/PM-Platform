@@ -383,6 +383,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       bd_project_handoffs: Table<BdProjectHandoff,"project_id"|"opportunity_id"|"package">;
       bd_precon_records: Table<BdPreconRecord, "opportunity_id" | "kind" | "title" | "status">;
       bd_quote_imports: Table<BdQuoteImport, "sheet_id" | "source_rfp_bidder_id" | "source_confirmed_at" | "source_snapshot">;
+      bd_rapid_price_reviews: Table<{draft_id:string;line_index:number;source_url:string;review_note:string;created_by:string;created_at:string}, "draft_id"|"line_index"|"source_url"|"review_note">;
       bd_proposal_drafts: Table<BdProposalDraft, "opportunity_id" | "revision_type" | "price" | "equipment_basis" | "snapshot" | "breakdown">;
       bd_precon_tasks: Table<BdPreconTask, "opportunity_id" | "phase" | "title" | "due_date">;
       bd_companies: Table<BdCompany, "name">;

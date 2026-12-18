@@ -166,6 +166,29 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
 
 
   });
+  await check("Rapid scenario 2: frozen approval requires line-level and commercial source evidence",async()=>{
+    const frozen=await seed("bd_proposal_drafts",{opportunity_id:opportunity.id,revision_type:"indicative",equipment_basis:"epc_furnished",price:50000.25,created_by:activeReviewerId,
+      snapshot:{rollup:{missing:0,selfPending:0},prices:[{code:"TEST-MODULES",section:"C",price:{status:"priced",amount:50000.25,basis:"TEST confirmed quote"}}]},
+      breakdown:[{category:"civil",label:"TEST Civil",amount:50000.25}]});
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/proposals"));
+    await form("Request review").getByRole("button",{name:"Request review"}).click();
+    const approve=form("Approve price");
+    await approve.getByRole("button",{name:"Approve price"}).click();
+    await approve.getByRole("alert").waitFor();
+    assert.match(await approve.getByRole("alert").innerText(),/Review evidence required/);
+    for(const label of ["General conditions and commercial basis","TEST-MODULES"]){
+      const evidence=page.locator("div.rounded.border.p-3").filter({has:page.locator("p.font-medium").filter({hasText:label})}).locator("form");
+      await fill(evidence,{source_url:source,review_note:"TEST verified exact source and carried amount"});
+      await evidence.getByRole("button",{name:"Record price evidence"}).click();
+      await evidence.waitFor({state:"detached"});
+    }
+    await approve.getByRole("button",{name:"Approve price"}).click();
+    await page.getByRole("button",{name:"Record actual submission"}).waitFor();
+    const {data,error}=await db.from("bd_proposal_drafts").select("status").eq("id",frozen.id).single();
+    assert.ifError(error);assert.equal(data.status,"approved");
+    await page.locator("summary").filter({hasText:"Frozen price evidence review"}).click();
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-frozen-price-review.png",fullPage:true});
+  });
   await check("Rapid scenario 3: reviewed crew, 20 crew-days, explicit direct carry and two crews",async()=>{
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/crew-estimating"));
     const library=form("Save crew version");
