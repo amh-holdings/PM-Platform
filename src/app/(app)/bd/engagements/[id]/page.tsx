@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PackageScope from "./package-scope";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
 import { createClient } from "@/lib/supabase/server";
@@ -85,6 +86,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
           {engagement.scope_source && <a className="underline" href={engagement.scope_source}>Contracted scope source</a>}
         </div>
       </header>
+      <PackageScope engagement={engagement} />
       <Card title="Engagement progress">
         {milestones.error ? <Empty>Milestone status is unavailable.</Empty> : (
           <div className="space-y-3">

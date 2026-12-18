@@ -7,7 +7,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|30)_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -611,6 +611,46 @@ async function main(){
   assert.match(JSON.stringify(updatedOwner),/Milestone moved by two days/);
   assert.doesNotMatch(JSON.stringify(updatedOwner),/102030|Internal forecast note/);
   console.log("DG readiness handoff, retainer actuals, additional scope and owner escalation reconciled.");
+  // Package revisions retain exact catalog identities and reject cross-company modules.
+  const packageModule=(company:string,name:string)=>q<{id:string}>(`insert into service_catalog_versions
+    (operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,evidence_url)
+    values($1,'commercial',$2,'1','Synthetic scope','Synthetic inclusion','Synthetic exclusion','Synthetic deliverable','https://example.invalid/package') returning id`,[company,name]);
+  await q("insert into bd_opportunities(id,company_id,name) values($1,$2,'TEST Rapid site')",[id(222),company]);
+  const [{id:rapidEngagement}]=await q<{id:string}>(`insert into service_engagements
+    (opportunity_id,engagement_type,operating_company,service_codes)
+    values($1,'rapid_precon','AMH','{commercial,feasibility}') returning id`,[id(222)]);
+  await q(`insert into engineering_site_records(engagement_id,kind,title,notes,source_url,status)
+    values($1,'intake','TEST rapid intake','Synthetic site','https://example.invalid/site','open')`,[rapidEngagement]);
+  await q("update service_engagements set service_codes='{commercial,feasibility,sourcing,permitting}' where id=$1",[rapidEngagement]);
+  assert.equal((await q("select * from engineering_site_records where engagement_id=$1",[rapidEngagement])).length,1);
+  assert.equal((await q("select * from service_engagement_milestones where engagement_id=$1",[rapidEngagement])).length,4);
+  const [{id:amhModule}]=await packageModule("AMH","TEST AMH package module");
+  const [{id:ahcModule}]=await packageModule("AHC","TEST AHC package module");
+  const createPackage=(revision:string,modules:string[])=>q<{id:string}>(`insert into service_package_versions
+    (operating_company,name,revision,audience,module_ids,scope_note)
+    values('AMH','TEST draft package',$1,'either',$2::uuid[],'TEST planning assumptions') returning id`,[revision,modules]);
+  await assert.rejects(()=>createPackage("1",[ahcModule]),/package company/);
+  await assert.rejects(()=>createPackage("1",[amhModule,amhModule]),/distinct catalog/);
+  const [{id:packageOne}]=await createPackage("1",[amhModule]);
+  const [{id:packageTwo}]=await createPackage("2",[amhModule]);
+  assert.notEqual(packageOne,packageTwo);
+  const addScope=(version:string,revision:string,addons:string[]=[])=>q<{id:string}>(`insert into service_package_scopes
+    (engagement_id,package_version_id,revision,purpose,review_source,selected_addons)
+    values($1,$2,$3,'initial','https://example.invalid/scope',$4::uuid[]) returning id`,[rapidEngagement,version,revision,addons]);
+  await assert.rejects(()=>addScope(packageOne,"1",[ahcModule]),/optional package modules/);
+  const [{id:packageScope}]=await addScope(packageOne,"1");
+  await assert.rejects(()=>q("update service_package_versions set scope_note='changed' where id=$1",[packageOne]),/immutable/);
+  await assert.rejects(()=>q("update service_package_scopes set package_version_id=$2 where id=$1",[packageScope,packageTwo]),/immutable/);
+  assert.equal((await q<{package_version_id:string}>("select package_version_id from service_package_scopes where id=$1",[packageScope]))[0].package_version_id,packageOne);
+  await q("set role authenticated");
+  await role("bd");
+  assert.equal((await q("select * from service_package_versions")).length,0);
+  assert.equal((await q("select * from service_package_scopes")).length,0);
+  await assert.rejects(()=>createPackage("3",[amhModule]),/row-level security|package company/);
+  await role("phil");
+  assert.equal((await q("select * from service_package_versions")).length,2);
+  await q("reset role");
+  console.log("Package version ownership, immutable scope history and role access checked.");
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

@@ -1,0 +1,20 @@
+# Rapid Precon implementation checkpoint
+
+Baseline: main f09ba6dbf72afe5a7acc2626fcce17296a6bd435 (PR 232). Verified remote main and Vercel READY production deployment dpl_8fZovZY3Cqh1GKaNAZ6Yck9YYWWg match. GitHub open PR search returned no results. Prior Phase 2–8 worktree was clean and left untouched. Integration branch: rapid-precon-integration. No production changes or production fixtures authorized.
+
+| Workstream | Status | Evidence / remaining work |
+|---|---|---|
+| A Configuration and scope | Partial / migration and typecheck tested | 0130 supports immutable company-validated package versions, optional catalog modules, configurable Rapid Precon engagement and additive reviewed scope history. UI route, scope history, and approval-evidence recording implemented. Independent contractual scopes, structured dependencies, resource budgets, fee-free gate and full conversion/browser acceptance still outstanding. |
+| B Feasibility | Pending | Drive folder lookup returned zero accessible files; approved three-page template still needed. |
+| C Pricing and quantities | Pending | Production counts and verified authorized source data outstanding. |
+| D Crew estimating | Pending | Crew and cost integration and acceptance cases outstanding. |
+| E Permit and interconnection | Pending | Existing permit register reviewed; separate utility workflow outstanding. |
+| F Engineering, procurement, finance, handoff | Pending | Existing registers and projection engines require integration. |
+| G Retainer economics and capacity | Pending | Existing positive-fee and portfolio constraints require extension. |
+| H Integrated acceptance | Pending | All eight end-to-end workflows, access, exports, regression, build and screenshots required. |
+
+Existing test entry points: scripts/bd/run-preconstruction-db-tests.ts (PGlite disposable fixture); .github/workflows/horizon-isolated-browser.yml (disposable Supabase, auth, Chromium). All new browser and database testing must point at isolated endpoints. Docker/Supabase executables unavailable locally at initial inspection. Never use production environment credentials for fixtures.
+
+Commercial source-data requirements remain open. External-client access is blocked pending company/client-level isolation verification. No paid services or automatic external activity. Resume from this branch and this checklist; do not reset or duplicate prior commits.
+
+Checkpoint A1: advanced the engagement from feasibility to sourcing/permitting using the same site record in PGlite; tested rejection of cross-company module selection, duplicate modules, unauthorized access and immutable reviewed scopes. Existing Phase 2–8 database regression passed. Commands: `npx tsc --noEmit`, `npx tsx scripts/bd/run-preconstruction-db-tests.ts`. No browser test or commercial readiness claim.
