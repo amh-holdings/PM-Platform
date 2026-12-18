@@ -8,7 +8,7 @@ import {CREW_CATEGORIES} from "@/lib/crew-estimating";
 import {formatCurrency} from "@/lib/format";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
-import {addCrew,saveCrewEstimate,reviewCrewEstimate,publishCrewEstimate} from "./actions";
+import {addCrew,saveCrewEstimate,reviewCrewEstimate,publishCrewEstimate,selectCrewCarry} from "./actions";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 function Input({name,label,type="text",required=false,step,min,defaultValue}:{name:string;label:string;type?:string;required?:boolean;step?:string;min?:string;defaultValue?:string}){
@@ -43,7 +43,9 @@ export default async function CrewEstimatingPage({params}:{params:{id:string}}){
    {!estimates.data.length?<Empty>No crew estimates. Create from a reviewed crew basis and an existing bid line.</Empty>:estimates.data.map(e=>{
     const review=reviews?.data?.find(r=>r.estimate_id===e.id);
     const line=sheet.lines.find(l=>l.id===e.line_id);
-    const published=publications?.data?.some(p=>p.estimate_id===e.id);
+    const publication=publications?.data?.find(p=>p.estimate_id===e.id);
+    const published=Boolean(publication);
+    const carried=publication&&line?.carry_bidder_id===publication.bidder_id;
     return <article key={e.id} className="space-y-3 rounded border p-3">
       <h2 className="font-semibold">{line?.code} {line?.name} · {e.revision} · {review?"Reviewed":"Candidate"}</h2>
       <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">{[
@@ -62,7 +64,10 @@ export default async function CrewEstimatingPage({params}:{params:{id:string}}){
       {review&&!published&&<ActionForm action={publishCrewEstimate.bind(null,params.id,e.id)} submitLabel="Publish direct cost candidate">
       <label className="flex gap-2 text-sm"><input name="confirm" type="checkbox" required/> Publish direct cost only. General conditions stay separate for schedule review.</label>
       </ActionForm>}
-      {published&&<Link href={"/bd/opportunities/"+params.id+"/bid-sheet"} className="text-sm underline">Published to estimate leveling. Review carry selection.</Link>}
+      {published&&<>{carried&&<p className="text-sm font-semibold text-primary">Current reviewed line carry</p>}<Link href={"/bd/opportunities/"+params.id+"/bid-sheet"} className="text-sm underline">Published to estimate leveling</Link>
+      <ActionForm action={selectCrewCarry.bind(null,params.id,e.id)} submitLabel="Carry reviewed direct cost">
+      <label className="flex gap-2 text-sm"><input type="checkbox" name="confirm" required/> Replace the retained line carry with this reviewed candidate.</label>
+      </ActionForm></>}
       <p className="text-xs text-muted-foreground">Planning duration excludes calendar and dependency constraints.</p>
     </article>;
    })}

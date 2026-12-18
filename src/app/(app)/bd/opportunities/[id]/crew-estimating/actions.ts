@@ -63,3 +63,14 @@ export async function publishCrewEstimate(id:string,estimate:string,_previous:Bd
  revalidatePath("/bd/opportunities/"+id+"/bid-sheet");
  return refresh(id);
 }
+
+export async function selectCrewCarry(id:string,estimate:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil"||form.get("confirm")!=="on")return {error:"Confirm the reviewed direct-cost carry."};
+ const db=bdClient(createClient());
+ const found=await db.from("crew_estimate_versions").select("id").eq("id",estimate).eq("opportunity_id",id).maybeSingle();
+ if(!found.data)return {error:"Estimate candidate unavailable."};
+ const {error}=await db.rpc("select_reviewed_crew_carry",{p_estimate:estimate});
+ if(error)return {error:error.message};
+ revalidatePath("/bd/opportunities/"+id+"/bid-sheet");
+ return refresh(id);
+}

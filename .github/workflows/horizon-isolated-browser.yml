@@ -1,7 +1,7 @@
 name: Horizon isolated browser QA
 on:
   push:
-    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees, phase-5-engineering, phase-6-permit-management, phase-7-portfolio-reporting, phase-8-owners-representation]
+    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees, phase-5-engineering, phase-6-permit-management, phase-7-portfolio-reporting, phase-8-owners-representation, rapid-precon-integration]
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
       - run: npx tsx scripts/bd/run-preconstruction-db-tests.ts
   isolated-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

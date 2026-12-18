@@ -227,6 +227,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
       apply_utility_forecast: { Args:{p_event:string};Returns:string };
+      select_reviewed_crew_carry: { Args:{p_estimate:string};Returns:string };
       publish_crew_estimate: { Args: {p_estimate:string}; Returns:string };
       reference_rates_for_opportunity: { Args: {p_opportunity:string;p_state:string;p_from:string;p_to:string}; Returns:BdReferenceRate[] };
       transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };

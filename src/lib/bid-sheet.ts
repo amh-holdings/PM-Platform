@@ -138,6 +138,7 @@ export const isSubOverhead = (code: string) => /-(GC\d|INS)$/.test(code);
  * workbook; the sheet only labels it so a line priced on references alone stands out.
  */
 export const isReferenceBidder = (name: string) => /^past bids?\b/i.test(name.trim());
+const isCrewScenario = (name: string) => /^crew scenario\s*-/i.test(name.trim());
 
 /** "Lumina (Farmcrest 12/1/26 REV01)" -> { who: "Lumina", detail: "Farmcrest 12/1/26 REV01" }. */
 export function bidderLabel(name: string): { who: string; detail: string; reference: boolean } {
@@ -293,6 +294,10 @@ export function linePrice(l: LineLite, bidAmounts: number[], defaultCarry: Carry
   const avg = bids.length ? bids.reduce((s, a) => s + a, 0) / bids.length : null;
   const base = { bidCount: bids.length, low, high, avg };
   if (l.install === "ns") return { ...base, amount: 0, basis: "Not in scope", status: "excluded" };
+  if (carried?.fromLine && isCrewScenario(carried.who)) {
+    const amount = leveledAmount(carried.entry);
+    return {...base, amount, basis: carried.who, status: amount===null?"missing":"priced"};
+  }
   if (l.material === "owner" && l.section === "D") return { ...base, amount: 0, basis: "Owner furnished", status: "excluded" };
   if (l.install === "self") return { ...base, amount: null, basis: "Self-perform (priced in phase 2)", status: "self_pending" };
 
@@ -348,10 +353,10 @@ export function priceLines<L extends LineLite>(
 ): Map<string, LinePrice> {
   const out = new Map<string, LinePrice>();
   const sectionCarried = new Map<string, { id: string; name: string }>();
-  for (const b of bidders) if (b.carried) sectionCarried.set(b.section, b);
+  for (const b of bidders) if (b.carried && !isCrewScenario(b.name)) sectionCarried.set(b.section, b);
   const byId = new Map(bidders.map((b) => [b.id, b]));
   for (const l of lines) {
-    const candidates = bidders.filter(b=>b.section===l.section).map(b=>({reference:isReferenceBidder(b.name),amount:leveledAmount(entryOf(l.id,b.id))??0}));
+    const candidates = bidders.filter(b=>b.section===l.section&&!isCrewScenario(b.name)).map(b=>({reference:isReferenceBidder(b.name),amount:leveledAmount(entryOf(l.id,b.id))??0}));
     // A current-project price replaces historical comparison candidates for this line.
     // Explicit carry decisions remain visible and are never silently changed.
     const live=candidates.filter(b=>!b.reference&&b.amount>0);

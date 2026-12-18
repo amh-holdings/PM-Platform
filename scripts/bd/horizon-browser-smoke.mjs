@@ -227,6 +227,10 @@ try {
   if (existsSync("db/migrations/0124_internal_engagement_workspaces.sql")) {
     const { exerciseEngagementBrowser } = await import("./engagement-browser.mjs");
     const internal = await exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId: auth.user.id });
+    if (existsSync("db/migrations/0137_reviewed_crew_carry.sql")) {
+      const {exerciseRapidPreconBrowser}=await import("./rapid-precon-browser.mjs");
+      await exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId:auth.user.id});
+    }
     if(internal.oversightHref && internal.clientReportHref) {
       await check("BD-role direct URLs cannot reach owner oversight or client report export", async () => {
         const viewerEmail = "horizon-bd-viewer@example.invalid";

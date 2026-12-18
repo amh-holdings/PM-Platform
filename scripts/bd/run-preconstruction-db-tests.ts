@@ -12,7 +12,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0123456])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[01234567])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -687,7 +687,9 @@ async function main(){
   const addRateApproval=(owner:string,eligible:string)=>q(`insert into bd_rate_company_approvals
     (rate_id,source_company,eligible_company,permission_url,applicability,reviewed_on,expires_on)
     values($1,$2,$3,'https://example.invalid/permission','TEST approved scope',current_date,current_date+30)`,[rateId,owner,eligible]);
+  await q("set role authenticated");
   await addRateApproval("AHC","AMH");
+  await q("reset role");
   assert.equal((await scopedRates(id(222))).some(row=>row.id===rateId),true);
   await assert.rejects(()=>addRateApproval("AMH","AHC"),/documented ownership/);
   await assert.rejects(()=>q("update bd_rate_company_approvals set permission_url='https://example.invalid/changed' where rate_id=$1",[rateId]),/immutable/);
@@ -736,6 +738,12 @@ async function main(){
   const [{id:published}]=await q<{id:string}>("select publish_crew_estimate($1) as id",[twoCrews.id]);
   assert.equal(Number((await q<{amount:string}>("select amount from bid_sheet_bids where bidder_id=$1",[published]))[0].amount),98000);
   assert.equal((await q<{id:string}>("select publish_crew_estimate($1) as id",[twoCrews.id]))[0].id,published);
+  assert.equal((await q<{carry_bidder_id:string|null}>("select carry_bidder_id from bid_sheet_lines where id=$1",[crewLine]))[0].carry_bidder_id,null);
+  await assert.rejects(()=>q("update bid_sheet_bids set amount=1 where bidder_id=$1",[published]),/immutable/);
+  await q("select select_reviewed_crew_carry($1)",[twoCrews.id]);
+  assert.equal((await q<{carry_bidder_id:string}>("select carry_bidder_id from bid_sheet_lines where id=$1",[crewLine]))[0].carry_bidder_id,published);
+  await q("update bid_sheet_lines set qty=9000 where id=$1",[crewLine]);
+  await assert.rejects(()=>q("select select_reviewed_crew_carry($1)",[twoCrews.id]),/working estimate changed/);
   await q("set role authenticated");await role("bd");
   assert.equal((await q("select * from crew_estimate_versions")).length,0);
   await q("reset role");await role("phil");

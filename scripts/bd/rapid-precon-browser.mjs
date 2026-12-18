@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+
+export async function exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId}){
+  const source="https://example.invalid/rapid-precon-fixture";
+  const route=path=>new URL(path,app).href;
+  const form=label=>page.locator("form").filter({has:page.getByRole("button",{name:label,exact:true})});
+  const fill=async (target,fields)=>{
+    for(const [name,value] of Object.entries(fields))await target.locator(`[name="${name}"]`).fill(String(value));
+  };
+  const seed=async(table,values)=>{
+    const {data,error}=await db.from(table).insert(values).select("*").single();
+    assert.ifError(error);return data;
+  };
+  const find=async(table,field,value)=>{
+    const {data,error}=await db.from(table).select("*").eq(field,value).order("created_at",{ascending:false}).limit(1).maybeSingle();
+    assert.ifError(error);assert(data);return data;
+  };
+  const ensure=async (selector,text)=>page.locator(selector).filter({hasText:text}).first().waitFor();
+  const title="TEST Rapid feasibility to precon";
+  const opportunity=await seed("bd_opportunities",{name:title,company_id:client.id,stage:"lead",state:"DE",next_follow_up_date:"2027-01-15"});
+  let engagement,crew,estimate,portfolio,application,finance;
+  await check("Rapid scenario 1: create free feasibility workspace, review evidence, export and upgrade same site",async()=>{
+    await page.goto(route("/bd/engagements?parent=opportunity/"+opportunity.id));
+    await page.getByLabel("Engagement type").selectOption("rapid_precon");
+    await page.getByLabel("Operating company").selectOption("AMH");
+    await page.getByRole("button",{name:"Create engagement workspace"}).click();
+    await page.getByRole("heading",{name:title,exact:true}).waitFor();
+    engagement=await find("service_engagements","opportunity_id",opportunity.id);
+    const catalog=await seed("service_catalog_versions",{operating_company:"AMH",service_code:"feasibility",name:"TEST Rapid module",revision:"1",
+      scope:"TEST screening",inclusions:"TEST sourced site review",exclusions:"TEST engineering excluded",deliverables:"TEST reviewed planning assessment",evidence_url:source,created_by:activeReviewerId});
+    await page.goto(route("/bd/engagements/packages"));
+    const pkg=form("Save draft package");
+    await pkg.locator('[name="company"]').selectOption("AMH");
+    await fill(pkg,{name:"TEST configurable package",revision:"1",scope_note:"TEST feasibility scope"});
+    await pkg.locator(`[name="module"][value="${catalog.id}"]`).check();
+    await pkg.getByRole("button",{name:"Save draft package"}).click();
+    await page.getByRole("heading",{name:"TEST configurable package · 1"}).waitFor();
+    await page.goto(route("/bd/engagements/"+engagement.id));
+    await ensure("summary","Review TEST configurable package · 1");
+    await page.locator("summary").filter({hasText:"Review TEST configurable package · 1"}).click();
+    const scope=form("Freeze reviewed scope");
+    await fill(scope,{revision:"TEST initial",review_source:source});
+    await scope.getByRole("button",{name:"Freeze reviewed scope"}).click();
+    await ensure("h3","TEST configurable package · Scope TEST initial");
+    const intake=await seed("engineering_site_records",{engagement_id:engagement.id,kind:"intake",title:"TEST reviewed ground mount intake",notes:"Synthetic source and parcel",source_url:source,status:"verified",reviewed_on:"2020-01-01",created_by:activeReviewerId});
+    await page.goto(route("/bd/engagements/"+engagement.id+"/feasibility"));
+    const review=form("Record reviewed revision");
+    await fill(review,{revision:"1",address:"TEST Synthetic address",latitude:"40",longitude:"-75",parcel_ids:"TEST parcel",size_basis:"Unknown pending utility",
+      rationale:"Hold for utility capacity confirmation.",layout_note:"Conceptual layout only.",planning_note:"Costs and schedule unknown.",review_url:source});
+    await review.locator(`[name="source"][value="${intake.id}"]`).check();
+    await review.getByRole("button",{name:"Record reviewed revision"}).click();
+    await ensure("h2","TEST Synthetic address · 1");
+    const download=page.waitForEvent("download");
+    await page.getByRole("link",{name:"Download internal review PDF"}).click();
+    const file=await download;
+    const path="horizon-browser-artifacts/rapid-feasibility.pdf";
+    await file.saveAs(path);
+    assert((await readFile(path)).subarray(0,4).equals(Buffer.from("%PDF")));
+    await page.goto(route("/bd/engagements/"+engagement.id));
+    await page.locator("summary").filter({hasText:"Workspace settings"}).click();
+    const settings=form("Save service selections");
+    await settings.locator('[name="service"][value="sourcing"]').check();
+    await settings.locator('[name="service"][value="permitting"]').check();
+    await settings.getByRole("button",{name:"Save service selections"}).click();
+    await page.getByRole("link",{name:"Open interconnection workspace"}).waitFor();
+    const {data:retained,error}=await db.from("engineering_site_records").select("id").eq("engagement_id",engagement.id);
+    assert.ifError(error);assert(retained.some(row=>row.id===intake.id));
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-command-center.png"});
+  });
+
+  if(!engagement)return;
+  const companyId="f27015e7-3d35-427b-b384-27c3c8fbd600";
+  const sheet=await seed("bid_sheets",{opportunity_id:opportunity.id,company_id:companyId,created_by:activeReviewerId});
+  const line=await seed("bid_sheet_lines",{sheet_id:sheet.id,company_id:companyId,section:"C",code:"TEST-MODULES",name:"TEST modules",uom:"EA",qty:8000,qty_source:"entered"});
+  await check("Rapid scenario 2: AMH pricing workspace denies unapproved historical observations",async()=>{
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/benchmarks?wage=Open%20shop"));
+    await page.getByRole("heading",{name:"Historical pricing",exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Apply selected reference prices"}).count(),0);
+  });
+  await check("Rapid scenario 3: reviewed crew, 20 crew-days, explicit direct carry and two crews",async()=>{
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/crew-estimating"));
+    const library=form("Save crew version");
+    await library.locator('[name="category"]').selectOption("modules");
+    await fill(library,{name:"TEST Module installers",revision:"1",unit:"EA",region:"DE",wage_basis:"TEST wage basis",
+      productivity:"400",shift_hours:"10",labor:"4300",equipment:"600",evidence_url:source,composition:"TEST crew roles and equipment"});
+    await library.locator('[name="reviewed"]').check();
+    await library.getByRole("button",{name:"Save crew version"}).click();
+    await ensure("strong","TEST Module installers · 1 · Reviewed");
+    crew=await find("crew_assembly_versions","name","TEST Module installers");
+    const scenario=form("Calculate and save candidate");
+    await scenario.locator('[name="line"]').selectOption(line.id);
+    await scenario.locator('[name="crew"]').selectOption(crew.id);
+    await fill(scenario,{revision:"1",total:"8000",self:"8000",count:"2",factor:"1",gc:"1000",basis:"TEST sourced planned installation",source_url:source});
+    await scenario.getByRole("button",{name:"Calculate and save candidate"}).click();
+    await ensure("h2","TEST-MODULES TEST modules · 1 · Candidate");
+    estimate=await find("crew_estimate_versions","opportunity_id",opportunity.id);
+    assert.equal(Number(estimate.crew_days),20);assert.equal(estimate.workdays,10);assert.equal(Number(estimate.direct_cents),9800000);
+    await fill(form("Record candidate review"),{evidence_url:source});
+    await form("Record candidate review").getByRole("button",{name:"Record candidate review"}).click();
+    const publish=form("Publish direct cost candidate");
+    await publish.locator('[name="confirm"]').check();
+    await publish.getByRole("button",{name:"Publish direct cost candidate"}).click();
+    const carry=form("Carry reviewed direct cost");
+    await carry.locator('[name="confirm"]').check();
+    await carry.getByRole("button",{name:"Carry reviewed direct cost"}).click();
+    await page.getByText("Current reviewed line carry",{exact:true}).waitFor();
+    const {data:current,error}=await db.from("bid_sheet_lines").select("carry_bidder_id,install").eq("id",line.id).single();
+    assert.ifError(error);assert(current.carry_bidder_id);assert.equal(current.install,"self");
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-crew-estimate.png"});
+  });
+
+  if(crew)await check("Rapid scenario 4: hybrid candidate splits quantity without replacing existing carry",async()=>{
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/crew-estimating"));
+    const scenario=form("Calculate and save candidate");
+    await scenario.locator('[name="line"]').selectOption(line.id);
+    await scenario.locator('[name="crew"]').selectOption(crew.id);
+    await fill(scenario,{revision:"2",total:"8000",self:"4000",count:"2",factor:"1",subcontract:"50000",subcontract_source:source,basis:"TEST hybrid split",source_url:source});
+    await scenario.getByRole("button",{name:"Calculate and save candidate"}).click();
+    await ensure("h2","TEST-MODULES TEST modules · 2 · Candidate");
+    const hybrid=await find("crew_estimate_versions","opportunity_id",opportunity.id);
+    assert.equal(Number(hybrid.direct_cents),9900000);assert.equal(hybrid.workdays,5);
+  });
+
+  await check("Rapid scenario 5: dedicated utility case tracks unresolved study and blocks authorization",async()=>{
+    application=await seed("service_permits",{engagement_id:engagement.id,identifier:"TEST-U",title:"TEST Utility Application",jurisdiction:"TEST Utility",
+      research_url:source,verified_on:"2020-01-01",requirements:"TEST application and study",submission_owner:"TEST coordinator",
+      start_on:"2020-01-01",review_days:20,created_by:activeReviewerId});
+    await page.goto(route("/bd/engagements/"+engagement.id+"/interconnection"));
+    const register=form("Link utility application");
+    await register.locator('[name="permit"]').selectOption(application.id);
+    await fill(register,{utility:"TEST Utility",territory:"TEST territory",application_type:"TEST application",poi:"Unknown",requirements_source:source,verified_on:"2020-01-01"});
+    await register.getByRole("button",{name:"Link utility application"}).click();
+    await ensure("h2","TEST Utility · TEST-U");
+    await page.locator("summary").filter({hasText:"Add requirement"}).click();
+    const requirement=form("Save utility requirement");
+    await requirement.locator('[name="kind"]').selectOption("impact_study");
+    await fill(requirement,{title:"TEST required impact study",party:"TEST Utility",source});
+    await requirement.getByRole("button",{name:"Save utility requirement"}).click();
+    await ensure("strong","TEST required impact study");
+    await page.locator("summary").filter({hasText:"Record utility event"}).click();
+    const event=form("Record event");
+    await event.locator('[name="kind"]').selectOption("authorization");
+    await fill(event,{date:"2020-01-02",reference:"TEST prohibited authorization",note:"Synthetic attempt",source});
+    await event.getByRole("button",{name:"Record event"}).click();
+    await event.getByRole("alert").waitFor();
+    assert.match(await event.getByRole("alert").innerText(),/Resolve required studies/);
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-utility-blocked.png"});
+  });
+
+  await check("Rapid scenario 6: pre-award SOV reconciliation and blocked client manifest",async()=>{
+    await page.goto(route("/bd/engagements/"+engagement.id+"/handoff"));
+    const financial=form("Freeze reviewed scenario");
+    await fill(financial,{revision:"1",owner_budget:"10000",owner_terms:"30",owner_retainage:"10",retainage_month:"2026-05",
+      schedule_source:source,budget_source:source,review_source:source,label:"TEST owner SOV",period:"2026-01",owner:"10000",cost:"8000",
+      cost_terms:"0",cost_retainage:"5",line_source:source});
+    await financial.getByRole("button",{name:"Freeze reviewed scenario"}).click();
+    await ensure("summary","1 · epc");
+    finance=await find("preaward_financial_versions","engagement_id",engagement.id);
+    const handoff=form("Freeze handoff review");
+    await handoff.locator('[name="finance"]').selectOption(finance.id);
+    await fill(handoff,{handoff_revision:"1",recipient:"TEST Receiving EPC",scope_review:source,drawing_review:source,procurement_review:source,
+      risk_review:source,client_summary:"TEST Open utility and review items"});
+    await handoff.getByRole("button",{name:"Freeze handoff review"}).click();
+    await ensure("h2","1 · TEST Receiving EPC · Blocked");
+    const response=await page.request.get(route(await page.getByRole("link",{name:"Download owner-facing manifest"}).getAttribute("href")));
+    assert.equal(response.status(),200);
+    const body=await response.text();
+    assert.match(body,/"readiness":"blocked"|"readiness": "blocked"/);
+    assert.doesNotMatch(body,/cost_cents|cost_terms|800000|margin/);
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-handoff.png"});
+  });
+
+  await check("Rapid scenario 7: contracted capacity allocation inside portfolio",async()=>{
+    portfolio=await seed("bd_portfolios",{company_id:client.id,name:"TEST Rapid Partner portfolio"});
+    const {error:linkError}=await db.from("bd_opportunities").update({portfolio_id:portfolio.id}).eq("id",opportunity.id);
+    assert.ifError(linkError);
+    const catalog=await seed("service_catalog_versions",{operating_company:"AMH",service_code:"commercial",name:"TEST retainer catalog",revision:"1",
+      scope:"TEST scope",inclusions:"TEST included",exclusions:"TEST excluded",deliverables:"TEST package",evidence_url:source,created_by:activeReviewerId});
+    const fee=await seed("service_fee_revisions",{engagement_id:engagement.id,catalog_version_id:catalog.id,revision:"TEST signed fixture",purpose:"base",
+      mode:"retainer",term_months:6,base_fee_cents:100000,hours:1,labor_rate_cents:100,partner_cents:0,other_cost_cents:0,
+      basis:"Synthetic approved fixture for capacity QA",evidence_url:source,status:"active",created_by:activeReviewerId});
+    await page.goto(route("/bd/portfolios/"+portfolio.id+"/capacity?company=AMH&period=2026-01"));
+    const entitlement=form("Record contracted entitlement");
+    await entitlement.locator('[name="fee"]').selectOption(fee.id);
+    await fill(entitlement,{limit:"20",start:"2026-01",agreement:source});
+    await entitlement.getByRole("button",{name:"Record contracted entitlement"}).click();
+    await ensure("h2","hours · TEST signed fixture · active");
+    await page.locator("summary").filter({hasText:"Allocate capacity"}).click();
+    const allocation=form("Save planned allocation");
+    await allocation.locator('[name="engagement"]').selectOption(engagement.id);
+    await fill(allocation,{task:"TEST task",assigned_to:"TEST person",units:"15",traditional:"18",assisted:"12",source,reference:"TEST allocation"});
+    await allocation.getByRole("button",{name:"Save planned allocation"}).click();
+    await ensure("summary","TEST task · 15 hours");
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-capacity.png"});
+  });
+
+  if(portfolio)await check("Rapid scenario 8: developer independent cost plan and portfolio report",async()=>{
+    await page.goto(route("/bd/engagements/"+engagement.id+"/handoff"));
+    const financial=form("Freeze reviewed scenario");
+    await financial.locator('[name="perspective"]').selectOption("developer");
+    await fill(financial,{revision:"2",owner_budget:"12000",owner_terms:"30",owner_retainage:"0",retainage_month:"2026-05",
+      schedule_source:source,budget_source:source,review_source:source,label:"TEST independent plan",period:"2026-01",owner:"12000",cost:"10000",
+      cost_terms:"0",cost_retainage:"0",line_source:source});
+    await financial.getByRole("button",{name:"Freeze reviewed scenario"}).click();
+    await ensure("summary","2 · developer");
+    await page.goto(route("/bd/portfolios/"+portfolio.id+"/report?company=AMH"));
+    await page.getByRole("heading",{name:"TEST Rapid Partner portfolio delivery report"}).waitFor();
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-developer-portfolio.png"});
+  });
+
+  const visual=[
+    ["mobile-dark",390,844,"dark","/bd/engagements/"+engagement.id+"/feasibility","Site feasibility review"],
+    ["tablet-light",768,1024,"light","/bd/engagements/"+engagement.id+"/interconnection","Interconnection management"],
+    ["desktop-dark",1440,1000,"dark","/bd/opportunities/"+opportunity.id+"/crew-estimating","Crew-driven estimating"],
+    ["mobile-light",390,844,"light","/bd/engagements/"+engagement.id+"/handoff","Pre-award finance and handoff"],
+  ];
+  for(const [label,width,height,scheme,path,heading] of visual)await check("Rapid responsive "+label+" "+heading,async()=>{
+    await page.setViewportSize({width,height});await page.emulateMedia({colorScheme:scheme});
+    await page.goto(route(path));await page.evaluate(theme=>document.documentElement.classList.toggle("dark",theme==="dark"),scheme);
+    await page.getByRole("heading",{name:heading,exact:true}).waitFor();
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected page overflow");
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-"+label+".png",fullPage:true});
+  });
+}
