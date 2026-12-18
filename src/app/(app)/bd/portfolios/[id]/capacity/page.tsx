@@ -17,7 +17,7 @@ function Input({name,label,type="text",required=false,min,step,defaultValue}:{na
 
 export default async function CapacityPage({params,searchParams}:{params:{id:string};searchParams:{company?:string;period?:string}}){
  await guardCapability("transferBdToProject");
- const company=searchParams.company==="AHC"?"AHC":"AMH",month=/^\d{4}-\d{2}$/.test(searchParams.period??"")?searchParams.period!:new Date().toISOString().slice(0,7);
+ const company=searchParams.company==="AHC"?"AHC":"AMH",month=/^\d{4}-(0[1-9]|1[0-2])$/.test(searchParams.period??"")?searchParams.period!:new Date().toISOString().slice(0,7);
  const db=bdClient(createClient());
  const [portfolio,siteResult,fees,team]=await Promise.all([
   db.from("bd_portfolios").select("id,name").eq("id",params.id).maybeSingle(),
@@ -43,6 +43,7 @@ export default async function CapacityPage({params,searchParams}:{params:{id:str
    <Input name="period" label="Period" type="month" defaultValue={month} required/>
    <button className="rounded border px-3 py-2 text-sm">View period</button>
   </form>
+  <Link href={`/bd/portfolios/${params.id}/capacity/client?company=${company}&period=${month}`} className="inline-block rounded border px-3 py-2 text-sm">Download client capacity CSV</Link>
   <Card title="Company team availability">
    {team.data.length?<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b">{["Responsible party","Available hours","Forecast hours","Recorded human hours","Remaining known hours","Tasks with unknown hours"].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead>
    <tbody>{team.data.map(row=>{

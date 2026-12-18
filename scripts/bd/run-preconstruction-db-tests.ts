@@ -3,7 +3,8 @@ import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
 import {crewCalendarForecast,type CrewEstimate} from "../../src/lib/crew-estimating";
 import {classifyRateReview,RATE_HEADERS} from "../../src/lib/bd-rate-import";
-import {capacityPeriod,type RetainerEntitlement,type RetainerUsage} from "../../src/lib/retainer-capacity";
+import {capacityPeriod,clientCapacityCsv,type RetainerEntitlement,type RetainerUsage} from "../../src/lib/retainer-capacity";
+import type {FeeRevision} from "../../src/lib/service-fees";
 import {preawardCashflow,type PreawardFinance,type CashEvent} from "../../src/lib/preaward-financial";
 import {SCORECARD_FACTORS} from "../../src/lib/feasibility-review";
 import type {FeasibilityReview} from "../../src/lib/feasibility-review";
@@ -1073,6 +1074,13 @@ async function main(){
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").used,110);
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").remaining,-10);
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-02-01").remaining,0);
+  const capacityFees=await q<FeeRevision>("select * from service_fee_revisions where id=$1",[retainerFee]);
+  const clientCapacity=clientCapacityCsv(capacityFees,[{...capacity,starts_month:iso(capacity.starts_month)}],normalizedUsage,new Map([[retainerEngagement,"TEST client site 1"],[rapidEngagement,"=TEST client site 2"]]),"2020-01");
+  assert.match(clientCapacity,/"Portfolio total","100.00","60.00","50.00","110.00","'-10.00"/);
+  assert.match(clientCapacity,/"TEST client site 1","","0.00","50.00","50.00"/);
+  assert.match(clientCapacity,/"'=TEST client site 2","","60.00","0.00","60.00"/);
+  assert.doesNotMatch(clientCapacity,/TEST assigned team|TEST contracted task|example.invalid|Actual 1|Plan 1|labor_rate|partner_cents/);
+  assert.doesNotMatch(clientCapacityCsv(capacityFees,[{...capacity,starts_month:iso(capacity.starts_month)}],normalizedUsage,new Map(),"2020-07"),/Portfolio total/);
   await q(`insert into service_team_availability(operating_company,period_month,person,revision,available_hours,source_url)
     values('AMH','2020-01-01','TEST assigned team',1,80,'https://example.invalid/availability')`);
   const team=await q<{person:string;available_hours:string;forecast_hours:string;recorded_human_hours:string;unknown_tasks:string}>(

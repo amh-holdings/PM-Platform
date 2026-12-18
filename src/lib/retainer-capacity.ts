@@ -1,3 +1,6 @@
+import {csvCell} from "./portfolio-delivery";
+import type {FeeRevision} from "./service-fees";
+
 export const ENTITLEMENT_UNITS=["hours","bids","projects"] as const;
 export type RetainerEntitlement={
  id:string;fee_revision_id:string;unit:typeof ENTITLEMENT_UNITS[number];monthly_limit:number;starts_month:string;
@@ -20,3 +23,28 @@ export function capacityPeriod(entitlement:RetainerEntitlement,usage:RetainerUsa
 
 export type TeamAvailability={id:string;operating_company:"AHC"|"AMH";period_month:string;person:string;revision:number;available_hours:number;source_url:string;created_by:string;created_at:string};
 export type TeamCapacity={person:string;available_hours:number|null;forecast_hours:number|null;recorded_human_hours:number|null;unknown_tasks:number;assignments:number};
+
+export function clientCapacityCsv(fees:FeeRevision[],entitlements:RetainerEntitlement[],usage:RetainerUsage[],siteNames:Map<string,string>,month:string){
+ const header=["Period","Contract revision","Contract status","Unit","Site","Monthly limit","Planned outstanding","Actual recorded","Total used","Remaining"];
+ const rows:string[][]=[header];
+ const monthNumber=(value:string)=>Number(value.slice(0,4))*12+Number(value.slice(5,7));
+ for(const entitlement of entitlements){
+  const fee=fees.find(f=>f.id===entitlement.fee_revision_id);
+  const elapsed=monthNumber(month)-monthNumber(entitlement.starts_month);
+  if(!fee||!["active","superseded"].includes(fee.status)||elapsed<0||elapsed>=fee.term_months)continue;
+  const period=capacityPeriod(entitlement,usage.filter(row=>siteNames.has(row.engagement_id)),month+"-01");
+  if(fee.status==="superseded"&&!period.plans.length)continue;
+  const summary=(plans:typeof period.plans)=>{
+   const planned=plans.reduce((sum,{plan,actual})=>sum+(actual?0:Math.round(Number(plan.planned_units)*100)),0);
+   const actual=plans.reduce((sum,{actual})=>sum+Math.round(Number(actual?.actual_units??0)*100),0);
+   return [(planned/100).toFixed(2),(actual/100).toFixed(2),((planned+actual)/100).toFixed(2)];
+  };
+  const common=[month,fee.revision,fee.status,entitlement.unit];
+  rows.push([...common,"Portfolio total",Number(entitlement.monthly_limit).toFixed(2),...summary(period.plans),period.remaining.toFixed(2)]);
+  for(const [id,name] of Array.from(siteNames)){
+   const plans=period.plans.filter(({plan})=>plan.engagement_id===id);
+   if(plans.length)rows.push([...common,name,"",...summary(plans),""]);
+  }
+ }
+ return rows.map(row=>row.map(csvCell).join(",")).join("\r\n")+"\r\n";
+}

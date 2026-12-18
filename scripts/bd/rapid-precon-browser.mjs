@@ -352,6 +352,12 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await fill(usage,{units:"16",source,reference:"TEST actual usage",actual_hours:"14",completed_on:"2026-01-20",rework_rounds:"1"});
     await usage.getByRole("button",{name:"Record actual usage"}).click();
     await page.getByText("Actual human hours 14",{exact:false}).waitFor();
+    const capacityExport=await page.request.get(route("/bd/portfolios/"+portfolio.id+"/capacity/client?company=AMH&period=2026-01"));
+    assert.equal(capacityExport.status(),200);const clientCapacity=await capacityExport.text();
+    assert.match(clientCapacity,/"Portfolio total","20.00","0.00","16.00","16.00","4.00"/);
+    assert.doesNotMatch(clientCapacity,/TEST person|TEST task|example.invalid|TEST actual usage/);
+    const otherCompanyExport=await page.request.get(route("/bd/portfolios/"+portfolio.id+"/capacity/client?company=AHC&period=2026-01"));
+    assert.equal(otherCompanyExport.status(),200);assert.doesNotMatch(await otherCompanyExport.text(),/Portfolio total/);
     await page.screenshot({path:"horizon-browser-artifacts/rapid-capacity.png"});
   });
 
