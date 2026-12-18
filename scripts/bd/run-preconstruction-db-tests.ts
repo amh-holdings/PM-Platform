@@ -1076,7 +1076,7 @@ async function main(){
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-02-01").remaining,0);
   const capacityFees=await q<FeeRevision>("select * from service_fee_revisions where id=$1",[retainerFee]);
   const clientCapacity=clientCapacityCsv(capacityFees,[{...capacity,starts_month:iso(capacity.starts_month)}],normalizedUsage,new Map([[retainerEngagement,"TEST client site 1"],[rapidEngagement,"=TEST client site 2"]]),"2020-01");
-  assert.match(clientCapacity,/"Portfolio total","100.00","60.00","50.00","110.00","'-10.00"/);
+  assert.match(clientCapacity,/"Portfolio total","100.00","60.00","50.00","110.00","-10.00"/);
   assert.match(clientCapacity,/"TEST client site 1","","0.00","50.00","50.00"/);
   assert.match(clientCapacity,/"'=TEST client site 2","","60.00","0.00","60.00"/);
   assert.doesNotMatch(clientCapacity,/TEST assigned team|TEST contracted task|example.invalid|Actual 1|Plan 1|labor_rate|partner_cents/);

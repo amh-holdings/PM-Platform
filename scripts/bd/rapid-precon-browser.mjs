@@ -141,7 +141,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       qualification_expires_on:"2027-12-31",verified_on:new Date().toISOString().slice(0,10),verification_url:source,notes:"TEST reviewed vendor qualification"});
     await directory.locator('[name="confirm"]').check();
     await directory.getByRole("button",{name:"Save reviewed vendor"}).click();
-    await ensure("p","TEST qualified Rapid vendor");
+    await page.locator("p").filter({hasText:/[1-9]\d* reviewed identities/}).waitFor();
     const vendor=await find("bd_vendor_revisions","legal_name","TEST qualified Rapid vendor");
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/quote-qualification"));
     const qualification=form("Save quote coverage review");

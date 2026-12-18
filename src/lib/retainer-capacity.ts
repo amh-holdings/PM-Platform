@@ -46,5 +46,7 @@ export function clientCapacityCsv(fees:FeeRevision[],entitlements:RetainerEntitl
    if(plans.length)rows.push([...common,name,"",...summary(plans),""]);
   }
  }
- return rows.map(row=>row.map(csvCell).join(",")).join("\r\n")+"\r\n";
+ // Numeric columns are produced by this function, so legitimate negative
+ // remaining capacity can stay numeric in spreadsheets. User text is escaped.
+ return rows.map((row,rowIndex)=>row.map((cell,column)=>rowIndex>0&&column>=5?`"${cell}"`:csvCell(cell)).join(",")).join("\r\n")+"\r\n";
 }
