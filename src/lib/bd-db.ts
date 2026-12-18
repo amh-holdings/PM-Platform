@@ -226,6 +226,7 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      reference_rates_for_opportunity: { Args: {p_opportunity:string;p_state:string;p_from:string;p_to:string}; Returns:BdReferenceRate[] };
       transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };
       bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
       apply_bd_handoff_budget: { Args:{p_project_id:string;p_mapping:import("@/lib/database.types").Json}; Returns:number };
@@ -321,6 +322,10 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
       bd_master_history_imports: Table<BdMasterHistoryImport,"filename"|"sha256"|"source_sheets"|"report">;
+      bd_rate_company_approvals: Table<{
+        id:string;rate_id:string;source_company:"AHC"|"AMH";eligible_company:"AHC"|"AMH";permission_url:string;
+        applicability:string;reviewed_on:string;expires_on:string;created_by:string;created_at:string;
+      },"rate_id"|"source_company"|"eligible_company"|"permission_url"|"applicability"|"reviewed_on"|"expires_on">;
       bd_reference_rates: Table<BdReferenceRate,"state"|"line_code"|"scope"|"firm"|"source_project"|"bid_date"|"scale_basis"|"scale_quantity"|"amount"|"wage_basis"|"source_url"|"source_ref">;
       bd_project_handoffs: Table<BdProjectHandoff,"project_id"|"opportunity_id"|"package">;
       bd_precon_records: Table<BdPreconRecord, "opportunity_id" | "kind" | "title" | "status">;

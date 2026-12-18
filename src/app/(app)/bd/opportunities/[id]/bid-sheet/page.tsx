@@ -28,7 +28,7 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
   const canRunRfp=canWith(effective,grants,"runRfp");
   const benchmarkState=normalizeState(opp.state);
   const today=todayIso();
-  const history=canRunRfp&&benchmarkState&&s.sheet?await bdClient(supabase).from("bd_reference_rates").select("state,line_code,scale_basis,scale_quantity,amount,bid_date,in_stats,wage_basis").eq("state",benchmarkState).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).order("bid_date",{ascending:false}).limit(1000):null;
+  const history=canRunRfp&&benchmarkState&&s.sheet?await bdClient(supabase).rpc("reference_rates_for_opportunity",{p_opportunity:opp.id,p_state:benchmarkState,p_from:twelveMonthsBefore(today),p_to:today}):null;
 
   return (
     <div className="space-y-5">

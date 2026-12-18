@@ -18,7 +18,7 @@ export default async function EstimateBenchmarksPage({params,searchParams}:{para
  const {data:opp}=await db.from("bd_opportunities").select("id,name,state,size_mw_dc").eq("id",params.id).maybeSingle();
  if(!opp)notFound();
  const state=normalizeState(opp.state),today=todayIso(),wage=(searchParams.wage??"").trim(),mwac=Number(searchParams.mwac??0);
- const [s,history]=await Promise.all([loadBidSheet(bidSheetClient(supabase),opp.id),state?db.from("bd_reference_rates").select("*").eq("state",state).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).limit(1000):Promise.resolve(null)]);
+ const [s,history]=await Promise.all([loadBidSheet(bidSheetClient(supabase),opp.id),state?db.rpc("reference_rates_for_opportunity",{p_opportunity:opp.id,p_state:state,p_from:twelveMonthsBefore(today),p_to:today}):Promise.resolve(null)]);
  const prices=s.sheet&&!s.error?priceLines(s.lines,s.bidders,(line,bidder)=>s.bids.find(b=>b.line_id===line&&b.bidder_id===bidder),s.sheet.default_carry as Carry):new Map();
  const rates=history?.data??[];
  const candidates=state&&wage&&s.sheet&&!s.error&&!history?.error?s.lines.flatMap(l=>{if(prices.get(l.id)?.status!=="missing"||s.bidders.some(b=>b.section===l.section&&b.carried))return [];const m=preliminaryCandidate(rates,l,{state,wageBasis:wage,today,mwDc:Number(opp.size_mw_dc??0),mwAc:mwac});return m?[{...m,name:l.name}]:[]}):[];

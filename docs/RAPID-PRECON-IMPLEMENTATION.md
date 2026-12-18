@@ -6,7 +6,7 @@ Baseline: main f09ba6dbf72afe5a7acc2626fcce17296a6bd435 (PR 232). Verified remot
 |---|---|---|
 | A Configuration and scope | Partial / migration and typecheck tested | 0130 supports immutable company-validated package versions, optional catalog modules, configurable Rapid Precon engagement and additive reviewed scope history. UI route, scope history, and approval-evidence recording implemented. Independent contractual scopes, structured dependencies, resource budgets, fee-free gate and full conversion/browser acceptance still outstanding. |
 | B Feasibility | Partial / isolated DB and PDF page count tested | 0131 adds manual planning assessment revision, evidence snapshot, unknown utility gate and internal interim 3-page PDF. Drive folder lookup returned zero accessible files; approved format, public adapters, aerial/layout imagery, overflow/visual checks and downstream structured takeoff mapping remain outstanding. |
-| C Pricing and quantities | Pending | Production counts and verified authorized source data outstanding. |
+| C Pricing and quantities | Partial / migration and targeted tests | 0132 adds immutable company-use approvals, dated permissions, server-side opportunity benchmark filtering and exact source IDs in historical carry candidates. Existing import and quantity library retained. Mixed quarantine import, applicability as structured fields, vendor coverage, drawings and verified production counts remain outstanding. |
 | D Crew estimating | Pending | Crew and cost integration and acceptance cases outstanding. |
 | E Permit and interconnection | Pending | Existing permit register reviewed; separate utility workflow outstanding. |
 | F Engineering, procurement, finance, handoff | Pending | Existing registers and projection engines require integration. |
@@ -22,3 +22,7 @@ Checkpoint A1: advanced the engagement from feasibility to sourcing/permitting u
 Checkpoint A1 implementation commit: 46cf93522f597cbc16a6ae38c85d2c97d17d5c4e.
 
 Checkpoint B1: `npx tsc --noEmit` and `npx tsx scripts/bd/run-preconstruction-db-tests.ts`. The new fixture verified same-engagement source references, duplicate denial, unknown capacity, immutable report revision, unauthorized role denial and three-page PDF parsing. Reviewed report is explicitly interim internal material because approved kit access is unavailable.
+
+Checkpoint B1 implementation commit: 05ddd3b.
+
+Checkpoint C1: `npx tsc --noEmit` and `npx tsx scripts/bd/run-preconstruction-db-tests.ts` passed. AMH benchmark query denied unapproved historical rate, permitted explicit current approval, rejected contradictory ownership and denied unauthorized role. Company-use approval is internal only; full cross-company access audit remains required.

@@ -56,3 +56,17 @@ export async function importRateObservations(_prev:BdFormState,f:FormData):Promi
   revalidatePath("/bd/historical-pricing/rates");return {saved:Date.now()};
  }catch(e){return {error:e instanceof Error?e.message:"Could not read the source file."};}
 }
+
+export async function approveRateCompany(rateId:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const owner=val(form,"source_company"),eligible=val(form,"eligible_company");
+ if(!["AHC","AMH"].includes(owner)||!["AHC","AMH"].includes(eligible)||form.get("confirm")!=="on")return {error:"Confirm the original company and permission to use the observation."};
+ const {error}=await bdClient(createClient()).from("bd_rate_company_approvals").insert({
+   rate_id:rateId,source_company:owner as "AHC"|"AMH",eligible_company:eligible as "AHC"|"AMH",
+   permission_url:val(form,"permission_url"),applicability:val(form,"applicability"),
+   reviewed_on:val(form,"reviewed_on"),expires_on:val(form,"expires_on"),
+ });
+ if(error)return {error:error.message};
+ revalidatePath("/bd/historical-pricing/rates");
+ return {saved:Date.now()};
+}

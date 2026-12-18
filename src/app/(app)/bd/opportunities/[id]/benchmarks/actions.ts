@@ -15,7 +15,7 @@ export async function applyHistoricalPricing(oppId:string,wage:string,mwAc:numbe
  const supabase=createClient(),db=bdClient(supabase),bid=bidSheetClient(supabase),today=todayIso();
  const {data:opp}=await db.from("bd_opportunities").select("id,state,size_mw_dc,stage").eq("id",oppId).single();
  const state=normalizeState(opp?.state??null);if(!opp||!state||!isOpenStage(opp.stage))return {error:"Open opportunity and confirmed state required."};
- const [s,h]=await Promise.all([loadBidSheet(bid,oppId),db.from("bd_reference_rates").select("*").eq("state",state).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).limit(1000)]);
+ const [s,h]=await Promise.all([loadBidSheet(bid,oppId),db.rpc("reference_rates_for_opportunity",{p_opportunity:opp.id,p_state:state,p_from:twelveMonthsBefore(today),p_to:today})]);
  if(!s.sheet||s.error||h.error)return {error:"Estimate or historical records unavailable."};
  if(s.sheet.default_carry==="ahc")return {error:"The estimate uses internal pricing as its default carry. Review the carry basis before importing references."};
  const entries=new Map(s.bids.map(b=>[`${b.line_id}:${b.bidder_id}`,b])),prices=priceLines(s.lines,s.bidders,(l,b)=>entries.get(l+":"+b),s.sheet.default_carry as Carry);

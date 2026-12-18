@@ -10,7 +10,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[01])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[012])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -677,6 +677,23 @@ async function main(){
   assert.equal((await q("select * from feasibility_review_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Manual feasibility review: same-site provenance, unknown utility, immutability, access and three-page PDF checked.");
+  const [{id:rateId}]=await q<{id:string}>(`insert into bd_reference_rates
+    (state,line_code,scope,firm,source_project,bid_date,scale_basis,scale_quantity,amount,wage_basis,source_url,source_ref,in_stats)
+    values('DE','C-1','TEST verified scope','TEST Firm','TEST source',current_date,'site',1,100,'Open shop','https://example.invalid/rate','TEST COMPANY USE',true) returning id`);
+  const scopedRates=(opportunity:string)=>q<{id:string}>(`select id from reference_rates_for_opportunity($1,'DE',current_date-365,current_date)`,[opportunity]);
+  assert.equal((await scopedRates(id(222))).some(row=>row.id===rateId),false);
+  const addRateApproval=(owner:string,eligible:string)=>q(`insert into bd_rate_company_approvals
+    (rate_id,source_company,eligible_company,permission_url,applicability,reviewed_on,expires_on)
+    values($1,$2,$3,'https://example.invalid/permission','TEST approved scope',current_date,current_date+30)`,[rateId,owner,eligible]);
+  await addRateApproval("AHC","AMH");
+  assert.equal((await scopedRates(id(222))).some(row=>row.id===rateId),true);
+  await assert.rejects(()=>addRateApproval("AMH","AHC"),/documented ownership/);
+  await assert.rejects(()=>q("update bd_rate_company_approvals set permission_url='https://example.invalid/changed' where rate_id=$1",[rateId]),/immutable/);
+  await q("set role authenticated"); await role("bd");
+  await assert.rejects(()=>scopedRates(id(222)),/Not authorized/);
+  await q("reset role"); await role("phil");
+  console.log("AMH benchmark company permission, preserved ownership and unauthorized role denial checked.");
+
 
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
