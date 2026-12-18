@@ -10,7 +10,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0123])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[01234])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -738,6 +738,52 @@ async function main(){
   assert.equal((await q("select * from crew_estimate_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Crew scenarios: 20 crew-days, 10 two-crew workdays, cents, GC, hybrid, congestion, overtime and ownership checked.");
+  await q("insert into bd_opportunities(id,company_id,name) values($1,$2,'TEST standalone utility')",[id(225),company]);
+  const [{id:utilityEngagement}]=await q<{id:string}>(`insert into service_engagements
+    (opportunity_id,engagement_type,operating_company,service_codes)
+    values($1,'rapid_precon','AMH','{commercial,permitting}') returning id`,[id(225)]);
+  const [utilityPermit]=await createPermit("U1",utilityEngagement),[followingPermit]=await createPermit("U2",utilityEngagement);
+  const utilityDependencies=await link(followingPermit.id,utilityPermit.id);
+  const [{id:utilityCase}]=await q<{id:string}>(`insert into service_interconnection_cases
+    (permit_id,utility,territory,application_type,poi,requirements_source,verified_on)
+    values($1,'TEST Utility','TEST territory','TEST application','Unknown','https://example.invalid/utility','2020-01-01') returning id`,[utilityPermit.id]);
+  const [{id:study}]=await q<{id:string}>(`insert into service_utility_requirements
+    (case_id,kind,title,responsible_party,source_url)
+    values($1,'impact_study','TEST required impact study','TEST Utility','https://example.invalid/study') returning id`,[utilityCase]);
+  const utilityEvent=(kind:string,ref:string,requirement:string|null=null,amount:number|null=null,forecast:string|null=null)=>q<{id:string}>(`insert into service_utility_events
+    (case_id,kind,event_on,reference,note,source_url,requirement_id,amount_cents,forecast_on)
+    values($1,$2,'2020-01-05',$3,'TEST utility event','https://example.invalid/utility-event',$4,$5,$6) returning id`,
+    [utilityCase,kind,ref,requirement,amount,forecast]);
+  const [{id:queueForecast}]=await utilityEvent("queue_milestone","Forecast 1",null,null,"2020-01-21");
+  await q("select apply_utility_forecast($1)",[queueForecast]);
+  const utilityUpdated=await q<ServicePermit>("select * from service_permits where id in ($1,$2)",[utilityPermit.id,followingPermit.id]);
+  const updatedSchedule=permitRegisterSchedule(utilityUpdated.map(row=>({...row,start_on:iso(row.start_on),target_on:iso(row.target_on)})),utilityDependencies);
+  assert.equal(updatedSchedule.find(s=>s.id===followingPermit.id)?.pricingFinish,"2020-01-31");
+  const utilityStatus=(status:string,ref:string,application:string|null=null)=>q("select transition_service_permit($1,$2,'2020-01-05',$3,'TEST utility lifecycle','https://example.invalid/status',$4)",[utilityPermit.id,status,ref,application]);
+  for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed"]) await q(`insert into service_permit_events
+    (permit_id,kind,event_on,reference,notes,source_url)
+    values($1,$2,'2020-01-04',$2,'TEST utility preparation','https://example.invalid/prep')`,[utilityPermit.id,kind]);
+  await assert.rejects(()=>utilityStatus("ready","Ready"),/required permit checklist/);
+  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
+    values($1,'TEST utility application','https://example.invalid/application','2020-01-04')`,[utilityPermit.id]);
+  const [{id:utilityApplication}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
+    values($1,'application','2020-01-04','TEST utility application','TEST revision','https://example.invalid/application') returning id`,[utilityPermit.id]);
+  await utilityStatus("ready","Ready");await utilityStatus("submitted","Submitted",utilityApplication);await utilityStatus("agency_review","Utility review");
+  await utilityEvent("deposit","Receipt 1",null,120000);
+  await utilityEvent("study_fee","Receipt 2",study,34567);
+  assert.equal(Number((await q<{total:string}>("select sum(amount_cents) as total from service_utility_events where case_id=$1",[utilityCase]))[0].total),154567);
+  await assert.rejects(()=>utilityEvent("authorization","Premature authorization"),/Resolve required studies/);
+  await assert.rejects(()=>utilityStatus("approved","Premature permit"),/Document actual utility authorization/);
+  await utilityEvent("requirement_resolved","Study resolved",study);
+  await utilityEvent("authorization","Authorization evidence");
+  await utilityStatus("approved","Actual approval");
+  assert.equal((await q<{status:string}>("select status from service_permits where id=$1",[utilityPermit.id]))[0].status,"approved");
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from service_utility_events")).length,0);
+  await assert.rejects(()=>q("select apply_utility_forecast($1)",[queueForecast]),/Not authorized/);
+  await q("reset role");await role("phil");
+  console.log("Standalone utility case: checklist, queue forecast dependency, exact fees, study authorization and role access checked.");
+
 
 
 

@@ -226,6 +226,7 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      apply_utility_forecast: { Args:{p_event:string};Returns:string };
       publish_crew_estimate: { Args: {p_estimate:string}; Returns:string };
       reference_rates_for_opportunity: { Args: {p_opportunity:string;p_state:string;p_from:string;p_to:string}; Returns:BdReferenceRate[] };
       transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };
@@ -291,6 +292,12 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
         "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      service_interconnection_cases: Table<import("@/lib/service-interconnection").InterconnectionCase,
+        "permit_id"|"utility"|"territory"|"application_type"|"poi"|"requirements_source"|"verified_on">;
+      service_utility_requirements: Table<import("@/lib/service-interconnection").UtilityRequirement,
+        "case_id"|"kind"|"title"|"responsible_party"|"source_url">;
+      service_utility_events: Table<import("@/lib/service-interconnection").UtilityEvent,
+        "case_id"|"kind"|"event_on"|"reference"|"note"|"source_url">;
       crew_assembly_versions: Table<import("@/lib/crew-estimating").CrewAssembly,
         "operating_company"|"name"|"revision"|"category"|"unit"|"wage_basis"|"region"|"composition">;
       crew_estimate_versions: Table<import("@/lib/crew-estimating").CrewEstimate,

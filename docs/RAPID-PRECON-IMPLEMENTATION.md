@@ -8,7 +8,7 @@ Baseline: main f09ba6dbf72afe5a7acc2626fcce17296a6bd435 (PR 232). Verified remot
 | B Feasibility | Partial / isolated DB and PDF page count tested | 0131 adds manual planning assessment revision, evidence snapshot, unknown utility gate and internal interim 3-page PDF. Drive folder lookup returned zero accessible files; approved format, public adapters, aerial/layout imagery, overflow/visual checks and downstream structured takeoff mapping remain outstanding. |
 | C Pricing and quantities | Partial / migration and targeted tests | 0132 adds immutable company-use approvals, dated permissions, server-side opportunity benchmark filtering and exact source IDs in historical carry candidates. Existing import and quantity library retained. Mixed quarantine import, applicability as structured fields, vendor coverage, drawings and verified production counts remain outstanding. |
 | D Crew estimating | Partial / isolated calculations and candidate publication tested | 0133 company-owned reviewed crew revisions, quantity/unit validation, self-perform/hybrid math, ideal workdays, labor/equipment/material/mobilization/GC, evidence and transactional reviewed candidate publication to the existing bid sheet. Structured role rates, calendar/CPM constraints, field actuals, complete owner breakout and visual acceptance remain outstanding. |
-| E Permit and interconnection | Pending | Existing permit register reviewed; separate utility workflow outstanding. |
+| E Permit and interconnection | Partial / isolated workflow tested | 0134 dedicated utility case plus studies, fees, queue forecasts, requirements and authorization gate on existing permit lifecycle. Documented forecast updates dependency duration. Reusable requirements templates, client-safe case export, revised application metadata and full browser acceptance outstanding. |
 | F Engineering, procurement, finance, handoff | Pending | Existing registers and projection engines require integration. |
 | G Retainer economics and capacity | Pending | Existing positive-fee and portfolio constraints require extension. |
 | H Integrated acceptance | Pending | All eight end-to-end workflows, access, exports, regression, build and screenshots required. |
@@ -30,3 +30,7 @@ Checkpoint C1: `npx tsc --noEmit` and `npx tsx scripts/bd/run-preconstruction-db
 Checkpoint C1 implementation commit: 62d552c.
 
 Checkpoint D1: typecheck, isolated database regression and exact scenario checks passed. Test fixture uses 8,000 modules, 400/crew shift, $4,300 labor and $600 equipment: $98,000 direct cost in 20 crew-days and 10 ideal workdays with two crews. Hybrid, productivity congestion, overtime, GC, quantity mismatch, company mismatch, reviewed publication and idempotent retry also checked.
+
+Checkpoint D1 implementation commit: 455ed95.
+
+Checkpoint E1: typecheck and isolated database tests passed. Standalone commercial/permitting engagement with no engineering or estimating, missing checklist blocked, queue milestone revised downstream date, deposit/study fee summed to cents, unresolved utility study denied authorization and permit approval, authorized completion passed; unauthorized role denied.
