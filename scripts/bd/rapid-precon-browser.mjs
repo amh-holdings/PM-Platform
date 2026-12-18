@@ -19,7 +19,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
   const ensure=async (selector,text)=>page.locator(selector).filter({hasText:text}).first().waitFor();
   const title="TEST Rapid feasibility to precon";
   const opportunity=await seed("bd_opportunities",{name:title,company_id:client.id,stage:"lead",state:"DE",next_follow_up_date:"2027-01-15"});
-  let engagement,crew,estimate,portfolio,application,finance,reviewPdfHref,layoutStoragePath,handoffHref;
+  let engagement,crew,estimate,portfolio,application,finance,reviewPdfHref,layoutStoragePath,handoffHref,qualifiedBidderId;
   await check("Rapid scenario 1: create free feasibility workspace, review evidence, export and upgrade same site",async()=>{
     await page.goto(route("/bd/engagements?parent=opportunity/"+opportunity.id));
     await page.getByLabel("Engagement type").selectOption("rapid_precon");
@@ -119,6 +119,51 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await ensure("summary","Row 2 · Published");
     const {data:reviewed,error}=await db.from("bd_reference_rates").select("id,amount").eq("source_ref","TEST QUEUE VALID").single();
     assert.ifError(error);assert.equal(Number(reviewed.amount),100.25);
+    const round=await seed("rfp_rounds",{opportunity_id:opportunity.id,label:"TEST Rapid confirmed quote",state:"DE",created_by:activeReviewerId});
+    const bidder=await seed("rfp_bidders",{round_id:round.id,opportunity_id:opportunity.id,firm:"TEST qualified Rapid vendor",package:"civil",status:"received",
+      printed_total:50000.25,bid_total:50000.25,validity_date:"2027-12-31",created_by:activeReviewerId});
+    qualifiedBidderId=bidder.id;
+    const quoteLine=await seed("rfp_bid_lines",{bidder_id:bidder.id,package:"civil",description:"TEST confirmed pricing",amount:50000.25,sort_order:1});
+    const {error:confirmedError}=await db.from("rfp_bidders").update({lines_confirmed_at:new Date().toISOString()}).eq("id",bidder.id);
+    assert.ifError(confirmedError);
+    const quote=await find("rfp_bid_versions","bidder_id",bidder.id);
+    const importPath="/bd/opportunities/"+opportunity.id+"/quote-import?bidder="+bidder.id;
+    await page.goto(route(importPath));
+    const mapping=form("Import mapped pricing");
+    await mapping.locator(`[name="map_${quoteLine.id}"]`).selectOption(line.id);
+    await mapping.locator('[name="confirm_mapping"]').check();
+    await mapping.getByRole("button",{name:"Import mapped pricing"}).click();
+    await mapping.getByRole("alert").waitFor();
+    assert.match(await mapping.getByRole("alert").innerText(),/vendor qualification/);
+    await page.goto(route("/bd/commercial-controls/vendors?company=AMH"));
+    const directory=form("Save reviewed vendor");
+    await fill(directory,{legal_name:"TEST qualified Rapid vendor",trade:"Civil",qualification_scope:"TEST reviewed installation scope",
+      qualification_expires_on:"2027-12-31",verified_on:new Date().toISOString().slice(0,10),verification_url:source,notes:"TEST reviewed vendor qualification"});
+    await directory.locator('[name="confirm"]').check();
+    await directory.getByRole("button",{name:"Save reviewed vendor"}).click();
+    await ensure("p","TEST qualified Rapid vendor");
+    const vendor=await find("bd_vendor_revisions","legal_name","TEST qualified Rapid vendor");
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/quote-qualification"));
+    const qualification=form("Save quote coverage review");
+    await qualification.locator('[name="quote"]').selectOption(quote.id);
+    await qualification.locator('[name="vendor"]').selectOption(vendor.id);
+    await fill(qualification,{coverage:"80",gaps:"TEST exclusions reviewed",valid_until:"2027-12-31",
+      reviewed_on:new Date().toISOString().slice(0,10),source});
+    await qualification.locator('[name="confirm"]').check();
+    await qualification.getByRole("button",{name:"Save quote coverage review"}).click();
+    await ensure("strong","Coverage 80%");
+    await page.goto(route(importPath));
+    const approvedMapping=form("Import mapped pricing");
+    await approvedMapping.locator(`[name="map_${quoteLine.id}"]`).selectOption(line.id);
+    await approvedMapping.locator('[name="confirm_mapping"]').check();
+    await approvedMapping.getByRole("button",{name:"Import mapped pricing"}).click();
+    await page.getByRole("heading",{name:"Estimating",exact:true}).first().waitFor();
+    const imported=await find("bd_quote_imports","source_rfp_bidder_id",bidder.id).catch(async()=>{
+      const {data,error}=await db.from("bd_quote_imports").select("*").eq("source_rfp_bidder_id",bidder.id).single();
+      assert.ifError(error);return data;
+    });
+    assert.equal(imported.sheet_id,sheet.id);
+
 
   });
   await check("Rapid scenario 3: reviewed crew, 20 crew-days, explicit direct carry and two crews",async()=>{
@@ -127,6 +172,16 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await library.locator('[name="category"]').selectOption("modules");
     await fill(library,{name:"TEST Module installers",revision:"1",unit:"EA",region:"DE",wage_basis:"TEST wage basis",
       productivity:"400",shift_hours:"10",labor:"4300",equipment:"600",evidence_url:source,composition:"TEST crew roles and equipment"});
+    await library.getByRole("button",{name:"Add labor role"}).click();
+    await library.getByRole("button",{name:"Add labor role"}).click();
+    const roleFields=[
+      {role:"TEST installer",classification:"TEST classification A",workers:"5",role_rate:"60",regular_hours:"8",role_overtime:"2",multiplier:"1.5"},
+      {role:"TEST lead",classification:"TEST classification B",workers:"2",role_rate:"50",regular_hours:"10",role_overtime:"0",multiplier:"1.5"},
+    ];
+    for(const [index,fields] of roleFields.entries())for(const [name,value] of Object.entries(fields))
+      await library.locator(`[name="${name}"]`).nth(index).fill(value);
+    await library.getByRole("button",{name:"Add equipment"}).click();
+    await fill(library,{equipment_name:"TEST equipment",equipment_units:"2",equipment_rate:"300"});
     await library.locator('[name="reviewed"]').check();
     await library.getByRole("button",{name:"Save crew version"}).click();
     await ensure("strong","TEST Module installers · 1 · Reviewed");
@@ -134,7 +189,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const scenario=form("Calculate and save candidate");
     await scenario.locator('[name="line"]').selectOption(line.id);
     await scenario.locator('[name="crew"]').selectOption(crew.id);
-    await fill(scenario,{revision:"1",total:"8000",self:"8000",count:"2",factor:"1",gc:"1000",basis:"TEST sourced planned installation",source_url:source});
+    await fill(scenario,{revision:"1",total:"8000",self:"8000",count:"2",factor:"1",gc:"1000",schedule_start:"2026-01-05",nonworking_dates:"2026-01-08,2026-01-19",basis:"TEST sourced planned installation",source_url:source});
     await scenario.getByRole("button",{name:"Calculate and save candidate"}).click();
     await ensure("h2","TEST-MODULES TEST modules · 1 · Candidate");
     estimate=await find("crew_estimate_versions","opportunity_id",opportunity.id);
@@ -150,6 +205,13 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.getByText("Current reviewed line carry",{exact:true}).waitFor();
     const {data:current,error}=await db.from("bid_sheet_lines").select("carry_bidder_id,install").eq("id",line.id).single();
     assert.ifError(error);assert(current.carry_bidder_id);assert.equal(current.install,"self");
+    await page.getByText("Calendar forecast: 2026-01-05 to 2026-01-20",{exact:false}).waitFor();
+    await page.locator("summary").filter({hasText:"Reviewed field production evidence"}).click();
+    const actual=form("Record reviewed field evidence");
+    await fill(actual,{event_on:"2026-01-05",produced_quantity:"400",crew_shifts:"1",human_hours:"70",actual_cost:"4900",source,reference:"TEST shift 1",
+      conditions:"TEST synthetic conditions",review_source:source});
+    await actual.getByRole("button",{name:"Record reviewed field evidence"}).click();
+    await page.getByText("70 human hours",{exact:false}).waitFor();
     await page.screenshot({path:"horizon-browser-artifacts/rapid-crew-estimate.png"});
   });
 
@@ -175,11 +237,21 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await fill(register,{utility:"TEST Utility",territory:"TEST territory",application_type:"TEST application",poi:"Unknown",requirements_source:source,verified_on:"2020-01-01"});
     await register.getByRole("button",{name:"Link utility application"}).click();
     await ensure("h2","TEST Utility · TEST-U");
-    await page.locator("summary").filter({hasText:"Add requirement"}).click();
-    const requirement=form("Save utility requirement");
-    await requirement.locator('[name="kind"]').selectOption("impact_study");
-    await fill(requirement,{title:"TEST required impact study",party:"TEST Utility",source});
-    await requirement.getByRole("button",{name:"Save utility requirement"}).click();
+    await page.goto(route("/bd/engagements/"+engagement.id+"/requirements"));
+    const template=form("Save requirement version");
+    await template.locator('[name="kind"]').selectOption("utility");
+    await template.locator('[name="item_kind"]').selectOption("impact_study");
+    await fill(template,{authority:"TEST Utility",revision:"TEST1",source,verified:"2020-01-01",expires:"2027-12-31",
+      applicability:"TEST application type",title:"TEST required impact study",party:"TEST Utility"});
+    await template.getByRole("button",{name:"Save requirement version"}).click();
+    await ensure("summary","TEST Utility · utility · TEST1");
+    await page.locator("summary").filter({hasText:"TEST Utility · utility · TEST1"}).click();
+    const apply=form("Apply reviewed requirements");
+    await apply.locator('[name="permit"]').selectOption(application.id);
+    await apply.locator('[name="confirm"]').check();
+    await apply.getByRole("button",{name:"Apply reviewed requirements"}).click();
+    await page.getByRole("button",{name:"Apply reviewed requirements"}).waitFor();
+    await page.goto(route("/bd/engagements/"+engagement.id+"/interconnection"));
     await ensure("strong","TEST required impact study");
     await page.locator("summary").filter({hasText:"Record utility event"}).click();
     const event=form("Record event");
@@ -188,6 +260,9 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await event.getByRole("button",{name:"Record event"}).click();
     await event.getByRole("alert").waitFor();
     assert.match(await event.getByRole("alert").innerText(),/Resolve required studies/);
+    const utilityCsv=await page.request.get(route("/bd/engagements/"+engagement.id+"/interconnection/client"));
+    assert.equal(utilityCsv.status(),200);
+    assert.match(await utilityCsv.text(),/TEST Utility/);
     await page.screenshot({path:"horizon-browser-artifacts/rapid-utility-blocked.png"});
   });
 
@@ -212,6 +287,14 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const body=await response.text();
     assert.match(body,/"readiness":"blocked"|"readiness": "blocked"/);
     assert.doesNotMatch(body,/cost_cents|cost_terms|800000|margin/);
+    await page.locator("summary").filter({hasText:"1 · epc"}).click();
+    await page.locator("summary").filter({hasText:"Record actual receipt or payout"}).click();
+    const cashActual=form("Record actual cash");
+    await fill(cashActual,{event_on:"2026-02-01",amount:"1000",source_url:source,source_ref:"TEST partial owner receipt"});
+    await cashActual.getByRole("button",{name:"Record actual cash"}).click();
+    await page.getByText("Actual receipts $1,000.00",{exact:false}).waitFor();
+    const manifestCsv=await page.request.get(route(handoffHref+"?format=csv"));
+    assert.equal(manifestCsv.status(),200);assert.match(await manifestCsv.text(),/Owner construction budget/);
     await page.screenshot({path:"horizon-browser-artifacts/rapid-handoff.png"});
   });
 
@@ -236,6 +319,15 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await fill(allocation,{task:"TEST task",assigned_to:"TEST person",units:"15",traditional:"18",assisted:"12",source,reference:"TEST allocation"});
     await allocation.getByRole("button",{name:"Save planned allocation"}).click();
     await ensure("summary","TEST task · 15 hours");
+    await page.locator("summary").filter({hasText:"Record team availability revision"}).click();
+    const availability=form("Record availability");
+    await fill(availability,{person:"TEST person",revision:"1",hours:"12",source});
+    await availability.getByRole("button",{name:"Record availability"}).click();
+    await page.locator("summary").filter({hasText:"TEST task · 15 hours"}).click();
+    const usage=form("Record actual usage");
+    await fill(usage,{units:"16",source,reference:"TEST actual usage",actual_hours:"14",completed_on:"2026-01-20",rework_rounds:"1"});
+    await usage.getByRole("button",{name:"Record actual usage"}).click();
+    await page.getByText("Actual human hours 14",{exact:false}).waitFor();
     await page.screenshot({path:"horizon-browser-artifacts/rapid-capacity.png"});
   });
 
@@ -266,5 +358,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected page overflow");
     await page.screenshot({path:"horizon-browser-artifacts/rapid-"+label+".png",fullPage:true});
   });
-  return {reviewPdfHref,layoutStoragePath,handoffHref};
+  const takeoffPath=opportunity.id+"/TEST-private-takeoff.geojson";
+  const upload=await db.storage.from("takeoff-files").upload(takeoffPath,Buffer.from('{"type":"FeatureCollection","features":[]}'),{contentType:"application/geo+json"});
+  assert.ifError(upload.error);
+  return {reviewPdfHref,layoutStoragePath,handoffHref,takeoffPath,opportunityId:opportunity.id,lineId:line.id,qualifiedBidderId};
 }

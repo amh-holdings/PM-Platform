@@ -8,7 +8,7 @@ import type {PortfolioDeliverySite} from "@/lib/portfolio-delivery";
 import {formatCurrency} from "@/lib/format";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
-import {addEntitlement,addAllocation,recordUsage} from "./actions";
+import {addEntitlement,addAllocation,recordUsage,saveTeamAvailability} from "./actions";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 function Input({name,label,type="text",required=false,min,step,defaultValue}:{name:string;label:string;type?:string;required?:boolean;min?:string;step?:string;defaultValue?:string}){
@@ -19,13 +19,14 @@ export default async function CapacityPage({params,searchParams}:{params:{id:str
  await guardCapability("transferBdToProject");
  const company=searchParams.company==="AHC"?"AHC":"AMH",month=/^\d{4}-\d{2}$/.test(searchParams.period??"")?searchParams.period!:new Date().toISOString().slice(0,7);
  const db=bdClient(createClient());
- const [portfolio,siteResult,fees]=await Promise.all([
+ const [portfolio,siteResult,fees,team]=await Promise.all([
   db.from("bd_portfolios").select("id,name").eq("id",params.id).maybeSingle(),
   db.rpc("portfolio_delivery_snapshot",{p_portfolio:params.id,p_company:company}),
   db.from("service_fee_revisions").select("*").eq("portfolio_id",params.id).eq("mode","retainer"),
+  db.rpc("service_team_capacity_snapshot",{p_company:company,p_period:month+"-01"}),
  ]);
  if(!portfolio.data)notFound();
- if(siteResult.error||!Array.isArray(siteResult.data)||fees.error)return <Card><Empty>Portfolio capacity unavailable.</Empty></Card>;
+ if(siteResult.error||!Array.isArray(siteResult.data)||fees.error||team.error)return <Card><Empty>Portfolio capacity unavailable.</Empty></Card>;
  const sites=(siteResult.data as unknown as PortfolioDeliverySite[]).filter(s=>s.engagement_id);
  const siteNames=new Map(sites.map(s=>[s.engagement_id!,s.name]));
  const scopedFees=fees.data.filter(f=>siteNames.has(f.engagement_id)),active=scopedFees.filter(f=>f.status==="active"),feeIds=scopedFees.map(f=>f.id);
@@ -42,6 +43,21 @@ export default async function CapacityPage({params,searchParams}:{params:{id:str
    <Input name="period" label="Period" type="month" defaultValue={month} required/>
    <button className="rounded border px-3 py-2 text-sm">View period</button>
   </form>
+  <Card title="Company team availability">
+   {team.data.length?<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left border-b">{["Responsible party","Available hours","Forecast hours","Recorded human hours","Remaining known hours","Tasks with unknown hours"].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead>
+   <tbody>{team.data.map(row=>{
+    const remaining=row.available_hours===null?null:Number(row.available_hours)-Number(row.forecast_hours??0)-Number(row.recorded_human_hours??0);
+    return <tr key={row.person} className="border-b"><td className="p-2">{row.person}</td><td className="p-2">{row.available_hours??"Unknown"}</td><td className="p-2">{row.forecast_hours??"Unreported"}</td><td className="p-2">{row.recorded_human_hours??"Unreported"}</td><td className={"p-2 "+(remaining!==null&&remaining<0?"text-destructive font-semibold":"")}>{remaining===null?"Unknown":remaining.toFixed(2)}</td><td className="p-2">{row.unknown_tasks}</td></tr>;
+   })}</tbody></table></div>:<Empty>No team availability or assignments in this period.</Empty>}
+   <details className="rounded border p-3"><summary className="cursor-pointer text-sm">Record team availability revision</summary>
+    <ActionForm action={saveTeamAvailability.bind(null,params.id,company)} submitLabel="Record availability">
+     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <Input name="person" label="Team member" required/><Input name="period" label="Period" type="month" required defaultValue={month}/>
+      <Input name="revision" label="Revision" type="number" min="1" required/><Input name="hours" label="Available hours" type="number" min="0" step=".01" required/><Input name="source" label="Availability evidence URL" type="url" required/>
+     </div>
+    </ActionForm>
+   </details>
+  </Card>
   <Card title="Contracted entitlement and workload">
    {!plans.length?<Empty>No configured retainer entitlements.</Empty>:plans.map(entitlement=>{
     const fee=scopedFees.find(f=>f.id===entitlement.fee_revision_id)!;
@@ -59,9 +75,9 @@ export default async function CapacityPage({params,searchParams}:{params:{id:str
       <p className="mt-2">{plan.assigned_to} · Due {plan.due_on??"Unassigned"} · {actual?"Actual recorded":"Planned"}</p>
       <p>Estimated traditional hours {plan.traditional_hours??"Unknown"} · Estimated assisted hours {plan.assisted_hours??"Unknown"}</p>
       <a href={plan.source_url} className="underline">Assignment source</a>
-      {actual&&<a href={actual.source_url} className="ml-4 underline">Actual evidence</a>}
+      {actual&&<><a href={actual.source_url} className="ml-4 underline">Actual evidence</a><p>Actual human hours {actual.actual_human_hours??"Unreported"} · Completed {actual.completed_on??"Unreported"} · Rework rounds {actual.rework_rounds??"Unreported"}</p></>}
       {!actual&&fee.status==="active"&&<ActionForm action={recordUsage.bind(null,params.id,entitlement.id,plan.id)} submitLabel="Record actual usage">
-       <div className="grid gap-3 sm:grid-cols-2"><Input name="units" label={"Actual "+entitlement.unit} type="number" min="0" step={entitlement.unit==="hours"?".01":"1"} required/><Input name="source" label="Actual evidence URL" type="url" required/><Input name="reference" label="Unique evidence reference" required/><Input name="overage" label="Overage approval URL if needed" type="url"/></div>
+       <div className="grid gap-3 sm:grid-cols-2"><Input name="units" label={"Actual "+entitlement.unit} type="number" min="0" step={entitlement.unit==="hours"?".01":"1"} required/><Input name="source" label="Actual evidence URL" type="url" required/><Input name="reference" label="Unique evidence reference" required/><Input name="overage" label="Overage approval URL if needed" type="url"/><Input name="actual_hours" label="Actual human hours" type="number" min="0" step=".01"/><Input name="completed_on" label="Completion date" type="date"/><Input name="rework_rounds" label="Rework rounds" type="number" min="0"/></div>
       </ActionForm>}
      </details>)}
      {fee.status==="active"&&<details className="rounded border p-3"><summary className="cursor-pointer text-sm font-semibold">Allocate capacity</summary>

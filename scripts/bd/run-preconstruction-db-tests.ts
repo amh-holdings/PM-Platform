@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
+import {crewCalendarForecast,type CrewEstimate} from "../../src/lib/crew-estimating";
 import {classifyRateReview,RATE_HEADERS} from "../../src/lib/bd-rate-import";
 import {capacityPeriod,type RetainerEntitlement,type RetainerUsage} from "../../src/lib/retainer-capacity";
-import {preawardCashflow,type PreawardFinance} from "../../src/lib/preaward-financial";
+import {preawardCashflow,type PreawardFinance,type CashEvent} from "../../src/lib/preaward-financial";
 import {SCORECARD_FACTORS} from "../../src/lib/feasibility-review";
 import type {FeasibilityReview} from "../../src/lib/feasibility-review";
 import {readFileSync,readdirSync} from "node:fs";
@@ -14,7 +15,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[012])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -847,6 +848,53 @@ async function main(){
   assert.equal((await q("select * from crew_estimate_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Crew scenarios: 20 crew-days, 10 two-crew workdays, cents, GC, hybrid, congestion, overtime and ownership checked.");
+  const roles=[
+    {role:"TEST installer",classification:"TEST classification A",workers:5,hourly_cents:6000,regular_hours:8,overtime_hours:2,overtime_multiplier:1.5},
+    {role:"TEST lead",classification:"TEST classification B",workers:2,hourly_cents:5000,regular_hours:10,overtime_hours:0,overtime_multiplier:1.5},
+  ];
+  const equipment=[{name:"TEST equipment",units:2,rate_cents:30000,basis:"shift"}];
+  const [{id:detailedCrew,labor_per_shift_cents:roleCost,equipment_per_shift_cents:gearCost}]=await q<{id:string;labor_per_shift_cents:string;equipment_per_shift_cents:string}>(`insert into crew_assembly_versions
+    (operating_company,name,revision,category,unit,production_per_shift,shift_hours,wage_basis,region,composition,reviewed,evidence_url,labor_roles,equipment_items)
+    values('AMH','TEST detailed crew','1','modules','EA',400,10,'TEST classification','DE','TEST composition',true,'https://example.invalid/detail',$1::jsonb,$2::jsonb)
+    returning id,labor_per_shift_cents,equipment_per_shift_cents`,[JSON.stringify(roles),JSON.stringify(equipment)]);
+  assert.equal(Number(roleCost),430000);assert.equal(Number(gearCost),60000);
+  await q("update bid_sheet_lines set qty=8000 where id=$1",[crewLine]);
+  const [calendarEstimate]=await q<CrewEstimate>(`insert into crew_estimate_versions
+    (opportunity_id,line_id,crew_version_id,revision,total_quantity,self_quantity,crew_count,productivity_factor,basis,source_url,schedule_start,work_week,nonworking_dates)
+    values($1,$2,$3,'Calendar',8000,8000,2,1,'TEST schedule','https://example.invalid/calendar','2026-01-05',5,array['2026-01-08'::date,'2026-01-19'::date]) returning *`,
+    [id(222),crewLine,detailedCrew]);
+  assert.equal(Number(calendarEstimate.direct_cents),9800000);
+  const forecast=crewCalendarForecast({...calendarEstimate,schedule_start:iso(calendarEstimate.schedule_start),nonworking_dates:calendarEstimate.nonworking_dates.map(iso)});
+  assert.equal(forecast?.start,"2026-01-05");
+  assert.equal(forecast?.finish,"2026-01-20");
+  await q(`insert into crew_field_actual_evidence
+    (estimate_id,event_on,produced_quantity,crew_shifts,human_hours,actual_direct_cents,source_url,source_ref,conditions,review_source)
+    values($1,'2020-01-05',400,1,70,490000,'https://example.invalid/field','TEST field shift','Synthetic conditions','https://example.invalid/review')`,[twoCrews.id]);
+  assert.equal(Number((await q<{labor_per_shift_cents:string}>("select labor_per_shift_cents from crew_assembly_versions where id=$1",[crewId]))[0].labor_per_shift_cents),430000);
+  console.log("Role-count and overtime-derived crew wages, equipment, work-calendar exceptions and retained field evidence checked.");
+  const rapidRound=id(774),rapidBidder=id(775),rapidQuoteLine=id(776);
+  await q("insert into rfp_rounds(id,opportunity_id,label) values($1,$2,'TEST AMH quote round')",[rapidRound,id(222)]);
+  await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'TEST qualified vendor','civil','received')",[rapidBidder,rapidRound]);
+  await q("insert into rfp_bid_lines(id,bidder_id,package,description,amount,sort_order) values($1,$2,'civil','TEST scope',50000.25,1)",[rapidQuoteLine,rapidBidder]);
+  await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=50000.25 where id=$1",[rapidBidder]);
+  const [{id:quoteRevision}]=await q<{id:string}>("select id from rfp_bid_versions where bidder_id=$1",[rapidBidder]);
+  const importRapid=()=>q("select import_bd_quote($1,$2,$3::jsonb)",[id(222),rapidBidder,JSON.stringify({[rapidQuoteLine]:crewLine})]);
+  await assert.rejects(importRapid,/vendor qualification/);
+  const reviewedVendor=(company:string)=>q<{id:string}>(`insert into bd_vendor_revisions
+    (operating_company,vendor_key,legal_name,status,trade,verification_url,verified_on,notes,qualification_scope,qualification_expires_on)
+    values($1,'test qualified vendor','TEST qualified vendor','reviewed','civil','https://example.invalid/vendor',current_date,'TEST notes','TEST qualified civil scope',current_date+90) returning id`,[company]);
+  const [{id:qualifiedVendor}]=await reviewedVendor("AMH"),[{id:ahcVendor}]=await reviewedVendor("AHC");
+  const qualification=(vendor:string)=>q(`insert into bd_quote_vendor_reviews
+    (quote_version_id,vendor_revision_id,opportunity_id,coverage_pct,scope_gaps,valid_until,reviewed_on,review_source)
+    values($1,$2,$3,80,'TEST declared exclusions',current_date+60,current_date,'https://example.invalid/review')`,[quoteRevision,vendor,id(222)]);
+  await assert.rejects(()=>qualification(ahcVendor),/company-qualified/);
+  await qualification(qualifiedVendor);await importRapid();
+  const [importedRapid]=await q<{id:string}>("select id from bd_quote_imports where source_rfp_bidder_id=$1",[rapidBidder]);
+  assert(importedRapid.id);
+  await assert.rejects(importRapid,/already imported|already has/);
+  console.log("Rapid AMH confirmed quote import requires current matching company-qualified vendor and coverage review.");
+
+
   await q("insert into bd_opportunities(id,company_id,name) values($1,$2,'TEST standalone utility')",[id(225),company]);
   const [{id:utilityEngagement}]=await q<{id:string}>(`insert into service_engagements
     (opportunity_id,engagement_type,operating_company,service_codes)
@@ -856,6 +904,19 @@ async function main(){
   const [{id:utilityCase}]=await q<{id:string}>(`insert into service_interconnection_cases
     (permit_id,utility,territory,application_type,poi,requirements_source,verified_on)
     values($1,'TEST Utility','TEST territory','TEST application','Unknown','https://example.invalid/utility','2020-01-01') returning id`,[utilityPermit.id]);
+  const templateItems=[
+    {title:"TEST utility application",kind:"checklist",required:true,responsible_party:null},
+    {title:"TEST optional facilities study",kind:"facilities_study",required:false,responsible_party:"TEST Utility"},
+  ];
+  const [{id:utilityTemplate}]=await q<{id:string}>(`insert into service_requirement_templates
+    (operating_company,kind,authority,revision,applicability,source_url,verified_on,expires_on,items)
+    values('AMH','utility','TEST Utility','1','TEST applicable utility procedure','https://example.invalid/template',current_date,current_date+60,$1::jsonb) returning id`,
+    [JSON.stringify(templateItems)]);
+  await q("select apply_requirement_template($1,$2)",[utilityTemplate,utilityPermit.id]);
+  await q("select apply_requirement_template($1,$2)",[utilityTemplate,utilityPermit.id]);
+  assert.equal((await q("select * from service_permit_checklist where permit_id=$1",[utilityPermit.id])).length,1);
+  assert.equal((await q("select * from service_utility_requirements where case_id=$1",[utilityCase])).length,1);
+  await assert.rejects(()=>q("select apply_requirement_template($1,$2)",[utilityTemplate,followingPermit.id]),/matching the research-stage/);
   const [{id:study}]=await q<{id:string}>(`insert into service_utility_requirements
     (case_id,kind,title,responsible_party,source_url)
     values($1,'impact_study','TEST required impact study','TEST Utility','https://example.invalid/study') returning id`,[utilityCase]);
@@ -873,8 +934,8 @@ async function main(){
     (permit_id,kind,event_on,reference,notes,source_url)
     values($1,$2,'2020-01-04',$2,'TEST utility preparation','https://example.invalid/prep')`,[utilityPermit.id,kind]);
   await assert.rejects(()=>utilityStatus("ready","Ready"),/required permit checklist/);
-  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
-    values($1,'TEST utility application','https://example.invalid/application','2020-01-04')`,[utilityPermit.id]);
+  await q(`update service_permit_checklist set evidence_url='https://example.invalid/application',verified_on='2020-01-04'
+    where permit_id=$1 and title='TEST utility application'`,[utilityPermit.id]);
   const [{id:utilityApplication}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
     values($1,'application','2020-01-04','TEST utility application','TEST revision','https://example.invalid/application') returning id`,[utilityPermit.id]);
   await utilityStatus("ready","Ready");await utilityStatus("submitted","Submitted",utilityApplication);await utilityStatus("agency_review","Utility review");
@@ -917,6 +978,46 @@ async function main(){
   assert.equal((await q("select * from preaward_handoff_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Pre-award SOV: cent reconciliation, payment lags, retainage, peak cash, blocked handoff and client snapshot checked.");
+  const [{id:actualReceipt}]=await q<{id:string}>(`insert into preaward_cash_events
+    (financial_version_id,line_number,payment_kind,event_on,amount_cents,source_url,source_ref)
+    values($1,1,'owner_progress','2026-01-20',100000,'https://example.invalid/receipt','TEST partial receipt') returning id`,[preaward.id]);
+  const [actualEvent]=await q<CashEvent>("select * from preaward_cash_events where id=$1",[actualReceipt]);
+  const actualFlow=preawardCashflow({...preaward,retainage_release_month:iso(preaward.retainage_release_month)},[{...actualEvent,event_on:iso(actualEvent.event_on)}]);
+  assert.equal(actualFlow.actualOwnerCents,100000);
+  assert.equal(actualFlow.rows.find(row=>row.month==="2026-01-01")?.actualOwner,100000);
+  assert.equal(actualFlow.rows.find(row=>row.month==="2026-02-01")?.remainingOwner,440000);
+  assert.equal(actualFlow.effectiveEndingBalance,200000);
+  const depositFinance={...preaward,retainage_release_month:"2026-05-01",inputs:preaward.inputs.map((row,index)=>({...row,owner_billing_kind:index===0?"deposit" as const:"progress" as const}))};
+  const depositFlow=preawardCashflow(depositFinance);
+  assert.equal(depositFlow.rows.find(row=>row.month==="2026-01-01")?.owner,600000);
+  assert.equal(depositFlow.ownerCents,1000000);
+  await assert.rejects(()=>q("update preaward_cash_events set amount_cents=1 where id=$1",[actualReceipt]),/immutable/);
+  // Complete a reviewed developer package on the standalone utility engagement without creating a construction project.
+  await q("update service_engagements set service_codes='{commercial,permitting,sourcing,reporting}' where id=$1",[utilityEngagement]);
+  for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed","application"])await q(`insert into service_permit_events
+    (permit_id,kind,event_on,reference,notes,source_url) values($1,$2,'2020-01-04',$2,'TEST dependent permit evidence','https://example.invalid/dependent')`,[followingPermit.id,kind]);
+  await q(`insert into service_permit_checklist(permit_id,title,evidence_url,verified_on)
+    values($1,'TEST reviewed dependent checklist','https://example.invalid/check','2020-01-04')`,[followingPermit.id]);
+  const [{id:dependentApplication}]=await q<{id:string}>("select id from service_permit_events where permit_id=$1 and kind='application'",[followingPermit.id]);
+  for(const [status,ref,application] of [["ready","R",null],["submitted","S",dependentApplication],["agency_review","A",null],["approved","P",null]]){
+    await q("select transition_service_permit($1,$2,'2020-01-05',$3,'TEST dependent workflow','https://example.invalid/dependent',$4)",[followingPermit.id,status,ref,application]);
+  }
+  await q(`update service_engagement_milestones set status='verified',assigned_to='TEST reviewer',evidence_url='https://example.invalid/milestone'
+    where engagement_id=$1`,[utilityEngagement]);
+  const [{id:developerFinance}]=await q<{id:string}>(`insert into preaward_financial_versions
+    (engagement_id,revision,perspective,owner_budget_cents,owner_terms_days,owner_retainage_pct,retainage_release_month,inputs,schedule_source,budget_source,review_source)
+    values($1,'TEST developer','developer',1000000,30,10,'2026-05-01',$2::jsonb,'https://example.invalid/schedule','https://example.invalid/budget','https://example.invalid/review') returning id`,
+    [utilityEngagement,JSON.stringify(forecastRows)]);
+  const [{snapshot:readySnapshot}]=await q<{snapshot:Record<string,unknown>}>(`insert into preaward_handoff_versions
+    (engagement_id,financial_version_id,revision,recipient,scope_review_url,drawing_review_url,procurement_review_url,risk_review_url,client_summary)
+    values($1,$2,'TEST reviewed','TEST receiving EPC','https://example.invalid/scope','https://example.invalid/drawings','https://example.invalid/procurement','https://example.invalid/risk','TEST scoped package') returning snapshot`,
+    [utilityEngagement,developerFinance]);
+  assert.equal(readySnapshot.readiness,"reviewed_package");
+  assert.match(JSON.stringify(readySnapshot),/TEST Utility/);
+  assert.doesNotMatch(JSON.stringify(readySnapshot),/cost_cents|cost_terms|500000|300000/);
+  assert.equal((await q<{project_id:string|null}>("select project_id from bd_opportunities where id=$1",[id(225)]))[0].project_id,null);
+  console.log("Partial cash actuals, deposit credit, fully reviewed developer handoff and no construction-project creation checked.");
+
   const [{id:freeCatalog}]=await q<{id:string}>(`insert into service_catalog_versions
     (operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,evidence_url)
     values('AMH','feasibility','TEST free screen','1','TEST scope','TEST in','TEST out','TEST study','https://example.invalid/free') returning id`);
@@ -940,8 +1041,8 @@ async function main(){
   await allocation(rapidEngagement,"2020-01-01",40,"Plan 2");
   await assert.rejects(()=>allocation(rapidEngagement,"2020-01-01",1,"Unapproved overage"),/entitlement exceeded/);
   await assert.rejects(()=>allocation(utilityEngagement,"2020-01-01",1,"Wrong portfolio"),/contracted portfolio/);
-  await q(`insert into service_retainer_usage(entitlement_id,engagement_id,period_month,task,assigned_to,actual_units,plan_id,source_url,source_ref)
-    values($1,$2,'2020-01-01','TEST completed task','TEST assigned team',50,$3,'https://example.invalid/actual-hours','Actual 1')`,
+  await q(`insert into service_retainer_usage(entitlement_id,engagement_id,period_month,task,assigned_to,actual_units,plan_id,source_url,source_ref,actual_human_hours,completed_on,rework_rounds)
+    values($1,$2,'2020-01-01','TEST completed task','TEST assigned team',50,$3,'https://example.invalid/actual-hours','Actual 1',45,'2020-01-20',1)`,
     [entitlement,retainerEngagement,firstPlan]);
   await allocation(rapidEngagement,"2020-01-01",20,"Approved overage","https://example.invalid/overage");
   await allocation(rapidEngagement,"2020-02-01",100,"Next month");
@@ -953,6 +1054,16 @@ async function main(){
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").used,110);
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").remaining,-10);
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-02-01").remaining,0);
+  await q(`insert into service_team_availability(operating_company,period_month,person,revision,available_hours,source_url)
+    values('AMH','2020-01-01','TEST assigned team',1,80,'https://example.invalid/availability')`);
+  const team=await q<{person:string;available_hours:string;forecast_hours:string;recorded_human_hours:string;unknown_tasks:string}>(
+    "select * from service_team_capacity_snapshot('AMH','2020-01-01')");
+  const teamRow=team.find(row=>row.person==="TEST assigned team")!;
+  assert.equal(Number(teamRow.available_hours),80);
+  assert.equal(Number(teamRow.forecast_hours),40);
+  assert.equal(Number(teamRow.recorded_human_hours),45);
+  assert.equal(Number(teamRow.unknown_tasks),0);
+  assert.equal(Number(teamRow.available_hours)-Number(teamRow.forecast_hours)-Number(teamRow.recorded_human_hours),-5);
   const afterCapacity=portfolioFinancialTotals((await snapshotOf("AMH"))!);
   assert.equal(String(afterCapacity.fee_cents.cents),String(beforeCapacity.fee_cents.cents),"capacity does not duplicate retainer fees");
   await q("set role authenticated");await role("bd");
@@ -969,7 +1080,26 @@ async function main(){
     (entitlement_id,engagement_id,period_month,task,assigned_to,planned_units,source_url,source_ref)
     values($1,$2,'2020-07-01','TEST renewed task','TEST team',120,'https://example.invalid/renewed-task','Renewed capacity')`,[renewedEntitlement,rapidEngagement]);
   assert.equal(String(portfolioFinancialTotals((await snapshotOf("AMH"))!).fee_cents.cents),String(afterCapacity.fee_cents.cents));
-  console.log("Free feasibility draft, retainer monthly capacity, two sites, actual replacement, overage, term, renewal, role and fee deduplication checked.");
+  console.log("Free feasibility draft, retainer monthly capacity, two sites, actual replacement, workload bottleneck, overage, term, renewal, role and fee deduplication checked.");
+  await q("set role authenticated");await role("phil");
+  const rapidTakeoffPath=id(222)+"/TEST-private-source.geojson",legacyTakeoffPath=opp+"/TEST-legacy-source.geojson";
+  await q("insert into storage.objects(bucket_id,name) values('takeoff-files',$1),('takeoff-files',$2)",[rapidTakeoffPath,legacyTakeoffPath]);
+  assert.equal((await q("select id from bd_opportunities where id=$1",[id(222)])).length,1);
+  await role("bd");
+  assert.equal((await q("select id from bd_opportunities where id=$1",[id(222)])).length,0);
+  assert.equal((await q("select id from bid_sheets where id=$1",[crewSheet])).length,0);
+  assert.equal((await q("select id from bid_sheet_lines where id=$1",[crewLine])).length,0);
+  assert.equal((await q("select id from rfp_bidders where id=$1",[rapidBidder])).length,0);
+  assert.equal((await q("select id from rfp_bid_lines where id=$1",[rapidQuoteLine])).length,0);
+  assert.equal((await q("select id from takeoff_items where id=$1",[amhTakeoff])).length,0);
+  assert.equal((await q("select id from storage.objects where name=$1",[rapidTakeoffPath])).length,0);
+  assert.equal((await q("select id from storage.objects where name=$1",[legacyTakeoffPath])).length,1);
+  assert.equal((await q("select id from bd_opportunities where id=$1",[opp])).length,1);
+  assert.equal((await q("select id from bid_sheet_lines where id=$1",[line])).length,1);
+  await assert.rejects(()=>q("insert into storage.objects(bucket_id,name) values('takeoff-files',$1)",[id(222)+"/TEST-denied.geojson"]),/row-level security/);
+  await q("reset role");await role("phil");
+  console.log("Rapid AMH parent, direct estimate/RFP/takeoff descendants and storage denied to legacy BD while ordinary AHC access retained.");
+
 
 
 

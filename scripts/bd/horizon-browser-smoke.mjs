@@ -265,6 +265,23 @@ try {
             assert.ifError(viewerLogin.error);
             const object=await viewerBackend.storage.from("rapid-feasibility-layouts").download(rapidResults.layoutStoragePath);
             assert(object.error,"BD viewer must not access private feasibility layout");
+            if(rapidResults.opportunityId){
+              for(const [table,id] of [["bd_opportunities",rapidResults.opportunityId],["bid_sheet_lines",rapidResults.lineId],["rfp_bidders",rapidResults.qualifiedBidderId]]){
+                if(!id)continue;
+                const result=await viewerBackend.from(table).select("id").eq("id",id);
+                assert(result.error||result.data?.length===0,"BD Data API must deny Rapid AMH "+table);
+              }
+              await signed.goto(new URL("/bd/opportunities/"+rapidResults.opportunityId,app).href);
+              assert.equal(await signed.getByRole("heading",{name:"TEST Rapid feasibility to precon",exact:true}).count(),0);
+              const takeoff=await viewerBackend.storage.from("takeoff-files").download(rapidResults.takeoffPath);
+              assert(takeoff.error,"BD viewer must not access Rapid AMH takeoff source");
+              const legacyId=urls.get("Command center").pathname.split("/").pop();
+              const legacyPath=legacyId+"/TEST-legacy-takeoff.geojson";
+              const legacyUpload=await db.storage.from("takeoff-files").upload(legacyPath,Buffer.from('{"type":"FeatureCollection","features":[]}'),{contentType:"application/geo+json"});
+              assert.ifError(legacyUpload.error);
+              const legacy=await viewerBackend.storage.from("takeoff-files").download(legacyPath);
+              assert.ifError(legacy.error);
+            }
           }
         } finally {await restricted.close();}
       });

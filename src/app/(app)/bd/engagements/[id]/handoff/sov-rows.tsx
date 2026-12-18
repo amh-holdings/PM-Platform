@@ -1,23 +1,44 @@
 "use client";
 import {useRef,useState} from "react";
 import {COST_TYPES} from "@/lib/preaward-financial";
+import type {SellLine} from "@/lib/owner-sell-allocation";
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
-export default function SovRows(){
+type ProposalOption={id:string;label:string;price:number;lines:SellLine[]};
+type DraftRow={id:number;label:string;owner:string};
+export default function SovRows({proposals}:{proposals:ProposalOption[]}){
  const next=useRef(2);
- const [rows,setRows]=useState([1]);
+ const [rows,setRows]=useState<DraftRow[]>([{id:1,label:"",owner:""}]);
+ const [proposalId,setProposalId]=useState(""),[ownerBudget,setOwnerBudget]=useState("");
+ function selectProposal(id:string){
+  setProposalId(id);
+  const proposal=proposals.find(p=>p.id===id);
+  if(proposal){
+   setOwnerBudget(proposal.price.toFixed(2));
+   setRows(proposal.lines.map(line=>({id:next.current++,label:(line.code+" "+line.label).slice(0,160),owner:(line.cents/100).toFixed(2)})));
+  }else{
+   setOwnerBudget("");
+   setRows([{id:next.current++,label:"",owner:""}]);
+  }
+ }
  return <div className="space-y-3">
- {rows.map((row,index)=><fieldset key={row} className="grid gap-3 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-4">
+ {!!proposals.length&&<label className="text-sm block">Approved owner proposal<select name="proposal_id" className={control} value={proposalId} onChange={event=>selectProposal(event.target.value)}>
+   <option value="">Manual owner cost plan / draft</option>{proposals.map(proposal=><option key={proposal.id} value={proposal.id}>{proposal.label} · {proposal.price.toLocaleString("en-US",{style:"currency",currency:"USD"})}</option>)}
+ </select></label>}
+ <label className="text-sm">Owner construction budget ($)<input name="owner_budget" type="number" min="0" step=".01" required className={control} value={ownerBudget} onChange={event=>setOwnerBudget(event.target.value)} readOnly={Boolean(proposalId)}/></label>
+ {proposalId&&<p className="text-sm text-muted-foreground">Owner values are allocated to cents from the retained proposal. Enter timing and payout assumptions for every scheduled line.</p>}
+ {rows.map((row,index)=><fieldset key={row.id} className="grid gap-3 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-4">
   <legend className="text-sm font-semibold">Scheduled line {index+1}</legend>
-  <label className="text-sm">Scope label<input name="label" className={control} required maxLength={160}/></label>
+  <label className="text-sm">Scope label<input name="label" className={control} required maxLength={160} defaultValue={row.label}/></label>
   <label className="text-sm">Work month<input name="period" type="month" className={control} required/></label>
-  <label className="text-sm">Owner billing ($)<input name="owner" type="number" min="0" step=".01" className={control} required/></label>
+  <label className="text-sm">Owner billing type<select name="billing_kind" className={control}><option value="progress">Progress billing</option><option value="deposit">Deposit credited against SOV</option></select></label>
+  <label className="text-sm">Owner billing ($)<input name="owner" type="number" min="0" step=".01" className={control} defaultValue={row.owner} required/></label>
   <label className="text-sm">Forecast payout ($)<input name="cost" type="number" min="0" step=".01" className={control} required/></label>
   <label className="text-sm">Payout terms (days)<input name="cost_terms" type="number" min="0" max="365" className={control} required/></label>
   <label className="text-sm">Payout retainage (%)<input name="cost_retainage" type="number" min="0" max="100" step=".01" className={control} required/></label>
   <label className="text-sm">Payout type<select name="cost_kind" className={control}>{COST_TYPES.map(type=><option key={type} value={type}>{type.replaceAll("_"," ")}</option>)}</select></label>
   <label className="text-sm">Source URL<input name="line_source" type="url" className={control} required/></label>
-  {rows.length>1&&<button type="button" className="text-sm underline text-left" onClick={()=>setRows(previous=>previous.filter(id=>id!==row))}>Remove line</button>}
+  {rows.length>1&&<button type="button" className="text-sm underline text-left" onClick={()=>setRows(previous=>previous.filter(item=>item.id!==row.id))}>Remove line</button>}
  </fieldset>)}
- <button type="button" onClick={()=>setRows(previous=>[...previous,next.current++])} disabled={rows.length>=200} className="rounded border px-3 py-2 text-sm">Add scheduled line</button>
+ <button type="button" onClick={()=>setRows(previous=>[...previous,{id:next.current++,label:"",owner:""}])} disabled={rows.length>=200} className="rounded border px-3 py-2 text-sm">Add scheduled line</button>
  </div>;
 }

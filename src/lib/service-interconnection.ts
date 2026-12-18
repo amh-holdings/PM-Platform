@@ -18,3 +18,7 @@ export function utilityReadiness(requirements:UtilityRequirement[],events:Utilit
  const authorized=events.some(e=>e.kind==="authorization")&&open.length===0;
  return {open,authorized};
 }
+
+export type RequirementTemplateItem={title:string;kind:"checklist"|UtilityRequirement["kind"];required:boolean;responsible_party:string|null};
+export type RequirementTemplate={id:string;operating_company:"AMH"|"AHC";kind:"jurisdiction"|"utility";authority:string;revision:string;applicability:string;
+ source_url:string;verified_on:string;expires_on:string;items:RequirementTemplateItem[];created_by:string;created_at:string};

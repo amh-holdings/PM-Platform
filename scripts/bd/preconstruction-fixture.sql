@@ -37,7 +37,7 @@ create table public.bid_sheet_gc_rows (
 );
 grant select on public.bd_opportunities, public.bid_sheets, public.bid_sheet_lines,
   public.bid_sheet_bidders, public.bid_sheet_bids, public.bid_sheet_gc_rows to authenticated;
-create table public.rfp_rounds(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id),label text,created_at timestamptz default now());
+create table public.rfp_rounds(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id),project_id uuid references public.projects(id),label text,created_at timestamptz default now());
 create table public.rfp_round_packages(id uuid primary key default gen_random_uuid(),round_id uuid not null references public.rfp_rounds(id),package text not null,unique(round_id,package));
 create table public.rfp_bidders(id uuid primary key default gen_random_uuid(),round_id uuid not null references public.rfp_rounds(id),firm text,package text,status text,lines_confirmed_at timestamptz,contact_name text,contact_email text,source_file_name text,printed_total numeric,extracted_at timestamptz,extraction_notes text,defects text[] default '{}',wage_basis text,bond_treatment text,notes text,updated_at timestamptz default now());
 create table public.rfp_bid_lines(id uuid primary key default gen_random_uuid(),bidder_id uuid not null references public.rfp_bidders(id),package text,description text not null,quantity numeric,unit text,amount numeric,source_ref text,sort_order integer);
@@ -61,6 +61,8 @@ create table public.procurement_order_lines (
 create function public.bd_touch_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;
 create trigger rfp_bidders_touch before update on public.rfp_bidders for each row execute function public.bd_touch_updated_at();
 
+create table public.takeoff_sources(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id));
+create table public.takeoff_layers(id uuid primary key default gen_random_uuid(),source_id uuid references public.takeoff_sources(id));
 create table public.takeoff_items(id uuid primary key default gen_random_uuid(),opportunity_id uuid not null references public.bd_opportunities(id),label text,quantity numeric,unit text not null,is_pay_item boolean not null default true,updated_at timestamptz not null default now());
 
 -- Base platform grants needed by the invoker-authorized portfolio reporting function.
@@ -70,3 +72,15 @@ create table public.rfis(id uuid primary key default gen_random_uuid(),project_i
 create table public.project_submittals(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
 create table public.change_orders(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id));
 grant select on public.rfis,public.project_submittals,public.change_orders to authenticated;
+
+do $$ declare t text;begin
+ foreach t in array array['bd_opportunities','projects','bd_bids','bd_bid_cost_lines','bid_sheets','bid_sheet_lines','bid_sheet_bidders','bid_sheet_bids','bid_sheet_gc_rows','rfp_rounds','rfp_bidders','rfp_bid_lines','takeoff_sources','takeoff_layers','takeoff_items'] loop
+  execute format('alter table public.%I enable row level security',t);
+  execute format('grant select on public.%I to authenticated',t);
+  execute format('create policy fixture_legacy_read on public.%I for select to authenticated using(public.current_user_role() in (''phil'',''bd'',''zarina''))',t);
+ end loop;
+end $$;
+insert into storage.buckets(id,name,public) values('takeoff-files','takeoff-files',false),('project-documents','project-documents',false);
+create policy fixture_legacy_storage on storage.objects for all to authenticated
+ using(bucket_id in ('takeoff-files','project-documents') and public.current_user_role() in ('phil','bd','zarina'))
+ with check(bucket_id in ('takeoff-files','project-documents') and public.current_user_role() in ('phil','bd','zarina'));

@@ -46,6 +46,19 @@ export async function recordUsage(portfolio:string,entitlement:string,planId:str
   entitlement_id:entitlement,engagement_id:row.engagement_id,period_month:row.period_month,task:row.task,assigned_to:row.assigned_to,
   due_on:row.due_on,actual_units:num(form,"units"),plan_id:planId,source_url:val(form,"source"),
   source_ref:val(form,"reference"),overage_approval_url:val(form,"overage")||null,
+  actual_human_hours:num(form,"actual_hours"),completed_on:val(form,"completed_on")||null,rework_rounds:num(form,"rework_rounds"),
+ });
+ return error?{error:error.message}:refresh(portfolio);
+}
+
+export async function saveTeamAvailability(portfolio:string,company:"AHC"|"AMH",_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const db=bdClient(createClient());
+ const found=await db.from("bd_portfolios").select("id").eq("id",portfolio).maybeSingle();
+ if(!found.data)return {error:"Portfolio unavailable."};
+ const {error}=await db.from("service_team_availability").insert({
+  operating_company:company,person:val(form,"person"),period_month:val(form,"period")+"-01",revision:Number(val(form,"revision")),
+  available_hours:Number(val(form,"hours")),source_url:val(form,"source"),
  });
  return error?{error:error.message}:refresh(portfolio);
 }

@@ -144,7 +144,7 @@ export type BdProjectHandoff = {
 };
 export type BdPermitPlanRevision={id:string;opportunity_id:string;jurisdiction:string;jurisdiction_source:string;reviewed_on:string;start_date:string;target_date:string|null;activities:import("@/lib/database.types").Json;protocol:import("@/lib/database.types").Json;review_note:string;created_by:string;created_at:string};
 export type BdAlertRuleRevision=import("@/lib/bd-commercial-controls").AlertRules&{id:string;opportunity_id:string|null;review_note:string;created_by:string;created_at:string};
-export type BdVendorRevision={id:string;vendor_key:string;legal_name:string;status:string;trade:string;contact_name:string|null;contact_email:string|null;website:string|null;verification_url:string;verified_on:string;notes:string;created_by:string;created_at:string};
+export type BdVendorRevision={id:string;operating_company:"AHC"|"AMH";qualification_scope:string|null;qualification_expires_on:string|null;vendor_key:string;legal_name:string;status:string;trade:string;contact_name:string|null;contact_email:string|null;website:string|null;verification_url:string;verified_on:string;notes:string;created_by:string;created_at:string};
 export type BdPreconRecord = {
   id:string; opportunity_id:string; kind:string; title:string; status:string;
   owner_id:string|null; due_date:string|null; actual_date:string|null; reference:string|null;
@@ -226,6 +226,9 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      service_team_capacity_snapshot:{Args:{p_company:string;p_period:string};Returns:import("@/lib/retainer-capacity").TeamCapacity[]};
+      opportunity_operating_company:{Args:{p_opportunity:string};Returns:"AHC"|"AMH"};
+      apply_requirement_template:{Args:{p_template:string;p_permit:string};Returns:string};
       stage_rate_review:{Args:{p_company:string;p_filename:string;p_sha:string;p_source:string;p_report:import("@/lib/database.types").Json;p_rows:import("@/lib/database.types").Json};Returns:string};
       approve_rate_review:{Args:{p_row:string;p_source:string;p_applicability:string;p_expiry:string};Returns:string};
       apply_utility_forecast: { Args:{p_event:string};Returns:string };
@@ -295,22 +298,31 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
         "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      service_team_availability: Table<import("@/lib/retainer-capacity").TeamAvailability,
+        "operating_company"|"period_month"|"person"|"revision"|"available_hours"|"source_url">;
       service_retainer_entitlements: Table<import("@/lib/retainer-capacity").RetainerEntitlement,
         "fee_revision_id"|"unit"|"monthly_limit"|"starts_month"|"agreement_url">;
       service_retainer_usage: Table<import("@/lib/retainer-capacity").RetainerUsage,
         "entitlement_id"|"engagement_id"|"period_month"|"task"|"assigned_to"|"source_url"|"source_ref">;
+      preaward_cash_events: Table<import("@/lib/preaward-financial").CashEvent,
+        "financial_version_id"|"line_number"|"payment_kind"|"event_on"|"amount_cents"|"source_url"|"source_ref">;
       preaward_financial_versions: Table<import("@/lib/preaward-financial").PreawardFinance,
         "engagement_id"|"revision"|"perspective"|"owner_budget_cents"|"owner_terms_days"|"owner_retainage_pct"|
         "retainage_release_month"|"inputs"|"schedule_source"|"budget_source"|"review_source">;
       preaward_handoff_versions: Table<import("@/lib/preaward-financial").PreawardHandoff,
         "engagement_id"|"financial_version_id"|"revision"|"recipient"|"scope_review_url"|"drawing_review_url"|
         "procurement_review_url"|"risk_review_url"|"client_summary">;
+      service_requirement_templates: Table<import("@/lib/service-interconnection").RequirementTemplate,
+        "operating_company"|"kind"|"authority"|"revision"|"applicability"|"source_url"|"verified_on"|"expires_on"|"items">;
+      service_requirement_template_applications: Table<{template_id:string;permit_id:string;applied_by:string;applied_at:string},"template_id"|"permit_id"|"applied_by">;
       service_interconnection_cases: Table<import("@/lib/service-interconnection").InterconnectionCase,
         "permit_id"|"utility"|"territory"|"application_type"|"poi"|"requirements_source"|"verified_on">;
       service_utility_requirements: Table<import("@/lib/service-interconnection").UtilityRequirement,
         "case_id"|"kind"|"title"|"responsible_party"|"source_url">;
       service_utility_events: Table<import("@/lib/service-interconnection").UtilityEvent,
         "case_id"|"kind"|"event_on"|"reference"|"note"|"source_url">;
+      crew_field_actual_evidence: Table<import("@/lib/crew-estimating").CrewFieldEvidence,
+        "estimate_id"|"event_on"|"produced_quantity"|"crew_shifts"|"human_hours"|"actual_direct_cents"|"source_url"|"source_ref"|"conditions"|"review_source">;
       crew_assembly_versions: Table<import("@/lib/crew-estimating").CrewAssembly,
         "operating_company"|"name"|"revision"|"category"|"unit"|"wage_basis"|"region"|"composition">;
       crew_estimate_versions: Table<import("@/lib/crew-estimating").CrewEstimate,
@@ -348,6 +360,9 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       bd_scenario_applications: Table<import("@/lib/bd-scenarios").ScenarioApplication, "opportunity_id">;
       bd_permit_plan_revisions:Table<BdPermitPlanRevision,"opportunity_id"|"jurisdiction"|"jurisdiction_source"|"reviewed_on"|"start_date"|"activities"|"protocol"|"review_note">;
       bd_alert_rule_revisions:Table<BdAlertRuleRevision,"review_note">;
+      bd_quote_vendor_reviews: Table<{id:string;quote_version_id:string;vendor_revision_id:string;opportunity_id:string;coverage_pct:number;
+        scope_gaps:string;valid_until:string;reviewed_on:string;review_source:string;created_by:string;created_at:string},
+        "quote_version_id"|"vendor_revision_id"|"opportunity_id"|"coverage_pct"|"scope_gaps"|"valid_until"|"reviewed_on"|"review_source">;
       bd_vendor_revisions:Table<BdVendorRevision,"vendor_key"|"legal_name"|"status"|"trade"|"verification_url"|"verified_on"|"notes">;
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;

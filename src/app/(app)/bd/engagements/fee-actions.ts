@@ -58,6 +58,7 @@ export async function addFeeRevision(id: string, _previous: BdFormState, form: F
       complexity_cents: feeInputCents(entry(form,"complexity"),true) ?? 0,
       hours: hours(entry(form,"hours")), labor_rate_cents: feeInputCents(entry(form,"labor_rate")),
       partner_cents: feeInputCents(entry(form,"partner")), other_cost_cents: feeInputCents(entry(form,"other_cost")),
+      overhead_cents:feeInputCents(entry(form,"overhead")),
       basis: entry(form,"basis"), evidence_url: url,
     });
     if (error) return { error: error.message };

@@ -111,6 +111,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
             <div className="space-y-3">
               {links[service] && <Link className="text-sm underline" href={links[service]!.href}>{links[service]!.label}</Link>}
               {service==="permitting"&&<Link className="block text-sm underline" href={"/bd/engagements/"+engagement.id+"/interconnection"}>Open interconnection workspace</Link>}
+              {service==="permitting"&&<Link className="block text-sm underline" href={"/bd/engagements/"+engagement.id+"/requirements"}>Reusable requirement templates</Link>}
               {(milestones.data ?? []).filter(row => row.service_code === service).map(row => <Milestone key={row.milestone_key} row={row} />)}
             </div>
           </Card>

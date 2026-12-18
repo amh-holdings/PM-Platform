@@ -16,7 +16,7 @@ function FeeReview({ row, events, isAmh, scopeLabel }: { row: FeeRevision; event
   return <details className="rounded-md border p-3 text-sm">
     <summary className="cursor-pointer font-semibold">{row.revision}{scopeLabel?" / "+scopeLabel:""} / {FEE_PURPOSES[row.purpose]} / {row.status} / {dollars(row.fee_cents)}</summary>
     <div className="mt-3 space-y-3">
-      <p>{FEE_MODES[row.mode]} / {row.term_months} {row.term_months === 1 ? "period" : "months"} / Budget {dollars(row.budget_cents)}</p>
+      <p>{FEE_MODES[row.mode]} / {row.term_months} {row.term_months === 1 ? "period" : "months"} / Budget {dollars(row.budget_cents===null?null:Number(row.budget_cents)+Number(row.overhead_cents??0))} · Overhead {dollars(row.overhead_cents??null)}</p>
       <p>Jurisdiction adjustment {dollars(row.jurisdiction_cents)} / Complexity adjustment {dollars(row.complexity_cents)}</p>
       <p className="whitespace-pre-wrap">{row.basis}</p>
       <a href={row.evidence_url} className="underline">Pricing evidence</a>
@@ -75,7 +75,7 @@ export default async function FeePage({ params }: { params: { id: string } }) {
   const moneyFields = [
     ["base_fee","Fixed fee or monthly retainer ($)"],["jurisdiction","Jurisdiction adjustment ($)"],
     ["complexity","Complexity adjustment ($)"],["labor_rate","Internal labor rate ($/hour)"],
-    ["partner","Partner and subcontractor budget ($)"],["other_cost","Other delivery budget ($)"],
+    ["partner","Partner and subcontractor budget ($)"],["other_cost","Other delivery budget ($)"],["overhead","Overhead budget assumption ($)"],
   ];
   return <div className="space-y-5">
     <header><div className="flex gap-4 text-sm"><Link href={"/bd/engagements/"+params.id} className="underline">Engagement dashboard</Link>

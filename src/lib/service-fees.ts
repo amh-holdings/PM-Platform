@@ -8,7 +8,7 @@ export const FEE_PURPOSES = {
   additional_comments: "Additional comment response",
 };
 export const FEE_MODES = { fixed: "Fixed fee", retainer: "Portfolio retainer" };
-export const COST_KINDS = { labor: "Internal labor", partner: "Partner or subcontractor", other: "Other delivery cost" };
+export const COST_KINDS = { labor: "Internal labor", partner: "Partner or subcontractor", other: "Other delivery cost", overhead:"Overhead" };
 
 export type CatalogVersion = {
   id: string; operating_company: OperatingCompany; service_code: ServiceCode;
@@ -19,7 +19,7 @@ export type FeeRevision = {
   id: string; engagement_id: string; scope_id:string|null; catalog_version_id: string; portfolio_id: string | null; revision: string;
   purpose: keyof typeof FEE_PURPOSES; mode: keyof typeof FEE_MODES; term_months: number;
   base_fee_cents: number; jurisdiction_cents: number; complexity_cents: number; hours: number | null;
-  labor_rate_cents: number | null; partner_cents: number | null; other_cost_cents: number | null;
+  labor_rate_cents: number | null; partner_cents: number | null; other_cost_cents: number | null; overhead_cents:number|null;
   fee_cents: number; budget_cents: number | null; status: "draft" | "approved" | "active" | "superseded";
   basis: string; evidence_url: string; created_at: string; created_by: string;
 };
@@ -46,7 +46,7 @@ export function feeInputCents(value: string, signed = false): number | null {
 export function serviceProfitability(revisions: FeeRevision[], costs: ServiceCost[]) {
   const active = revisions.filter(revision => revision.status === "active");
   const fee = active.reduce((sum, revision) => sum + Number(revision.fee_cents), 0);
-  const budget = active.reduce((sum, revision) => sum + Number(revision.budget_cents), 0);
+  const budget = active.reduce((sum, revision) => sum + Number(revision.budget_cents)+Number(revision.overhead_cents??0), 0);
   const actual = costs.reduce((sum, cost) => sum + Number(cost.cents), 0);
   return { fee, budget, actual, actualProfit: fee - actual, budgetRemaining: budget - actual };
 }

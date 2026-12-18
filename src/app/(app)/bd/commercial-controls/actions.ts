@@ -24,6 +24,6 @@ export async function recordVendor(_prev:BdFormState,f:FormData):Promise<BdFormS
  const name=s(f,"legal_name"),key=vendorKey(s(f,"vendor_key")||name),status=s(f,"status"),trade=s(f,"trade"),verified_on=s(f,"verified_on"),verification_url=s(f,"verification_url"),website=s(f,"website"),email=s(f,"email"),notes=s(f,"notes");
  const url=(x:string)=>/^https?:\/\/[^\s]+$/i.test(x);
  if(!name||name.length>200||!key||key.length>200||!["reviewed","inactive"].includes(status)||!trade||!isIsoDate(verified_on)||verified_on>todayIso()||!url(verification_url)||(website&&!url(website))||(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))||!notes||f.get("confirm")!=="on")return {error:"Review vendor identity, contact, evidence, actual verification date and notes."};
- const {error}=await bdClient(createClient()).from("bd_vendor_revisions").insert({vendor_key:key,legal_name:name,status,trade,verified_on,verification_url,website:website||null,contact_name:s(f,"contact_name")||null,contact_email:email||null,notes});
+ const {error}=await bdClient(createClient()).from("bd_vendor_revisions").insert({vendor_key:key,legal_name:name,status,trade,operating_company:s(f,"operating_company")==="AMH"?"AMH":"AHC",qualification_scope:s(f,"qualification_scope")||null,qualification_expires_on:s(f,"qualification_expires_on")||null,verified_on,verification_url,website:website||null,contact_name:s(f,"contact_name")||null,contact_email:email||null,notes});
  if(error)return {error:error.message};revalidatePath("/bd/commercial-controls/vendors");return {saved:Date.now()};
 }
