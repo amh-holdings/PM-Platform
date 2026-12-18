@@ -226,6 +226,7 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      publish_crew_estimate: { Args: {p_estimate:string}; Returns:string };
       reference_rates_for_opportunity: { Args: {p_opportunity:string;p_state:string;p_from:string;p_to:string}; Returns:BdReferenceRate[] };
       transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };
       bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
@@ -290,6 +291,12 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
         "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      crew_assembly_versions: Table<import("@/lib/crew-estimating").CrewAssembly,
+        "operating_company"|"name"|"revision"|"category"|"unit"|"wage_basis"|"region"|"composition">;
+      crew_estimate_versions: Table<import("@/lib/crew-estimating").CrewEstimate,
+        "opportunity_id"|"line_id"|"crew_version_id"|"revision"|"total_quantity"|"self_quantity"|"crew_count"|"productivity_factor"|"basis"|"source_url">;
+      crew_estimate_publications: Table<{estimate_id:string;bidder_id:string;published_by:string;published_at:string},"estimate_id"|"bidder_id"|"published_by">;
+      crew_estimate_reviews: Table<import("@/lib/crew-estimating").CrewReview,"estimate_id"|"evidence_url">;
       feasibility_review_versions: Table<import("@/lib/feasibility-review").FeasibilityReview,
         "engagement_id"|"revision"|"address"|"parcel_ids"|"technology"|"size_basis"|"decision"|"rationale"|
         "layout_note"|"planning_note"|"utility_capacity"|"source_ids"|"review_url">;

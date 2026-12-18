@@ -10,7 +10,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[012])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0123])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -693,6 +693,52 @@ async function main(){
   await assert.rejects(()=>scopedRates(id(222)),/Not authorized/);
   await q("reset role"); await role("phil");
   console.log("AMH benchmark company permission, preserved ownership and unauthorized role denial checked.");
+  const crewSheet=id(223),crewLine=id(224);
+  await q("insert into bid_sheets(id,company_id,opportunity_id) values($1,$2,$3)",[crewSheet,company,id(222)]);
+  await q("insert into bid_sheet_lines(id,sheet_id,section,qty,uom) values($1,$2,'C',8000,'EA')",[crewLine,crewSheet]);
+  const crewVersion=(company:string,reviewed:boolean)=>q<{id:string}>(`insert into crew_assembly_versions
+    (operating_company,name,revision,category,unit,production_per_shift,labor_per_shift_cents,equipment_per_shift_cents,
+      shift_hours,wage_basis,region,composition,reviewed,evidence_url)
+    values($1,'TEST module crew','1','modules','EA',400,430000,60000,10,'TEST wage','DE','TEST crew breakdown',$2,'https://example.invalid/crew') returning id`,[company,reviewed]);
+  const [{id:crewId}]=await crewVersion("AMH",true);
+  const [{id:otherCrewId}]=await crewVersion("AHC",true);
+  const crewEstimate=(revision:string,crew:string,crews:number,self:number,sub:number,source:string|null,qty=8000,factor=1,ot=0)=>q<{
+    id:string;crew_days:string;workdays:number;direct_cents:string;gc_cents:string;labor_cents:string
+  }>(`insert into crew_estimate_versions
+    (opportunity_id,line_id,crew_version_id,revision,total_quantity,self_quantity,crew_count,productivity_factor,
+      subcontract_cents,subcontract_source,gc_per_workday_cents,overtime_per_shift_cents,basis,source_url)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,100000,$11,'TEST basis','https://example.invalid/takeoff') returning *`,
+    [id(222),crewLine,crew,revision,qty,self,crews,factor,sub,source,ot]);
+  const [oneCrew]=await crewEstimate("1",crewId,1,8000,0,null);
+  assert.equal(Number(oneCrew.crew_days),20);
+  assert.equal(oneCrew.workdays,20);
+  assert.equal(Number(oneCrew.direct_cents),9800000);
+  assert.equal(Number(oneCrew.gc_cents),2000000);
+  const [twoCrews]=await crewEstimate("2",crewId,2,8000,0,null);
+  assert.equal(twoCrews.workdays,10);
+  assert.equal(Number(twoCrews.direct_cents),9800000);
+  assert.equal(Number(twoCrews.gc_cents),1000000);
+  const [hybrid]=await crewEstimate("3",crewId,2,4000,5000000,"https://example.invalid/subquote");
+  assert.equal(Number(hybrid.direct_cents),9900000);
+  assert.equal(hybrid.workdays,5);
+  const [congested]=await crewEstimate("4",crewId,2,8000,0,null,8000,.8,10000);
+  assert.equal(Number(congested.crew_days),25);
+  assert.equal(congested.workdays,13);
+  assert.equal(Number(congested.direct_cents),12500000);
+  await assert.rejects(()=>crewEstimate("5",crewId,1,4000,0,null),/check constraint/);
+  await assert.rejects(()=>crewEstimate("5",crewId,1,7000,0,null,7000),/retained quantity/);
+  await assert.rejects(()=>crewEstimate("5",otherCrewId,1,8000,0,null),/opportunity company/);
+  await assert.rejects(()=>q("update crew_estimate_versions set self_quantity=5000 where id=$1",[twoCrews.id]),/immutable/);
+  await q("insert into crew_estimate_reviews(estimate_id,evidence_url) values($1,'https://example.invalid/review')",[twoCrews.id]);
+  await assert.rejects(()=>q("select publish_crew_estimate($1)",[oneCrew.id]),/Review the estimate/);
+  const [{id:published}]=await q<{id:string}>("select publish_crew_estimate($1) as id",[twoCrews.id]);
+  assert.equal(Number((await q<{amount:string}>("select amount from bid_sheet_bids where bidder_id=$1",[published]))[0].amount),98000);
+  assert.equal((await q<{id:string}>("select publish_crew_estimate($1) as id",[twoCrews.id]))[0].id,published);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from crew_estimate_versions")).length,0);
+  await q("reset role");await role("phil");
+  console.log("Crew scenarios: 20 crew-days, 10 two-crew workdays, cents, GC, hybrid, congestion, overtime and ownership checked.");
+
 
 
   console.log("Preconstruction database integration checks passed.");

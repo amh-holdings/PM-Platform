@@ -13,7 +13,7 @@ create table public.bd_bids(id uuid primary key default gen_random_uuid(),opport
 create table public.bd_bid_cost_lines(id uuid primary key default gen_random_uuid(),bid_id uuid not null references public.bd_bids(id),category text,label text,amount numeric,source_file text,source_row integer);
 create table public.bd_activities(id uuid primary key default gen_random_uuid(),company_id uuid,opportunity_id uuid,activity_type text,occurred_on date,notes text,logged_by uuid);
 create table public.bid_sheets(id uuid primary key default gen_random_uuid(),company_id uuid not null,opportunity_id uuid not null unique references public.bd_opportunities(id));
-create table public.bid_sheet_lines(id uuid primary key default gen_random_uuid(),sheet_id uuid not null references public.bid_sheets(id),section text not null);
+create table public.bid_sheet_lines(id uuid primary key default gen_random_uuid(),sheet_id uuid not null references public.bid_sheets(id),section text not null,qty numeric,uom text);
 create table public.bid_sheet_bidders(id uuid primary key default gen_random_uuid(),company_id uuid not null,sheet_id uuid not null references public.bid_sheets(id),section text not null,name text not null,status text,sort integer,contact text,email text,notes text);
 create table public.bid_sheet_bids(id uuid primary key default gen_random_uuid(),company_id uuid not null,line_id uuid not null references public.bid_sheet_lines(id),bidder_id uuid not null references public.bid_sheet_bidders(id),amount numeric not null check(amount>=0),scope text,unique(line_id,bidder_id));
 alter table public.bid_sheets

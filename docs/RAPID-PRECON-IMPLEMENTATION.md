@@ -7,7 +7,7 @@ Baseline: main f09ba6dbf72afe5a7acc2626fcce17296a6bd435 (PR 232). Verified remot
 | A Configuration and scope | Partial / migration and typecheck tested | 0130 supports immutable company-validated package versions, optional catalog modules, configurable Rapid Precon engagement and additive reviewed scope history. UI route, scope history, and approval-evidence recording implemented. Independent contractual scopes, structured dependencies, resource budgets, fee-free gate and full conversion/browser acceptance still outstanding. |
 | B Feasibility | Partial / isolated DB and PDF page count tested | 0131 adds manual planning assessment revision, evidence snapshot, unknown utility gate and internal interim 3-page PDF. Drive folder lookup returned zero accessible files; approved format, public adapters, aerial/layout imagery, overflow/visual checks and downstream structured takeoff mapping remain outstanding. |
 | C Pricing and quantities | Partial / migration and targeted tests | 0132 adds immutable company-use approvals, dated permissions, server-side opportunity benchmark filtering and exact source IDs in historical carry candidates. Existing import and quantity library retained. Mixed quarantine import, applicability as structured fields, vendor coverage, drawings and verified production counts remain outstanding. |
-| D Crew estimating | Pending | Crew and cost integration and acceptance cases outstanding. |
+| D Crew estimating | Partial / isolated calculations and candidate publication tested | 0133 company-owned reviewed crew revisions, quantity/unit validation, self-perform/hybrid math, ideal workdays, labor/equipment/material/mobilization/GC, evidence and transactional reviewed candidate publication to the existing bid sheet. Structured role rates, calendar/CPM constraints, field actuals, complete owner breakout and visual acceptance remain outstanding. |
 | E Permit and interconnection | Pending | Existing permit register reviewed; separate utility workflow outstanding. |
 | F Engineering, procurement, finance, handoff | Pending | Existing registers and projection engines require integration. |
 | G Retainer economics and capacity | Pending | Existing positive-fee and portfolio constraints require extension. |
@@ -26,3 +26,7 @@ Checkpoint B1: `npx tsc --noEmit` and `npx tsx scripts/bd/run-preconstruction-db
 Checkpoint B1 implementation commit: 05ddd3b.
 
 Checkpoint C1: `npx tsc --noEmit` and `npx tsx scripts/bd/run-preconstruction-db-tests.ts` passed. AMH benchmark query denied unapproved historical rate, permitted explicit current approval, rejected contradictory ownership and denied unauthorized role. Company-use approval is internal only; full cross-company access audit remains required.
+
+Checkpoint C1 implementation commit: 62d552c.
+
+Checkpoint D1: typecheck, isolated database regression and exact scenario checks passed. Test fixture uses 8,000 modules, 400/crew shift, $4,300 labor and $600 equipment: $98,000 direct cost in 20 crew-days and 10 ideal workdays with two crews. Hybrid, productivity congestion, overtime, GC, quantity mismatch, company mismatch, reviewed publication and idempotent retry also checked.

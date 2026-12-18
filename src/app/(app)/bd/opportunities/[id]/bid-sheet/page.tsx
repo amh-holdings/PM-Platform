@@ -40,6 +40,7 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
         </div>
         <div className="flex flex-wrap gap-2">
           {canWith(effective,grants,"runRfp")&&<Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/benchmarks`}>Preliminary pricing</Link></Button>}
+          <Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/crew-estimating`}>Crew estimating</Link></Button>
           <Button asChild size="sm"><Link href={`/bd/opportunities/${opp.id}/proposals`}>Review proposal</Link></Button>
         </div>
       </header>
