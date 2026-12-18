@@ -12,7 +12,7 @@ const control = "block w-full rounded-md border bg-background p-2 text-sm";
 const dollars = (cents: number | null) => cents === null ? "Unverified" : formatCurrency(Number(cents) / 100);
 
 function FeeReview({ row, events, isAmh }: { row: FeeRevision; events: ServiceFeeEvent[]; isAmh: boolean }) {
-  const open = row.status === "draft" || row.status === "approved";
+  const open = row.purpose !== "free_screen" && (row.status === "draft" || row.status === "approved");
   return <details className="rounded-md border p-3 text-sm">
     <summary className="cursor-pointer font-semibold">{row.revision} / {FEE_PURPOSES[row.purpose]} / {row.status} / {dollars(row.fee_cents)}</summary>
     <div className="mt-3 space-y-3">

@@ -2,6 +2,7 @@ import type { OperatingCompany, ServiceCode } from "./service-engagements";
 
 export const FEE_PURPOSES = {
   base: "Base fee",
+  free_screen: "Free feasibility draft",
   amendment: "Base fee revision",
   additional_scope: "Additional service",
   additional_comments: "Additional comment response",

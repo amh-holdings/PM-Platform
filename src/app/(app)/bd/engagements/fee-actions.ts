@@ -48,7 +48,7 @@ export async function addFeeRevision(id: string, _previous: BdFormState, form: F
     const url = entry(form,"evidence_url"), base = feeInputCents(entry(form,"base_fee"));
     const term = mode === "fixed" ? 1 : Number(entry(form,"term_months"));
     if (!has(FEE_MODES,mode) || !has(FEE_PURPOSES,purpose) || !validUrl(url) ||
-        !base || !Number.isInteger(term) || term < 1 || term > 60) {
+        (base===null || (purpose==="free_screen"?base!==0:base<=0)) || !Number.isInteger(term) || term < 1 || term > 60) {
       return { error: "Provide the fee, commercial basis, term and source evidence." };
     }
     const { error } = await bdClient(createClient()).from("service_fee_revisions").insert({

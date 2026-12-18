@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
+import {capacityPeriod,type RetainerEntitlement,type RetainerUsage} from "../../src/lib/retainer-capacity";
 import {preawardCashflow,type PreawardFinance} from "../../src/lib/preaward-financial";
 import type {FeasibilityReview} from "../../src/lib/feasibility-review";
 import {readFileSync,readdirSync} from "node:fs";
@@ -11,7 +12,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[012345])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0123456])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -809,6 +810,59 @@ async function main(){
   assert.equal((await q("select * from preaward_handoff_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Pre-award SOV: cent reconciliation, payment lags, retainage, peak cash, blocked handoff and client snapshot checked.");
+  const [{id:freeCatalog}]=await q<{id:string}>(`insert into service_catalog_versions
+    (operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,evidence_url)
+    values('AMH','feasibility','TEST free screen','1','TEST scope','TEST in','TEST out','TEST study','https://example.invalid/free') returning id`);
+  const [{id:freeRevision,fee_cents:freeCents}]=await q<{id:string;fee_cents:string}>(`insert into service_fee_revisions
+    (engagement_id,catalog_version_id,revision,purpose,mode,base_fee_cents,hours,labor_rate_cents,partner_cents,other_cost_cents,basis,evidence_url)
+    values($1,$2,'TEST free','free_screen','fixed',0,1,100,0,0,'TEST free study','https://example.invalid/free') returning id,fee_cents`,
+    [rapidEngagement,freeCatalog]);
+  assert.equal(Number(freeCents),0);
+  await assert.rejects(()=>approveFee(freeRevision),/check constraint/);
+  await q("update bd_opportunities set portfolio_id=$1 where id=$2",[portfolio,id(222)]);
+  const [{id:entitlement}]=await q<{id:string}>(`insert into service_retainer_entitlements
+    (fee_revision_id,unit,monthly_limit,starts_month,agreement_url)
+    values($1,'hours',100,'2020-01-01','https://example.invalid/capacity') returning id`,[retainerFee]);
+  const allocation=(engagement:string,period:string,units:number,ref:string,approval:string|null=null)=>q<{id:string}>(`insert into service_retainer_usage
+    (entitlement_id,engagement_id,period_month,task,assigned_to,planned_units,traditional_hours,assisted_hours,source_url,source_ref,overage_approval_url)
+    values($1,$2,$3,'TEST contracted task','TEST assigned team',$4,30,20,'https://example.invalid/allocation',$5,$6) returning id`,
+    [entitlement,engagement,period,units,ref,approval]);
+  await q("set role authenticated");
+  const [{id:firstPlan}]=await allocation(retainerEngagement,"2020-01-01",60,"Plan 1");
+  await allocation(rapidEngagement,"2020-01-01",40,"Plan 2");
+  await assert.rejects(()=>allocation(rapidEngagement,"2020-01-01",1,"Unapproved overage"),/entitlement exceeded/);
+  await assert.rejects(()=>allocation(utilityEngagement,"2020-01-01",1,"Wrong portfolio"),/contracted portfolio/);
+  await q(`insert into service_retainer_usage(entitlement_id,engagement_id,period_month,task,assigned_to,actual_units,plan_id,source_url,source_ref)
+    values($1,$2,'2020-01-01','TEST completed task','TEST assigned team',50,$3,'https://example.invalid/actual-hours','Actual 1')`,
+    [entitlement,retainerEngagement,firstPlan]);
+  await allocation(rapidEngagement,"2020-01-01",20,"Approved overage","https://example.invalid/overage");
+  await allocation(rapidEngagement,"2020-02-01",100,"Next month");
+  await assert.rejects(()=>allocation(rapidEngagement,"2020-07-01",1,"Outside term"),/outside the retainer term/);
+  await q("reset role");
+  const [capacity]=await q<RetainerEntitlement>("select * from service_retainer_entitlements where id=$1",[entitlement]);
+  const usageRows=await q<RetainerUsage>("select * from service_retainer_usage where entitlement_id=$1",[entitlement]);
+  const normalizedUsage=usageRows.map(row=>({...row,period_month:iso(row.period_month)}));
+  assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").used,110);
+  assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").remaining,-10);
+  assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-02-01").remaining,0);
+  const afterCapacity=portfolioFinancialTotals((await snapshotOf("AMH"))!);
+  assert.equal(String(afterCapacity.fee_cents.cents),String(recomputed.fee_cents.cents),"capacity does not duplicate retainer fees");
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from service_retainer_usage")).length,0);
+  await assert.rejects(()=>allocation(rapidEngagement,"2020-03-01",1,"Restricted"),/Not authorized|row-level security/);
+  await q("reset role");await role("phil");
+  const [{id:renewedFee}]=await makeFee(retainerEngagement,"retainer","TEST renewal","amendment");
+  await approveFee(renewedFee);await activateFee(renewedFee);
+  const [{id:renewedEntitlement}]=await q<{id:string}>(`insert into service_retainer_entitlements
+    (fee_revision_id,unit,monthly_limit,starts_month,agreement_url)
+    values($1,'hours',120,'2020-07-01','https://example.invalid/renewal') returning id`,[renewedFee]);
+  await assert.rejects(()=>allocation(rapidEngagement,"2020-03-01",1,"Superseded term"),/contracted portfolio/);
+  await q(`insert into service_retainer_usage
+    (entitlement_id,engagement_id,period_month,task,assigned_to,planned_units,source_url,source_ref)
+    values($1,$2,'2020-07-01','TEST renewed task','TEST team',120,'https://example.invalid/renewed-task','Renewed capacity')`,[renewedEntitlement,rapidEngagement]);
+  assert.equal(String(portfolioFinancialTotals((await snapshotOf("AMH"))!).fee_cents.cents),String(afterCapacity.fee_cents.cents));
+  console.log("Free feasibility draft, retainer monthly capacity, two sites, actual replacement, overage, term, renewal, role and fee deduplication checked.");
+
 
 
 

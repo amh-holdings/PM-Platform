@@ -292,6 +292,10 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
         "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      service_retainer_entitlements: Table<import("@/lib/retainer-capacity").RetainerEntitlement,
+        "fee_revision_id"|"unit"|"monthly_limit"|"starts_month"|"agreement_url">;
+      service_retainer_usage: Table<import("@/lib/retainer-capacity").RetainerUsage,
+        "entitlement_id"|"engagement_id"|"period_month"|"task"|"assigned_to"|"source_url"|"source_ref">;
       preaward_financial_versions: Table<import("@/lib/preaward-financial").PreawardFinance,
         "engagement_id"|"revision"|"perspective"|"owner_budget_cents"|"owner_terms_days"|"owner_retainage_pct"|
         "retainage_release_month"|"inputs"|"schedule_source"|"budget_source"|"review_source">;
