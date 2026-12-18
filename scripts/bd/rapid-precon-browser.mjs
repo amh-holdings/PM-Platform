@@ -306,6 +306,26 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.screenshot({path:"horizon-browser-artifacts/rapid-utility-blocked.png"});
   });
 
+  await check("Rapid integrated schedule: crew CPM, reviewed GC carry and stale-source control",async()=>{
+    await page.goto(route("/bd/engagements/"+engagement.id+"/precon-schedule"));
+    const schedule=form("Calculate and freeze schedule");
+    await fill(schedule,{revision:"TEST linked schedule",start_on:"2026-01-05",review_url:source});
+    const first=schedule.locator("fieldset").first();
+    const permitOption=await first.locator('select[name="source_key"] option').filter({hasText:"permit · TEST Utility Application"}).getAttribute("value");
+    await first.locator('[name="source_key"]').selectOption(permitOption);
+    await schedule.getByRole("button",{name:"Add schedule task"}).click();
+    const second=schedule.locator("fieldset").nth(1);
+    const crewOption=await second.locator('select[name="source_key"] option').filter({hasText:"crew · Crew estimate 1"}).getAttribute("value");
+    await second.locator('[name="source_key"]').selectOption(crewOption);await second.locator('[name="phase"]').selectOption("construction");
+    await fill(second,{predecessors:"1",crew_limit:"2",estimate_code:"TEST-MODULES"});
+    await schedule.getByRole("button",{name:"Calculate and freeze schedule"}).click();
+    await page.getByText("TEST linked schedule · Reviewed",{exact:true}).waitFor();
+    const reviewed=await find("precon_schedule_versions","engagement_id",engagement.id);assert.equal(Number(reviewed.weeks.construction),2);assert(reviewed.forecast[1].start>reviewed.forecast[0].finish);
+    const gc=form("Apply reviewed GC phase durations");await gc.locator('[name="confirm"]').check();await gc.getByRole("button",{name:"Apply reviewed GC phase durations"}).click();
+    await page.getByRole("button",{name:"Apply reviewed GC phase durations"}).waitFor();
+    const {data:sheetAfter,error}=await db.from("bid_sheets").select("construction_weeks").eq("opportunity_id",opportunity.id).single();assert.ifError(error);assert.equal(Number(sheetAfter.construction_weeks),2);
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-integrated-schedule.png",fullPage:true});
+  });
   await check("Rapid scenario 6: pre-award SOV reconciliation and blocked client manifest",async()=>{
     await page.goto(route("/bd/engagements/"+engagement.id+"/handoff"));
     const financial=form("Freeze reviewed scenario");

@@ -6,7 +6,7 @@ export type PreawardLine={
 };
 export type PreawardFinance={
  id:string;engagement_id:string;revision:string;perspective:"epc"|"developer";owner_budget_cents:number;
- proposal_source_id:string|null;owner_terms_days:number;owner_retainage_pct:number;retainage_release_month:string;inputs:PreawardLine[];
+ proposal_source_id:string|null;schedule_version_id?:string|null;owner_terms_days:number;owner_retainage_pct:number;retainage_release_month:string;inputs:PreawardLine[];
  schedule_source:string;budget_source:string;review_source:string;created_at:string;created_by:string;
 };
 export type CashEvent={id:string;financial_version_id:string;line_number:number;payment_kind:"owner_progress"|"owner_retainage"|"payout"|"payout_retainage";
@@ -15,6 +15,7 @@ export type PreawardSnapshot={
  perspective:"epc"|"developer";owner_budget_cents:number;owner_sov:Pick<PreawardLine,"label"|"period_month"|"owner_cents">[];
  pending_milestones:number;pending_drawings:number;pending_permits:number;pending_utility:number;open_risks:number;proposal_ready:boolean;
  readiness:"reviewed_package"|"blocked";
+ schedule_ready?:boolean;schedule_revision?:string; schedule?:Array<{label:string;phase:string;start:string;finish:string;critical:boolean}>;
  scope_status?:Array<{label:string;status:string;due_on:string|null}>;
  package_work?:Array<{label:string;status:string;due_on:string|null}>;
  drawings?:Array<{code:string;title:string;revision:string;stage:string;status:string}>;

@@ -26,7 +26,7 @@ export async function saveFinancialVersion(id:string,_previous:BdFormState,form:
  const budget=feeInputCents(val(form,"owner_budget")),perspective=val(form,"perspective");
  if(budget===null||!["epc","developer"].includes(perspective))return {error:"Choose the perspective and reviewed owner construction amount."};
  const {error}=await bdClient(createClient()).from("preaward_financial_versions").insert({
-  engagement_id:id,proposal_source_id:val(form,"proposal_id")||null,revision:val(form,"revision"),perspective:perspective as "epc"|"developer",owner_budget_cents:budget,
+  engagement_id:id,schedule_version_id:val(form,"schedule_version_id")||null,proposal_source_id:val(form,"proposal_id")||null,revision:val(form,"revision"),perspective:perspective as "epc"|"developer",owner_budget_cents:budget,
   owner_terms_days:Number(val(form,"owner_terms")),owner_retainage_pct:Number(val(form,"owner_retainage")),
   retainage_release_month:val(form,"retainage_month")+"-01",inputs:rows,schedule_source:val(form,"schedule_source"),
   budget_source:val(form,"budget_source"),review_source:val(form,"review_source"),

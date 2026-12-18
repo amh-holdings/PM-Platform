@@ -18,13 +18,14 @@ function Input({name,label,type="text",min,step}:{name:string;label:string;type?
 
 export default async function HandoffPage({params}:{params:{id:string}}){
  const db=bdClient(createClient());
- const [engagement,finance,handoffs]=await Promise.all([
+ const [engagement,finance,handoffs,schedules]=await Promise.all([
   db.from("service_engagements").select("service_codes,opportunity_id").eq("id",params.id).maybeSingle(),
   db.from("preaward_financial_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("preaward_handoff_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
+  db.from("precon_schedule_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
  ]);
  if(!engagement.data?.service_codes.some(code=>code==="sourcing"||code==="reporting"))notFound();
- if(finance.error||handoffs.error)return <Card><Empty>Pre-award finance workspace unavailable.</Empty></Card>;
+ if(finance.error||handoffs.error||schedules.error)return <Card><Empty>Pre-award finance workspace unavailable.</Empty></Card>;
  const cashEvents=finance.data.length?await db.from("preaward_cash_events").select("*").in("financial_version_id",finance.data.map(version=>version.id)).order("event_on") : null;
  if(cashEvents?.error)return <Card><Empty>Actual cash evidence unavailable.</Empty></Card>;
  const opportunity=engagement.data.opportunity_id;
@@ -50,6 +51,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
      </div>
      <div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">{["Month","Planned owner","Planned payout","Actual owner","Actual payout","Remaining owner","Remaining payout","Combined balance"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead><tbody>{flow.rows.map(row=><tr key={row.month} className="border-b"><td className="p-2">{row.month.slice(0,7)}</td><td className="p-2">{cash(row.owner)}</td><td className="p-2">{cash(row.cost)}</td><td className="p-2">{cash(row.actualOwner)}</td><td className="p-2">{cash(row.actualCost)}</td><td className="p-2">{cash(row.remainingOwner)}</td><td className="p-2">{cash(row.remainingCost)}</td><td className="p-2">{cash(row.effectiveBalance)}</td></tr>)}</tbody></table></div>
      <p className="mt-2 text-sm">Actual receipts {cash(flow.actualOwnerCents)} · Actual payouts {cash(flow.actualCostCents)} · Updated peak negative cash {cash(flow.effectivePeakNegative)}</p>
+     {version.schedule_version_id&&<p className="text-sm">Linked schedule revision: {schedules.data.find(s=>s.id===version.schedule_version_id)?.revision??"Unavailable"}</p>}
      {version.proposal_source_id&&<p className="text-sm">Linked to a retained approved owner proposal.</p>}
      <p className="mt-2 text-xs text-muted-foreground">Monthly payment-term approximation. Retainage released in {version.retainage_release_month.slice(0,7)}.</p>
      <details className="mt-3 rounded border p-2 text-sm"><summary className="cursor-pointer">Record actual receipt or payout</summary>
@@ -76,13 +78,14 @@ export default async function HandoffPage({params}:{params:{id:string}}){
      <Input name="retainage_month" label="Retainage release month" type="month"/>
      <Input name="schedule_source" label="Schedule basis URL" type="url"/><Input name="budget_source" label="Owner budget basis URL" type="url"/><Input name="review_source" label="Scenario review evidence URL" type="url"/>
     </div>
-    <SovRows proposals={approvedProposals}/>
+    <SovRows proposals={approvedProposals} schedules={schedules.data}/>
    </ActionForm>
   </Card>
   <Card title="Frozen handoff reviews">
    {!handoffs.data.length?<Empty>No handoff review records.</Empty>:handoffs.data.map(h=><article key={h.id} className="rounded-md border p-3 text-sm">
     <h2 className="font-semibold">{h.revision} · {h.recipient} · {h.snapshot.readiness==="blocked"?"Blocked":"Reviewed package"}</h2>
     <p>Open milestones {h.snapshot.pending_milestones} · Drawings {h.snapshot.pending_drawings} · Permits {h.snapshot.pending_permits} · Utility {h.snapshot.pending_utility} · Risks {h.snapshot.open_risks}</p>
+    {h.snapshot.schedule_ready!==undefined&&<p>{h.snapshot.schedule_ready?`Reviewed schedule ${h.snapshot.schedule_revision}`:"Reviewed current schedule required"}</p>}
     <p>{h.snapshot.proposal_ready?"Owner budget basis reviewed":"Owner proposal approval required"}</p>
     <p className="whitespace-pre-wrap">{h.client_summary}</p>
     <a className="underline" href={"/bd/engagements/"+params.id+"/handoff/"+h.id+"/export"}>Download owner-facing manifest</a>

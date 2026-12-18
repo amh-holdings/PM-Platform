@@ -19,6 +19,7 @@ export async function GET(request:Request,{params}:{params:{id:string;review:str
    ...(snapshot.package_work??[]).map(row=>[row.label,row.status,row.due_on]),
    ["Drawing code","Title","Revision","Stage","Status"],...(snapshot.drawings??[]).map(row=>[row.code,row.title,row.revision,row.stage,row.status]),
    ["Permit","Title","Status","Target"],...(snapshot.permits??[]).map(row=>[row.identifier,row.title,row.status,row.target_on]),
+   ["Schedule revision",snapshot.schedule_revision],["Schedule activity","Phase","Start","Finish","Critical"],...(snapshot.schedule??[]).map(row=>[row.label,row.phase,row.start,row.finish,row.critical]),
    ["Utility","Application","Status","Required items open"],...(snapshot.utility??[]).map(row=>[row.utility,row.application,row.status,row.pending_required]),
   ];
   const cell=(value:unknown)=>{const raw=String(value??"Unknown"),safe=/^[\t\r\n ]*[=+@-]|^[\t\r\n]/.test(raw)?"'"+raw:raw;return '"'+safe.replaceAll('"','""')+'"';};

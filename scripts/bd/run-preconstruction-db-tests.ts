@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {calculatePreconSchedule,scheduleOwnerAllocation,type ScheduleSource,type ScheduleTask,type PreconSchedule} from "../../src/lib/precon-schedule";
 import {renderSiteLayout} from "../../src/lib/feasibility-layout";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
@@ -987,6 +988,25 @@ async function main(){
   await assert.rejects(()=>q("select apply_utility_forecast($1)",[queueForecast]),/Not authorized/);
   await q("reset role");await role("phil");
   console.log("Standalone utility case: checklist, queue forecast dependency, exact fees, study authorization and role access checked.");
+  const authoritySources=(await q<ScheduleSource>("select * from precon_schedule_sources($1)",[utilityEngagement])).map(s=>({...s,start_on:s.start_on?iso(s.start_on):null,due_on:s.due_on?iso(s.due_on):null}));
+  const task=(code:string,key:string|null,phase:ScheduleTask["phase"],duration:number,predecessors="",estimate_code=""):ScheduleTask=>({code,label:"TEST task "+code,phase,source_key:key,source_url:"https://example.invalid/schedule",duration,predecessors,estimate_code,crew_limit:null});
+  const tasks=[task("1","permit/"+utilityPermit.id,"precon",20),task("2","permit/"+followingPermit.id,"precon",10),task("3",null,"construction",10,"2","C-1"),task("4",null,"closeout",2,"3")];
+  const calculated=calculatePreconSchedule(tasks,authoritySources,"2020-01-01",5,[],[]);
+  assert(calculated.forecast[1].start>calculated.forecast[0].finish);assert.equal(calculated.weeks.construction,2);
+  assert.throws(()=>calculatePreconSchedule([task("1",null,"construction",4,"2"),task("2",null,"construction",4,"1")],[],"2026-01-05",5,[],[]),/cyclic/);
+  const shared=(key:string):ScheduleSource=>({key,label:key,kind:"crew",duration:10,start_on:null,due_on:null,source_url:"https://example.invalid/crew",dependencies:[],crew_pool:"TEST shared",crew_count:2,fingerprint:key});
+  const crewTasks=[{...task("1","crew/a","construction",10),crew_limit:2},{...task("2","crew/b","construction",10),crew_limit:2}];
+  assert.throws(()=>calculatePreconSchedule(crewTasks,[shared("crew/a"),shared("crew/b")],"2026-01-05",5,[],[]),/Shared crew demand/);
+  const sequential=calculatePreconSchedule([crewTasks[0],{...crewTasks[1],predecessors:"1"}],[shared("crew/a"),shared("crew/b")],"2026-01-05",5,[],[]);
+  assert.equal(sequential.weeks.construction,4);
+  const freezeSchedule=(engagement:string,snapshot:ScheduleSource[])=>q<PreconSchedule>(`insert into precon_schedule_versions(engagement_id,revision,start_on,work_week,tasks,source_snapshot,forecast,weeks,review_url)
+    values($1,'TEST integrated','2020-01-01',5,$2::jsonb,$3::jsonb,$4::jsonb,$5::jsonb,'https://example.invalid/review') returning *`,[engagement,JSON.stringify(calculated.tasks),JSON.stringify(snapshot),JSON.stringify(calculated.forecast),JSON.stringify(calculated.weeks)]);
+  await assert.rejects(()=>freezeSchedule(rapidEngagement,calculated.source_snapshot),/Schedule source changed/);
+  const [integrated]=await freezeSchedule(utilityEngagement,calculated.source_snapshot);
+  await assert.rejects(()=>q("update precon_schedule_versions set revision='changed' where id=$1",[integrated.id]),/immutable/);
+  const ownerAllocation=scheduleOwnerAllocation([{code:"C-1",label:"TEST civil",cents:100001}],{...integrated,start_on:iso(integrated.start_on)});
+  assert.equal(ownerAllocation.reduce((sum,row)=>sum+row.cents,0),100001);assert(ownerAllocation.every(row=>row.month));
+  console.log("Integrated schedule: authority predecessor, CPM critical paths, shared crew overlap and exact owner monthly allocation checked.");
   const forecastRows=[
     {label:"TEST owner SOV A",period_month:"2026-01-01",owner_cents:600000,cost_cents:500000,cost_terms_days:0,cost_retainage_pct:5,cost_kind:"subcontract",source_url:"https://example.invalid/line-a"},
     {label:"TEST owner SOV B",period_month:"2026-02-01",owner_cents:400000,cost_cents:300000,cost_terms_days:30,cost_retainage_pct:0,cost_kind:"equipment",source_url:"https://example.invalid/line-b"},
@@ -1038,10 +1058,15 @@ async function main(){
   }
   await q(`update service_engagement_milestones set status='verified',assigned_to='TEST reviewer',evidence_url='https://example.invalid/milestone'
     where engagement_id=$1`,[utilityEngagement]);
+  assert.equal((await q<{current:boolean}>("select precon_schedule_is_current($1,$2) as current",[integrated.id,utilityEngagement]))[0].current,false,"completed authority revision invalidates old schedule source");
+  const reviewedSources=(await q<ScheduleSource>("select * from precon_schedule_sources($1)",[utilityEngagement])).map(s=>({...s,start_on:s.start_on?iso(s.start_on):null,due_on:s.due_on?iso(s.due_on):null}));
+  const revisedSchedule=calculatePreconSchedule(tasks,reviewedSources,"2020-01-01",5,[],[]);
+  const [{id:reviewedSchedule}]=await q<{id:string}>(`insert into precon_schedule_versions(engagement_id,revision,start_on,work_week,tasks,source_snapshot,forecast,weeks,review_url)
+    values($1,'TEST completed authority','2020-01-01',5,$2::jsonb,$3::jsonb,$4::jsonb,$5::jsonb,'https://example.invalid/review') returning id`,[utilityEngagement,JSON.stringify(revisedSchedule.tasks),JSON.stringify(revisedSchedule.source_snapshot),JSON.stringify(revisedSchedule.forecast),JSON.stringify(revisedSchedule.weeks)]);
   const [{id:developerFinance}]=await q<{id:string}>(`insert into preaward_financial_versions
-    (engagement_id,revision,perspective,owner_budget_cents,owner_terms_days,owner_retainage_pct,retainage_release_month,inputs,schedule_source,budget_source,review_source)
-    values($1,'TEST developer','developer',1000000,30,10,'2026-05-01',$2::jsonb,'https://example.invalid/schedule','https://example.invalid/budget','https://example.invalid/review') returning id`,
-    [utilityEngagement,JSON.stringify(forecastRows)]);
+    (engagement_id,revision,perspective,owner_budget_cents,owner_terms_days,owner_retainage_pct,retainage_release_month,inputs,schedule_source,budget_source,review_source,schedule_version_id)
+    values($1,'TEST developer','developer',1000000,30,10,'2026-05-01',$2::jsonb,'https://example.invalid/schedule','https://example.invalid/budget','https://example.invalid/review',$3) returning id`,
+    [utilityEngagement,JSON.stringify(forecastRows),reviewedSchedule]);
   const [{snapshot:readySnapshot}]=await q<{snapshot:Record<string,unknown>}>(`insert into preaward_handoff_versions
     (engagement_id,financial_version_id,revision,recipient,scope_review_url,drawing_review_url,procurement_review_url,risk_review_url,client_summary)
     values($1,$2,'TEST reviewed','TEST receiving EPC','https://example.invalid/scope','https://example.invalid/drawings','https://example.invalid/procurement','https://example.invalid/risk','TEST scoped package') returning snapshot`,
@@ -1051,6 +1076,20 @@ async function main(){
   assert.doesNotMatch(JSON.stringify(readySnapshot),/cost_cents|cost_terms|500000|300000/);
   assert.equal((await q<{project_id:string|null}>("select project_id from bd_opportunities where id=$1",[id(225)]))[0].project_id,null);
   console.log("Partial cash actuals, deposit credit, fully reviewed developer handoff and no construction-project creation checked.");
+  // A full scoped Rapid EPC handoff requires the same-site price and current reviewed schedule.
+  const epcDraft=id(882),epcPrice=10000;
+  await q("update bd_opportunities set stage='bidding' where id=$1",[id(225)]);
+  await q("insert into bd_proposal_drafts(id,opportunity_id,revision_type,price,equipment_basis,expected_decision_date,snapshot,breakdown) values($1,$2,'final',$3,'epc_furnished','2027-01-01',$4::jsonb,$5::jsonb)",[epcDraft,id(225),epcPrice,JSON.stringify({rollup:{missing:0,selfPending:0},prices:[{code:"C-1",price:{status:"priced",amount:6000}},{code:"C-2",price:{status:"priced",amount:4000}}]}),JSON.stringify([{category:"civil",label:"Civil",amount:epcPrice}])]);
+  await q("select transition_bd_proposal($1,'review')",[epcDraft]);
+  for(const index of [0,1,2])await q("insert into bd_rapid_price_reviews(draft_id,line_index,source_url,review_note) values($1,$2,'https://example.invalid/review','TEST synthetic verified price')",[epcDraft,index]);
+  await q("select transition_bd_proposal($1,'approve')",[epcDraft]);
+  const [{id:epcFinance}]=await q<{id:string}>(`insert into preaward_financial_versions(engagement_id,revision,perspective,owner_budget_cents,owner_terms_days,owner_retainage_pct,retainage_release_month,inputs,schedule_source,budget_source,review_source,schedule_version_id,proposal_source_id)
+    values($1,'TEST EPC','epc',1000000,30,10,'2026-05-01',$2::jsonb,'https://example.invalid/schedule','https://example.invalid/budget','https://example.invalid/review',$3,$4) returning id`,[utilityEngagement,JSON.stringify(forecastRows),reviewedSchedule,epcDraft]);
+  const [{snapshot:epcReady}]=await q<{snapshot:Record<string,unknown>}>(`insert into preaward_handoff_versions(engagement_id,financial_version_id,revision,recipient,scope_review_url,drawing_review_url,procurement_review_url,risk_review_url,client_summary)
+    values($1,$2,'TEST EPC ready','TEST EPC','https://example.invalid/scope','https://example.invalid/drawings','https://example.invalid/procurement','https://example.invalid/risk','TEST reviewed scope without contracted engineering production') returning snapshot`,[utilityEngagement,epcFinance]);
+  assert.equal(epcReady.readiness,"reviewed_package");assert.equal(epcReady.schedule_ready,true);assert.equal(epcReady.proposal_ready,true);assert.doesNotMatch(JSON.stringify(epcReady),/cost_cents|cost_terms|500000|300000/);
+  console.log("Positive scoped EPC handoff: exact approved owner price, current reviewed schedule, cleared authority and utility dependencies, private cost exclusion.");
+
 
   const [{id:freeCatalog}]=await q<{id:string}>(`insert into service_catalog_versions
     (operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,evidence_url)

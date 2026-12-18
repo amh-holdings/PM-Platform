@@ -87,6 +87,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
         </div>
       </header>
       <PackageScope engagement={engagement} />
+      {engagement.engagement_type==="rapid_precon"&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/precon-schedule"}>Integrated pre-award schedule</Link>}
       {active.some(service=>service==="sourcing"||service==="reporting")&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/handoff"}>Pre-award finance and handoff</Link>}
       <Card title="Engagement progress">
         {milestones.error ? <Empty>Milestone status is unavailable.</Empty> : (
