@@ -289,6 +289,9 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
         "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      feasibility_review_versions: Table<import("@/lib/feasibility-review").FeasibilityReview,
+        "engagement_id"|"revision"|"address"|"parcel_ids"|"technology"|"size_basis"|"decision"|"rationale"|
+        "layout_note"|"planning_note"|"utility_capacity"|"source_ids"|"review_url">;
       service_package_versions: Table<import("@/lib/service-packages").ServicePackage,
         "operating_company"|"name"|"revision"|"audience"|"module_ids"|"scope_note">;
       service_package_scopes: Table<import("@/lib/service-packages").PackageScope,

@@ -5,7 +5,7 @@ Baseline: main f09ba6dbf72afe5a7acc2626fcce17296a6bd435 (PR 232). Verified remot
 | Workstream | Status | Evidence / remaining work |
 |---|---|---|
 | A Configuration and scope | Partial / migration and typecheck tested | 0130 supports immutable company-validated package versions, optional catalog modules, configurable Rapid Precon engagement and additive reviewed scope history. UI route, scope history, and approval-evidence recording implemented. Independent contractual scopes, structured dependencies, resource budgets, fee-free gate and full conversion/browser acceptance still outstanding. |
-| B Feasibility | Pending | Drive folder lookup returned zero accessible files; approved three-page template still needed. |
+| B Feasibility | Partial / isolated DB and PDF page count tested | 0131 adds manual planning assessment revision, evidence snapshot, unknown utility gate and internal interim 3-page PDF. Drive folder lookup returned zero accessible files; approved format, public adapters, aerial/layout imagery, overflow/visual checks and downstream structured takeoff mapping remain outstanding. |
 | C Pricing and quantities | Pending | Production counts and verified authorized source data outstanding. |
 | D Crew estimating | Pending | Crew and cost integration and acceptance cases outstanding. |
 | E Permit and interconnection | Pending | Existing permit register reviewed; separate utility workflow outstanding. |
@@ -18,3 +18,7 @@ Existing test entry points: scripts/bd/run-preconstruction-db-tests.ts (PGlite d
 Commercial source-data requirements remain open. External-client access is blocked pending company/client-level isolation verification. No paid services or automatic external activity. Resume from this branch and this checklist; do not reset or duplicate prior commits.
 
 Checkpoint A1: advanced the engagement from feasibility to sourcing/permitting using the same site record in PGlite; tested rejection of cross-company module selection, duplicate modules, unauthorized access and immutable reviewed scopes. Existing Phase 2–8 database regression passed. Commands: `npx tsc --noEmit`, `npx tsx scripts/bd/run-preconstruction-db-tests.ts`. No browser test or commercial readiness claim.
+
+Checkpoint A1 implementation commit: 46cf93522f597cbc16a6ae38c85d2c97d17d5c4e.
+
+Checkpoint B1: `npx tsc --noEmit` and `npx tsx scripts/bd/run-preconstruction-db-tests.ts`. The new fixture verified same-engagement source references, duplicate denial, unknown capacity, immutable report revision, unauthorized role denial and three-page PDF parsing. Reviewed report is explicitly interim internal material because approved kit access is unavailable.

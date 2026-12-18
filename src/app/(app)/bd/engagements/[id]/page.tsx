@@ -65,7 +65,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
   const progress = engagementProgress([...active], milestones.data ?? []);
   const links: Partial<Record<keyof typeof SERVICE_LABELS, { label: string; href: string }>> = {
     commercial: { label: "Manage professional service fees", href: "/bd/engagements/" + engagement.id + "/fees" },
-    feasibility: { label: "Open site feasibility register", href: "/bd/engagements/" + engagement.id + "/engineering" },
+    feasibility: { label: "Open site feasibility review", href: "/bd/engagements/" + engagement.id + "/feasibility" },
     engineering: { label: "Open engineering register", href: "/bd/engagements/" + engagement.id + "/engineering" },
     production: { label: "Open drawing production", href: "/bd/engagements/" + engagement.id + "/engineering" },
     sourcing: opportunity?.data ? { label: "Open opportunity sourcing", href: parent!.href + "/sourcing" } : undefined,

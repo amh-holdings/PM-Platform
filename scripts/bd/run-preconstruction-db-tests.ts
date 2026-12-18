@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import {PDFDocument} from "pdf-lib";
+import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
+import type {FeasibilityReview} from "../../src/lib/feasibility-review";
 import {readFileSync,readdirSync} from "node:fs";
 import {permitRegisterSchedule,type ServicePermit,type PermitDependency} from "../../src/lib/service-permits";
 import {clientPortfolioCsv,portfolioFinancialTotals,type PortfolioDeliverySite} from "../../src/lib/portfolio-delivery";
@@ -7,7 +10,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|30)_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[01])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -651,6 +654,30 @@ async function main(){
   assert.equal((await q("select * from service_package_versions")).length,2);
   await q("reset role");
   console.log("Package version ownership, immutable scope history and role access checked.");
+  const [{id:intake}]=await q<{id:string}>(`insert into engineering_site_records
+    (engagement_id,kind,title,revision,notes,source_url,status,reviewed_on)
+    values($1,'intake','TEST rapid reviewed intake','2','Synthetic site verification','https://example.invalid/site','verified','2020-01-01') returning id`,[rapidEngagement]);
+  const assess=(revision:string,sourceIds:string[],utility="unknown")=>q<FeasibilityReview>(`insert into feasibility_review_versions
+    (engagement_id,revision,address,latitude,longitude,parcel_ids,technology,size_basis,decision,rationale,
+    layout_note,planning_note,utility_capacity,source_ids,review_url)
+    values($1,$2,'TEST address',40,-75,'TEST parcel','ground_mount','Unknown capacity','hold','Utility confirmation needed',
+      'Conceptual layout pending','Cost and timeline unknown',$3,$4::uuid[],'https://example.invalid/review') returning *`,
+    [rapidEngagement,revision,utility,sourceIds]);
+  await assert.rejects(()=>assess("1",[intake,intake]),/distinct current/);
+  await assert.rejects(()=>assess("1",[intake],"documented"),/interconnection evidence/);
+  const [{id:otherIntake}]=await q<{id:string}>(`insert into engineering_site_records
+    (engagement_id,kind,title,notes,source_url,status,reviewed_on)
+    values($1,'intake','TEST unrelated intake','Other site','https://example.invalid/other','verified','2020-01-01') returning id`,[eng]);
+  await assert.rejects(()=>assess("1",[intake,otherIntake]),/distinct current/);
+  const [assessment]=await assess("1",[intake]);
+  const report=await feasibilityPdf({...assessment,reviewed_at:new Date(assessment.reviewed_at).toISOString()});
+  assert.equal((await PDFDocument.load(report)).getPageCount(),3);
+  await assert.rejects(()=>q("update feasibility_review_versions set decision='advance' where id=$1",[assessment.id]),/immutable/);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from feasibility_review_versions")).length,0);
+  await q("reset role");await role("phil");
+  console.log("Manual feasibility review: same-site provenance, unknown utility, immutability, access and three-page PDF checked.");
+
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }
