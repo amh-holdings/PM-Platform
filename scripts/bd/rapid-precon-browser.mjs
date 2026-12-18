@@ -43,6 +43,13 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await fill(scope,{revision:"TEST initial",review_source:source});
     await scope.getByRole("button",{name:"Freeze reviewed scope"}).click();
     await ensure("h3","TEST configurable package · Scope TEST initial");
+    await page.locator("summary").filter({hasText:/^TEST Rapid module.*planned/}).click();
+    const moduleWork=form("Save module work");
+    await moduleWork.locator('[name="status"]').selectOption("verified");
+    await fill(moduleWork,{responsible_party:"TEST reviewer",evidence_url:source});
+    await moduleWork.getByRole("button",{name:"Save module work"}).click();
+    await ensure("summary","TEST Rapid module · verified");
+
     const intake=await seed("engineering_site_records",{engagement_id:engagement.id,kind:"intake",title:"TEST reviewed ground mount intake",notes:"Synthetic source and parcel",source_url:source,status:"verified",reviewed_on:"2020-01-01",created_by:activeReviewerId});
     await page.goto(route("/bd/engagements/"+engagement.id+"/feasibility"));
     const layoutForm=form("Upload layout evidence");
@@ -91,6 +98,28 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/benchmarks?wage=Open%20shop"));
     await page.getByRole("heading",{name:"Historical pricing",exact:true}).waitFor();
     assert.equal(await page.getByRole("button",{name:"Apply selected reference prices"}).count(),0);
+    await page.goto(route("/bd/historical-pricing/review-queue"));
+    const stage=form("Stage for review");
+    await stage.locator('[name="source_company"]').selectOption("AMH");
+    await fill(stage,{source_url:source});
+    const csv=[
+      "state,line_code,scope,firm,source_project,bid_date,scale_basis,scale_quantity,amount,wage_basis,source_url,source_ref,in_stats,notes",
+      "DE,C-1,TEST verified scope,TEST fictional vendor,TEST source,2026-01-01,site,1,100.25,Open shop,https://example.invalid/rate,TEST QUEUE VALID,yes,TEST only",
+      "DE,C-1,TEST unverified scope,TEST fictional vendor,TEST source,2026-01-01,site,1,100.25,Unknown,https://example.invalid/rate,TEST QUEUE INVALID,yes,TEST only",
+    ].join("\n");
+    await stage.locator('[name="file"]').setInputFiles({name:"synthetic-rate-review.csv",mimeType:"text/csv",buffer:Buffer.from(csv)});
+    await stage.getByRole("button",{name:"Stage for review"}).click();
+    await ensure("summary","Row 2 · Review pending");
+    await ensure("summary","Row 3 · Quarantined");
+    await page.locator("summary").filter({hasText:/Row 2 · Review pending/}).click();
+    const publish=form("Publish reviewed observation");
+    await fill(publish,{review_source:source,applicability:"TEST verified ownership and scope",expiry:"2027-12-31"});
+    await publish.locator('[name="confirm"]').check();
+    await publish.getByRole("button",{name:"Publish reviewed observation"}).click();
+    await ensure("summary","Row 2 · Published");
+    const {data:reviewed,error}=await db.from("bd_reference_rates").select("id,amount").eq("source_ref","TEST QUEUE VALID").single();
+    assert.ifError(error);assert.equal(Number(reviewed.amount),100.25);
+
   });
   await check("Rapid scenario 3: reviewed crew, 20 crew-days, explicit direct carry and two crews",async()=>{
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/crew-estimating"));

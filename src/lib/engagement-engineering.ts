@@ -24,7 +24,7 @@ export type EngineeringAssignment = {
   license_expires_on:string|null;license_verified_on:string|null;license_source:string|null;created_at:string;created_by:string;
 };
 export type DeliverableRevision = {
-  id:string;engagement_id:string;document_code:string;title:string;revision:string;discipline:EngineeringDiscipline;
+  id:string;engagement_id:string;scope_id:string|null;document_code:string;title:string;revision:string;discipline:EngineeringDiscipline;
   stage:keyof typeof DELIVERY_STAGES;author_id:string;source_url:string;due_on:string|null;
   status:"draft"|"working"|"review"|"issued"|"superseded";issued_on:string|null;issue_evidence:string|null;created_at:string;created_by:string;
 };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
+import {classifyRateReview,RATE_HEADERS} from "../../src/lib/bd-rate-import";
 import {capacityPeriod,type RetainerEntitlement,type RetainerUsage} from "../../src/lib/retainer-capacity";
 import {preawardCashflow,type PreawardFinance} from "../../src/lib/preaward-financial";
 import {SCORECARD_FACTORS} from "../../src/lib/feasibility-review";
@@ -13,7 +14,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[012])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -657,6 +658,44 @@ async function main(){
   assert.equal((await q("select * from service_package_versions")).length,2);
   await q("reset role");
   console.log("Package version ownership, immutable scope history and role access checked.");
+  const [{id:sourcingModule}]=await q<{id:string}>(`insert into service_catalog_versions
+    (operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,planning_hours,evidence_url)
+    values('AMH','sourcing','TEST estimating module','1','TEST scope','TEST included','TEST excluded','TEST estimate',12,'https://example.invalid/catalog') returning id`);
+  const packagePlan=(cycle=false)=>[
+    {module_id:amhModule,label:"TEST verify scope",planning_hours:1,due_offset_days:2,dependency_ids:cycle?[sourcingModule]:[]},
+    {module_id:sourcingModule,label:"TEST budget estimate",planning_hours:12,due_offset_days:5,dependency_ids:[amhModule]},
+  ];
+  const dependentPackage=(revision:string,cycle:boolean)=>q<{id:string}>(`insert into service_package_versions
+    (operating_company,name,revision,audience,module_ids,optional_module_ids,scope_note,module_plan)
+    values('AMH','TEST modular upgrade',$1,'either',$2::uuid[],$3::uuid[],'TEST planning assumptions',$4::jsonb) returning id`,
+    [revision,[amhModule],[sourcingModule],JSON.stringify(packagePlan(cycle))]);
+  await assert.rejects(()=>dependentPackage("Invalid",true),/cycle/);
+  const [{id:dependentPackageId}]=await dependentPackage("1",false);
+  const [{id:expandedScope}]=await q<{id:string}>(`insert into service_package_scopes
+    (engagement_id,package_version_id,revision,purpose,review_source,selected_addons,delivery_start)
+    values($1,$2,'TEST expanded','upgrade','https://example.invalid/upgrade',$3::uuid[],'2026-01-01') returning id`,
+    [rapidEngagement,dependentPackageId,[sourcingModule]]);
+  assert.equal((await q("select * from service_scope_work where scope_id=$1",[expandedScope])).length,2);
+  const verifyModule=(module:string)=>q(`update service_scope_work set status='verified',responsible_party='TEST lead',evidence_url='https://example.invalid/module'
+    where scope_id=$1 and module_id=$2`,[expandedScope,module]);
+  await assert.rejects(()=>verifyModule(sourcingModule),/prerequisite/);
+  await verifyModule(amhModule);await verifyModule(sourcingModule);
+  await assert.rejects(()=>verifyModule(sourcingModule),/Retain the verified/);
+  const createScopedFee=(scope:string,catalogModule:string,revision:string,purpose="base")=>q<{id:string}>(`insert into service_fee_revisions
+    (engagement_id,scope_id,catalog_version_id,revision,purpose,mode,base_fee_cents,hours,labor_rate_cents,partner_cents,other_cost_cents,basis,evidence_url)
+    values($1,$2,$3,$4,$5,'fixed',10000,1,100,0,0,'TEST scoped fee','https://example.invalid/scoped-fee') returning id`,
+    [rapidEngagement,scope,catalogModule,revision,purpose]);
+  await assert.rejects(()=>createScopedFee(packageScope,sourcingModule,"Outside scope"),/containing this catalog module/);
+  const [{id:initialScopeFee}]=await createScopedFee(packageScope,amhModule,"TEST first scope fee");
+  const [{id:expandedScopeFee}]=await createScopedFee(expandedScope,sourcingModule,"TEST expanded scope fee");
+  await approveFee(initialScopeFee);await activateFee(initialScopeFee);await approveFee(expandedScopeFee);await activateFee(expandedScopeFee);
+  assert.equal((await q("select id from service_fee_revisions where engagement_id=$1 and status='active' and scope_id is not null",[rapidEngagement])).length,2);
+  const [{id:scopeAmendment}]=await createScopedFee(expandedScope,sourcingModule,"TEST scoped amendment","amendment");
+  await approveFee(scopeAmendment);await activateFee(scopeAmendment);
+  assert.equal((await q("select id from service_fee_revisions where id=$1 and status='active'",[initialScopeFee])).length,1);
+  assert.equal((await q("select id from service_fee_revisions where id=$1 and status='superseded'",[expandedScopeFee])).length,1);
+  console.log("Package dependency graph, frozen work and concurrent scoped base fees with independent amendment checked.");
+
   const [{id:intake}]=await q<{id:string}>(`insert into engineering_site_records
     (engagement_id,kind,title,revision,notes,source_url,status,reviewed_on)
     values($1,'intake','TEST rapid reviewed intake','2','Synthetic site verification','https://example.invalid/site','verified','2020-01-01') returning id`,[rapidEngagement]);
@@ -732,6 +771,30 @@ async function main(){
   const [{id:amhCandidate}]=await assemblyFor(amhAssembly);
   assert.equal(Number((await q<{candidate_quantity:string}>("select candidate_quantity from bd_quantity_candidates where id=$1",[amhCandidate]))[0].candidate_quantity),66);
   console.log("AHC quantity revisions cannot be selected on an AMH opportunity; separate AMH revision validated.");
+  const rawRate=["DE","C-1","TEST reviewed civil","TEST vendor","TEST site","2020-01-01","site","1","100.25","Open shop","https://example.invalid/queue","TEST queued rate","yes","TEST"];
+  const badRate=rawRate.map((value,index)=>RATE_HEADERS[index]==="wage_basis"?"Unknown":RATE_HEADERS[index]==="source_ref"?"TEST missing wage":value);
+  const classified=classifyRateReview([[...RATE_HEADERS],rawRate,badRate,rawRate],["C-1"],"2026-12-18");
+  assert.equal(classified.filter(row=>row.normalized).length,1);
+  assert.equal(classified.filter(row=>!row.normalized).length,2);
+  const stageQueue=()=>q<{id:string}>(`select stage_rate_review('AMH','test.csv',$1,'https://example.invalid/queue',$2::jsonb,$3::jsonb) as id`,
+    ["d".repeat(64),JSON.stringify({valid:1,quarantined:2}),JSON.stringify(classified)]);
+  const [{id:queue}]=await stageQueue();assert.equal((await stageQueue())[0].id,queue);
+  const queued=await q<{id:string;row_number:number;normalized:unknown}>("select id,row_number,normalized from bd_rate_review_rows where batch_id=$1 order by row_number",[queue]);
+  assert.equal(queued.length,3);
+  assert.equal((await q("select id from bd_reference_rates where source_ref='TEST queued rate'")).length,0);
+  const approveQueue=(row:string)=>q<{id:string}>("select approve_rate_review($1,'https://example.invalid/review','TEST applicability',current_date+30) as id",[row]);
+  await assert.rejects(()=>approveQueue(queued[1].id),/Quarantined/);
+  await assert.rejects(()=>approveQueue(queued[2].id),/Quarantined/);
+  const [{id:approvedQueueRate}]=await approveQueue(queued[0].id);
+  assert.equal((await approveQueue(queued[0].id))[0].id,approvedQueueRate);
+  assert.equal(Number((await q<{amount:string}>("select amount from bd_reference_rates where id=$1",[approvedQueueRate]))[0].amount),100.25);
+  assert.equal((await q("select id from bd_rate_company_approvals where rate_id=$1 and eligible_company='AMH'",[approvedQueueRate])).length,1);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from bd_rate_review_rows")).length,0);
+  await assert.rejects(()=>stageQueue(),/Not authorized/);
+  await q("reset role");await role("phil");
+  console.log("Mixed rate queue retains invalid and duplicate rows, publishes reviewed eligible row once, scopes company permission and denies unauthorized access.");
+
 
   const crewSheet=id(223),crewLine=id(224);
   await q("insert into bid_sheets(id,company_id,opportunity_id) values($1,$2,$3)",[crewSheet,company,id(222)]);
@@ -862,8 +925,9 @@ async function main(){
     values($1,$2,'TEST free','free_screen','fixed',0,1,100,0,0,'TEST free study','https://example.invalid/free') returning id,fee_cents`,
     [rapidEngagement,freeCatalog]);
   assert.equal(Number(freeCents),0);
-  await assert.rejects(()=>approveFee(freeRevision),/check constraint/);
+  await assert.rejects(()=>approveFee(freeRevision),/free feasibility draft|check constraint/);
   await q("update bd_opportunities set portfolio_id=$1 where id=$2",[portfolio,id(222)]);
+  const beforeCapacity=portfolioFinancialTotals((await snapshotOf("AMH"))!);
   const [{id:entitlement}]=await q<{id:string}>(`insert into service_retainer_entitlements
     (fee_revision_id,unit,monthly_limit,starts_month,agreement_url)
     values($1,'hours',100,'2020-01-01','https://example.invalid/capacity') returning id`,[retainerFee]);
@@ -890,7 +954,7 @@ async function main(){
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-01-01").remaining,-10);
   assert.equal(capacityPeriod(capacity,normalizedUsage,"2020-02-01").remaining,0);
   const afterCapacity=portfolioFinancialTotals((await snapshotOf("AMH"))!);
-  assert.equal(String(afterCapacity.fee_cents.cents),String(recomputed.fee_cents.cents),"capacity does not duplicate retainer fees");
+  assert.equal(String(afterCapacity.fee_cents.cents),String(beforeCapacity.fee_cents.cents),"capacity does not duplicate retainer fees");
   await q("set role authenticated");await role("bd");
   assert.equal((await q("select * from service_retainer_usage")).length,0);
   await assert.rejects(()=>allocation(rapidEngagement,"2020-03-01",1,"Restricted"),/Not authorized|row-level security/);

@@ -64,14 +64,15 @@ function RevisionCard({ item, reviews, team }: {item:DeliverableRevision;reviews
 
 export default async function EngineeringPage({params}:{params:{id:string}}) {
   const db=bdClient(createClient());
-  const [engagement,site,assignments,deliverables]=await Promise.all([
+  const [engagement,site,assignments,deliverables,scopes]=await Promise.all([
     db.from("service_engagements").select("service_codes,operating_company").eq("id",params.id).maybeSingle(),
     db.from("engineering_site_records").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
     db.from("engineering_assignments").select("*").eq("engagement_id",params.id).order("discipline"),
     db.from("engineering_deliverable_revisions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
+    db.from("service_package_scopes").select("id,revision").eq("engagement_id",params.id),
   ]);
   if(!engagement.data||!engagement.data.service_codes.some(code=>["engineering","feasibility","production"].includes(code)))notFound();
-  if(site.error||assignments.error||deliverables.error)return <Card><Empty>Engineering workspace records are unavailable.</Empty></Card>;
+  if(site.error||assignments.error||deliverables.error||scopes.error)return <Card><Empty>Engineering workspace records are unavailable.</Empty></Card>;
   const reviews=deliverables.data.length?await db.from("engineering_review_evidence").select("*")
     .in("revision_id",deliverables.data.map(item=>item.id)):null;
   const hasDelivery=engagement.data.service_codes.some(code=>["engineering","production"].includes(code));
@@ -135,6 +136,7 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
           <RevisionCard key={item.id} item={item} reviews={(reviews?.data??[]).filter(row=>row.revision_id===item.id)} team={assignments.data}/>)}</div>}
         <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Register a deliverable revision</summary>
           <ActionForm action={addEngineeringRecord.bind(null,params.id,"deliverable")} submitLabel="Register drawing or document revision">
+            {!!scopes.data.length&&<label className="text-sm">Reviewed package scope<select className={control} name="scope_id"><option value="">Engagement-wide scope</option>{scopes.data.map(scope=><option key={scope.id} value={scope.id}>{scope.revision}</option>)}</select></label>}
             <div className={grid}>
               <Field name="document_code" label="Document code" required/><Field name="title" label="Deliverable title" required/>
               <Field name="revision" label="Revision" required/><Select name="discipline" label="Discipline" options={disciplines}/>

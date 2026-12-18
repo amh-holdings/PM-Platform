@@ -52,7 +52,7 @@ export async function addEngineeringRecord(id:string,action:"site"|"assignment"|
     const stage=value(form,"stage"),due=opt(form,"due_on");
     if(!DISCIPLINES.includes(discipline)||!has(DELIVERY_STAGES,stage)||(due&&!isIsoDate(due)))return {error:"Choose a valid delivery stage and discipline."};
     const {error}=await db.from("engineering_deliverable_revisions").insert({
-      engagement_id:id,discipline,stage:stage as DeliverableRevision["stage"],
+      engagement_id:id,scope_id:opt(form,"scope_id"),discipline,stage:stage as DeliverableRevision["stage"],
       document_code:value(form,"document_code"),title:value(form,"title"),revision:value(form,"revision"),
       author_id:value(form,"author_id"),source_url:source,due_on:due,
     });

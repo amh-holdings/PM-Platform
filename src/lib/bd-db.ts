@@ -226,6 +226,8 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      stage_rate_review:{Args:{p_company:string;p_filename:string;p_sha:string;p_source:string;p_report:import("@/lib/database.types").Json;p_rows:import("@/lib/database.types").Json};Returns:string};
+      approve_rate_review:{Args:{p_row:string;p_source:string;p_applicability:string;p_expiry:string};Returns:string};
       apply_utility_forecast: { Args:{p_event:string};Returns:string };
       select_reviewed_crew_carry: { Args:{p_estimate:string};Returns:string };
       publish_crew_estimate: { Args: {p_estimate:string}; Returns:string };
@@ -320,6 +322,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       feasibility_review_versions: Table<import("@/lib/feasibility-review").FeasibilityReview,
         "engagement_id"|"revision"|"address"|"parcel_ids"|"technology"|"size_basis"|"decision"|"rationale"|
         "layout_note"|"planning_note"|"utility_capacity"|"source_ids"|"review_url">;
+      service_scope_work: Table<import("@/lib/service-packages").ScopeWork,"scope_id"|"module_id"|"label"|"dependency_ids">;
       service_package_versions: Table<import("@/lib/service-packages").ServicePackage,
         "operating_company"|"name"|"revision"|"audience"|"module_ids"|"scope_note">;
       service_package_scopes: Table<import("@/lib/service-packages").PackageScope,
@@ -349,6 +352,14 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       bd_owners: Table<BdOwner, "name">;
       bd_portfolios: Table<BdPortfolio, "name" | "company_id">;
       bd_master_history_imports: Table<BdMasterHistoryImport,"filename"|"sha256"|"source_sheets"|"report">;
+      bd_rate_review_batches: Table<{
+        id:string;operating_company:"AHC"|"AMH";filename:string;sha256:string;source_url:string;report:import("@/lib/database.types").Json;
+        created_by:string;created_at:string;
+      },"operating_company"|"filename"|"sha256"|"source_url"|"report"|"created_by">;
+      bd_rate_review_rows: Table<{
+        id:string;batch_id:string;row_number:number;raw_values:string[];normalized:import("@/lib/bd-rate-import").RateImportRow|null;issues:string[];
+      },"batch_id"|"row_number"|"raw_values"|"issues">;
+      bd_rate_review_approvals: Table<{row_id:string;rate_id:string;review_source:string;reviewed_by:string;reviewed_at:string},"row_id"|"rate_id"|"review_source"|"reviewed_by">;
       bd_rate_company_approvals: Table<{
         id:string;rate_id:string;source_company:"AHC"|"AMH";eligible_company:"AHC"|"AMH";permission_url:string;
         applicability:string;reviewed_on:string;expires_on:string;created_by:string;created_at:string;

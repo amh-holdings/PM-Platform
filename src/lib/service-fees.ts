@@ -16,7 +16,7 @@ export type CatalogVersion = {
   planning_hours: number | null; evidence_url: string; created_at: string; created_by: string;
 };
 export type FeeRevision = {
-  id: string; engagement_id: string; catalog_version_id: string; portfolio_id: string | null; revision: string;
+  id: string; engagement_id: string; scope_id:string|null; catalog_version_id: string; portfolio_id: string | null; revision: string;
   purpose: keyof typeof FEE_PURPOSES; mode: keyof typeof FEE_MODES; term_months: number;
   base_fee_cents: number; jurisdiction_cents: number; complexity_cents: number; hours: number | null;
   labor_rate_cents: number | null; partner_cents: number | null; other_cost_cents: number | null;
@@ -24,11 +24,11 @@ export type FeeRevision = {
   basis: string; evidence_url: string; created_at: string; created_by: string;
 };
 export type ServiceCost = {
-  id: string; engagement_id: string; kind: keyof typeof COST_KINDS; posted_on: string; cents: number;
+  id: string; engagement_id: string; scope_id:string|null; kind: keyof typeof COST_KINDS; posted_on: string; cents: number;
   description: string; source_url: string; source_ref: string; created_by: string; created_at: string;
 };
 export type CommentRound = {
-  id: string; engagement_id: string; round_number: number; fee_revision_id: string | null;
+  id: string; engagement_id: string; scope_id:string|null; round_number: number; fee_revision_id: string | null;
   source_url: string; created_by: string; created_at: string;
 };
 export type ServiceFeeEvent = {

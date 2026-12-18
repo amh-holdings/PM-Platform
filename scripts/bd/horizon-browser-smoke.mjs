@@ -257,8 +257,8 @@ try {
           assert.equal(await signed.getByRole("heading",{name:"Owner's representation",exact:true}).count(),0);
           const exportResponse=await restricted.request.get(new URL(internal.clientReportHref,app).href);
           assert.equal(exportResponse.status(),404);
-          if(rapidResults?.reviewPdfHref)assert.equal((await restricted.request.get(new URL(rapidResults.reviewPdfHref,app))).status(),403);
-          if(rapidResults?.handoffHref)assert.equal((await restricted.request.get(new URL(rapidResults.handoffHref,app))).status(),403);
+          if(rapidResults?.reviewPdfHref)assert.equal((await restricted.request.get(new URL(rapidResults.reviewPdfHref,app).href)).status(),403);
+          if(rapidResults?.handoffHref)assert.equal((await restricted.request.get(new URL(rapidResults.handoffHref,app).href)).status(),403);
           if(rapidResults?.layoutStoragePath){
             const viewerBackend=createClient(backend.href,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
             const viewerLogin=await viewerBackend.auth.signInWithPassword({email:viewerEmail,password:viewerPassword});

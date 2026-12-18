@@ -11,7 +11,7 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
  const logoWhite=assets.logoWhite?await document.embedPng(assets.logoWhite):null;
  const logoBlack=assets.logoBlack?await document.embedPng(assets.logoBlack):null;
  const layout=assets.layout?(assets.layout[0]===0x89?await document.embedPng(assets.layout):await document.embedJpg(assets.layout)):null;
- const bodySize=10,lineHeight=13;
+ const bodySize=10;
  function lines(input:string,maxWidth=bodyWidth,size=bodySize):string[]{
   const output:string[]=[];
   for(const paragraph of input.split(/\r?\n/)){

@@ -24,7 +24,8 @@ export default async function PackagesPage() {
           <p className="text-sm text-muted-foreground">{pkg.operating_company} · {pkg.audience}</p>
           <p className="whitespace-pre-wrap text-sm">{pkg.scope_note}</p>
           <ul className="list-inside list-disc text-sm">{catalog.data.filter(m=>pkg.module_ids.includes(m.id)||pkg.optional_module_ids.includes(m.id)).map(m=>
-            <li key={m.id}>{m.name} ({m.revision}){pkg.optional_module_ids.includes(m.id) && " · Optional"}</li>)}</ul>
+            <li key={m.id}>{m.name} ({m.revision}){pkg.optional_module_ids.includes(m.id) && " · Optional"}
+            {pkg.module_plan?.find(p=>p.module_id===m.id)?.planning_hours!=null&&" · "+pkg.module_plan.find(p=>p.module_id===m.id)!.planning_hours+" planning hours"}</li>)}</ul>
         </article>)}
     </Card>
     {!catalog.error && !packages.error && <Card title="Create draft package version">
@@ -38,10 +39,22 @@ export default async function PackagesPage() {
           <Field label="Revision" htmlFor="revision" required><input id="revision" name="revision" required maxLength={50} className={control}/></Field>
         </div>
         <Field label="Draft scope and dependencies" htmlFor="scope_note" required><textarea id="scope_note" name="scope_note" required maxLength={5000} className={control}/></Field>
-        <div className="divide-y">{catalog.data.map(m=><div key={m.id} className="grid gap-1 py-2 text-sm sm:grid-cols-[1fr_auto_auto]">
-          <span>{m.operating_company} · {m.name} ({m.revision})</span>
-          <label><input type="checkbox" name="module" value={m.id}/> Required</label>
-          <label><input type="checkbox" name="addon" value={m.id}/> Optional</label>
+        <div className="divide-y">{catalog.data.map(m=><div key={m.id} className="space-y-2 py-2 text-sm">
+          <div className="grid gap-1 sm:grid-cols-[1fr_auto_auto]">
+            <span>{m.operating_company} · {m.name} ({m.revision})</span>
+            <label><input type="checkbox" name="module" value={m.id}/> Required</label>
+            <label><input type="checkbox" name="addon" value={m.id}/> Optional</label>
+          </div>
+          <details className="rounded border p-2"><summary className="cursor-pointer">Configure milestone and dependencies</summary>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              <label>Milestone label<input name={"label_"+m.id} className={control} maxLength={180} placeholder={m.name}/></label>
+              <label>Planning hours<input name={"hours_"+m.id} type="number" min="0" step=".01" className={control} placeholder={m.planning_hours?.toString()??"Unknown"}/></label>
+              <label>Due days from scope start<input name={"due_"+m.id} type="number" min="0" max="3650" className={control}/></label>
+            </div>
+            <label className="block mt-2">Prerequisite module revisions<select className={control} name={"depends_"+m.id} multiple>
+            {catalog.data.filter(other=>other.operating_company===m.operating_company&&other.id!==m.id).map(other=><option key={other.id} value={other.id}>{other.name} ({other.revision})</option>)}
+            </select></label>
+          </details>
         </div>)}</div>
       </ActionForm>}
     </Card>}

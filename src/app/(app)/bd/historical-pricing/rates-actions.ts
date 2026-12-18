@@ -9,7 +9,7 @@ import { SCALE_BASES, verifiedRateBasis } from "@/lib/bd-benchmarks";
 import { CATALOG } from "@/lib/bid-sheet";
 import * as XLSX from "xlsx";
 import type { BdFormState } from "../form-state";
-import { validateRateImport, type RateImportReport } from "@/lib/bd-rate-import";
+import { classifyRateReview,validateRateImport, type RateImportReport } from "@/lib/bd-rate-import";
 export type RatePreviewState = BdFormState & { report?: RateImportReport; tabs?: string[]; sheet?: string };
 const val=(f:FormData,k:string)=>String(f.get(k)??"").trim();
 export async function addRate(_prev:BdFormState,f:FormData):Promise<BdFormState>{
@@ -28,7 +28,8 @@ export async function setRateEligibility(id:string,eligible:boolean,_prev:BdForm
 
 async function readRateFile(f:FormData){
  const file=f.get("file");if(!(file instanceof File)||!file.size||file.size>4_000_000)throw Error("Choose a CSV or XLSX file of up to 4 MB.");
- const workbook=XLSX.read(new Uint8Array(await file.arrayBuffer()),{type:"array",raw:true,cellDates:true});
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ const workbook=XLSX.read(bytes,{type:"array",raw:true,cellDates:true});
  const tabs=workbook.SheetNames;
  // Never mistake the Master Bid Sheet's By State summary for original bid lines.
  const sheet=tabs.includes("Normalized Rates")?"Normalized Rates":tabs[0];
@@ -36,7 +37,7 @@ async function readRateFile(f:FormData){
  const matrix=XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheet],{header:1,raw:true,defval:"",blankrows:true});
  // Keep underlying numeric precision rather than masking fractional cents via cell formatting.
  for(const row of matrix)for(let i=0;i<row.length;i++)if(row[i] instanceof Date){const date=row[i] as Date;row[i]=Number.isFinite(date.getTime())?date.toISOString().slice(0,10):"";}
- return {...validateRateImport(matrix,CATALOG.map(l=>l.code),todayIso()),tabs,sheet};
+ return {...validateRateImport(matrix,CATALOG.map(l=>l.code),todayIso()),tabs,sheet,matrix,file,bytes};
 }
 export async function previewRateObservations(_prev:RatePreviewState,f:FormData):Promise<RatePreviewState>{
  if(await readDbRole()!=="phil")return {error:"Not authorized."};
@@ -69,4 +70,27 @@ export async function approveRateCompany(rateId:string,_previous:BdFormState,for
  if(error)return {error:error.message};
  revalidatePath("/bd/historical-pricing/rates");
  return {saved:Date.now()};
+}
+
+export async function stageRateReview(_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const company=val(form,"source_company"),source=val(form,"source_url");
+ if(!["AHC","AMH"].includes(company)||!/^https?:\/\/[^\s]+$/i.test(source))return {error:"Choose the source company and evidence URL."};
+ try{
+ const {matrix,file,bytes,report}=await readRateFile(form);
+ const rows=classifyRateReview(matrix,CATALOG.map(l=>l.code),todayIso());
+ const digest=await crypto.subtle.digest("SHA-256",bytes);
+ const sha=Array.from(new Uint8Array(digest)).map(byte=>byte.toString(16).padStart(2,"0")).join("");
+ const {error}=await bdClient(createClient()).rpc("stage_rate_review",{p_company:company,p_filename:file.name,p_sha:sha,p_source:source,
+  p_report:{...report},p_rows:rows.map(row=>({...row,normalized:row.normalized?{...row.normalized}:null}))});
+ if(error)return {error:error.message};
+ revalidatePath("/bd/historical-pricing/review-queue");return {saved:Date.now()};
+ }catch(error){return {error:error instanceof Error?error.message:"Invalid source file."};}
+}
+export async function approveQueuedRate(rowId:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil"||form.get("confirm")!=="on")return {error:"Confirm source evidence and company-use approval."};
+ const {error}=await bdClient(createClient()).rpc("approve_rate_review",{p_row:rowId,p_source:val(form,"review_source"),
+  p_applicability:val(form,"applicability"),p_expiry:val(form,"expiry")});
+ if(error)return {error:error.message};
+ revalidatePath("/bd/historical-pricing/review-queue");revalidatePath("/bd/historical-pricing/rates");return {saved:Date.now()};
 }

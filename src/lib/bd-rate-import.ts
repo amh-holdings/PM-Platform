@@ -60,3 +60,25 @@ export function validateRateImport(matrix:unknown[][],codes:readonly string[],to
  report.totalCents=cents.toString();
  return {inserts:report.issueCount?[]:inserts,report};
 }
+
+// The original import remains atomic. The review queue separately classifies each
+// raw source row and retains invalid/duplicate rows as quarantined evidence.
+export type RateReviewRow={row_number:number;raw_values:string[];normalized:RateImportRow|null;issues:string[]};
+export function classifyRateReview(matrix:unknown[][],codes:readonly string[],today:string):RateReviewRow[]{
+ const headers=matrix[0]??[],seen=new Set<string>();
+ const result:RateReviewRow[]=[];
+ matrix.slice(1).forEach((row,index)=>{
+  const raw_values=row.map(value=>String(value??""));
+  if(!raw_values.some(value=>value.trim()))return;
+  const validation=validateRateImport([headers,row],codes,today);
+  const normalized=validation.inserts[0]??null;
+  const issues=[...validation.report.issues];
+  if(normalized){
+   const identity=JSON.stringify([normalized.source_url,normalized.source_ref,normalized.line_code,normalized.scale_basis]);
+   if(seen.has(identity))issues.push("Duplicate source identity within batch.");
+   seen.add(identity);
+  }
+  result.push({row_number:index+2,raw_values,normalized:issues.length?null:normalized,issues});
+ });
+ return result;
+}
