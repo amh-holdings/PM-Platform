@@ -208,8 +208,9 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.getByText("Calendar forecast: 2026-01-05 to 2026-01-20",{exact:false}).waitFor();
     await page.locator("summary").filter({hasText:"Reviewed field production evidence"}).click();
     const actual=form("Record reviewed field evidence");
-    await fill(actual,{event_on:"2026-01-05",produced_quantity:"400",crew_shifts:"1",human_hours:"70",actual_cost:"4900",source,reference:"TEST shift 1",
+    await fill(actual,{event_on:"2026-01-05",produced_quantity:"400",crew_shifts:"1",human_hours:"70",source,reference:"TEST shift 1",
       conditions:"TEST synthetic conditions",review_source:source});
+    await actual.getByLabel("Actual direct cost ($)").fill("4900");
     await actual.getByRole("button",{name:"Record reviewed field evidence"}).click();
     await page.getByText("70 human hours",{exact:false}).waitFor();
     await page.screenshot({path:"horizon-browser-artifacts/rapid-crew-estimate.png"});

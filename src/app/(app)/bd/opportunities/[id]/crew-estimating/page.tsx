@@ -5,6 +5,7 @@ import {bidSheetClient,loadBidSheet} from "@/lib/bid-sheet-db";
 import {createClient} from "@/lib/supabase/server";
 import {guardCapability} from "@/lib/roles-server";
 import {CREW_CATEGORIES,crewCalendarForecast} from "@/lib/crew-estimating";
+import {MoneyInput} from "@/components/ui/money-input";
 import {formatCurrency} from "@/lib/format";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
@@ -81,7 +82,7 @@ export default async function CrewEstimatingPage({params}:{params:{id:string}}){
           <div className="grid gap-2 sm:grid-cols-3">
             <Input name="event_on" label="Actual date" type="date" required/><Input name="produced_quantity" label="Produced quantity" type="number" min="0" step=".0001" required/>
             <Input name="crew_shifts" label="Actual crew shifts" type="number" min=".0001" step=".0001" required/><Input name="human_hours" label="Actual human hours" type="number" min="0" step=".0001" required/>
-            <Input name="actual_cost" label="Actual direct cost ($)" type="number" min="0" step=".01" required/><Input name="source" label="Field evidence URL" type="url" required/>
+            <label className="block text-sm" htmlFor={`crew-actual-cost-${e.id}`}>Actual direct cost ($)<MoneyInput id={`crew-actual-cost-${e.id}`} name="actual_cost" required className="mt-1"/></label><Input name="source" label="Field evidence URL" type="url" required/>
             <Input name="reference" label="Unique source reference" required/><Input name="review_source" label="Field review URL" type="url" required/>
           </div><label>Actual conditions and scope<textarea name="conditions" className={control} required maxLength={2000}/></label>
         </ActionForm>
