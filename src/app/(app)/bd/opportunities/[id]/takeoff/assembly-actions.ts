@@ -15,7 +15,10 @@ export async function saveAssembly(id:string,_prev:BdFormState,f:FormData):Promi
  const name=val(f,"name"),revision=numeric(f,"revision"),code=val(f,"code"),url=val(f,"source"),notes=val(f,"notes"),waste=numeric(f,"waste");
  const def={kind:val(f,"kind") as AssemblyKind,widthFt:numeric(f,"width"),depthIn:numeric(f,"depth"),lengthFt:numeric(f,"length"),wastePct:waste??NaN};
  if(!name||name.length>150||revision===null||!Number.isInteger(revision)||revision<1||revision>2147483647||!CATALOG.some(c=>c.code===code)||!/^https?:\/\/[^\s]+$/i.test(url)||!notes||!validAssembly(def))return {error:"Check revision, code, dimensions, allowance, source and review notes. Leave unused dimensions blank."};
- const {error}=await takeoffClient(createClient()).from("bd_quantity_assemblies").insert({name,revision,kind:def.kind,estimate_code:code,width_ft:def.widthFt,depth_in:def.depthIn,length_ft:def.lengthFt,waste_pct:def.wastePct,specification_url:url,notes});
+ const db=takeoffClient(createClient());
+ const company=await db.rpc("opportunity_operating_company",{p_opportunity:id});
+ if(company.error||!company.data)return {error:"Operating company unavailable."};
+ const {error}=await db.from("bd_quantity_assemblies").insert({operating_company:company.data,name,revision,kind:def.kind,estimate_code:code,width_ft:def.widthFt,depth_in:def.depthIn,length_ft:def.lengthFt,waste_pct:def.wastePct,specification_url:url,notes});
  if(error)return {error:error.message};refresh(id);return {saved:Date.now()};
 }
 export async function recordCandidate(id:string,assembly:string,item:string,quantity:number,updated:string,_prev:BdFormState,f:FormData):Promise<BdFormState>{

@@ -3,6 +3,7 @@ import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
 import {capacityPeriod,type RetainerEntitlement,type RetainerUsage} from "../../src/lib/retainer-capacity";
 import {preawardCashflow,type PreawardFinance} from "../../src/lib/preaward-financial";
+import {SCORECARD_FACTORS} from "../../src/lib/feasibility-review";
 import type {FeasibilityReview} from "../../src/lib/feasibility-review";
 import {readFileSync,readdirSync} from "node:fs";
 import {permitRegisterSchedule,type ServicePermit,type PermitDependency} from "../../src/lib/service-permits";
@@ -12,7 +13,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[01234567])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -679,6 +680,30 @@ async function main(){
   assert.equal((await q("select * from feasibility_review_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Manual feasibility review: same-site provenance, unknown utility, immutability, access and three-page PDF checked.");
+  const layoutPath=rapidEngagement+"/"+id(770)+".png";
+  await q("set role authenticated");
+  await q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[layoutPath]);
+  const [{id:layoutEvidence}]=await q<{id:string}>(`insert into feasibility_layout_evidence
+    (engagement_id,storage_path,title,source_url,source_date) values($1,$2,'TEST concept layout','https://example.invalid/layout','2020-01-01') returning id`,
+    [rapidEngagement,layoutPath]);
+  const ratings=Object.keys(SCORECARD_FACTORS).map(factor=>({factor,rating:"unknown",reason:"TEST evidence remains open."}));
+  const [ratedAssessment]=await q<FeasibilityReview>(`insert into feasibility_review_versions
+    (engagement_id,revision,address,parcel_ids,technology,size_basis,decision,rationale,layout_note,planning_note,
+      utility_capacity,source_ids,review_url,recipient,public_data_as_of,scorecard,next_steps,layout_evidence_id)
+    values($1,'2','TEST address','TEST parcel','ground_mount','Unknown capacity','hold','TEST decision',
+     'TEST concept assumptions','TEST planning constraints','unknown',$2::uuid[],'https://example.invalid/assessment',
+     'TEST recipient','2020-01-01',$3::jsonb,'TEST follow-up steps',$4) returning *`,[rapidEngagement,[intake],JSON.stringify(ratings),layoutEvidence]);
+  assert.equal(ratedAssessment.scorecard.length,8);
+  assert.equal((await PDFDocument.load(await feasibilityPdf({...ratedAssessment,reviewed_at:iso(ratedAssessment.reviewed_at),public_data_as_of:iso(ratedAssessment.public_data_as_of)}))).getPageCount(),3);
+  await q("delete from storage.objects where name=$1",[layoutPath]);
+  assert.equal((await q("select id from storage.objects where name=$1",[layoutPath])).length,1,"retained layout survives attempted deletion");
+  await role("bd");
+  assert.equal((await q("select * from storage.objects where bucket_id='rapid-feasibility-layouts'")).length,0);
+  assert.equal((await q("select * from feasibility_layout_evidence")).length,0);
+  await assert.rejects(()=>q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[rapidEngagement+"/"+id(771)+".png"]),/row-level security/);
+  await q("reset role");await role("phil");
+  console.log("Approved-format scorecard, private layout storage policies and immutable evidence tested in isolated fixture.");
+
   const [{id:rateId}]=await q<{id:string}>(`insert into bd_reference_rates
     (state,line_code,scope,firm,source_project,bid_date,scale_basis,scale_quantity,amount,wage_basis,source_url,source_ref,in_stats)
     values('DE','C-1','TEST verified scope','TEST Firm','TEST source',current_date,'site',1,100,'Open shop','https://example.invalid/rate','TEST COMPANY USE',true) returning id`);
@@ -697,6 +722,17 @@ async function main(){
   await assert.rejects(()=>scopedRates(id(222)),/Not authorized/);
   await q("reset role"); await role("phil");
   console.log("AMH benchmark company permission, preserved ownership and unauthorized role denial checked.");
+  const amhAssembly=id(772),amhTakeoff=id(773);
+  await q(`insert into bd_quantity_assemblies(id,operating_company,name,revision,kind,estimate_code,width_ft,depth_in,waste_pct,specification_url,notes)
+    values($1,'AMH','Test road',1,'linear_volume','C-7',12,6,10,'https://example.invalid/amh-spec','Synthetic separate company')`,[amhAssembly]);
+  await q("insert into takeoff_items(id,opportunity_id,label,quantity,unit) values($1,$2,'TEST AMH road length',270,'LF')",[amhTakeoff,id(222)]);
+  const [{updated_at:amhUpdated}]=await q<{updated_at:string}>("select updated_at::text as updated_at from takeoff_items where id=$1",[amhTakeoff]);
+  const assemblyFor=(definition:string)=>q<{id:string}>("select record_bd_quantity_candidate($1,$2,$3,270,$4::timestamptz,'TEST reviewed AMH quantity') as id",[id(222),definition,amhTakeoff,amhUpdated]);
+  await assert.rejects(()=>assemblyFor(assembly),/company-owned/);
+  const [{id:amhCandidate}]=await assemblyFor(amhAssembly);
+  assert.equal(Number((await q<{candidate_quantity:string}>("select candidate_quantity from bd_quantity_candidates where id=$1",[amhCandidate]))[0].candidate_quantity),66);
+  console.log("AHC quantity revisions cannot be selected on an AMH opportunity; separate AMH revision validated.");
+
   const crewSheet=id(223),crewLine=id(224);
   await q("insert into bid_sheets(id,company_id,opportunity_id) values($1,$2,$3)",[crewSheet,company,id(222)]);
   await q("insert into bid_sheet_lines(id,sheet_id,section,qty,uom) values($1,$2,'C',8000,'EA')",[crewLine,crewSheet]);

@@ -4,7 +4,7 @@ import {revalidatePath} from "next/cache";
 import {bdClient} from "@/lib/bd-db";
 import {readDbRole} from "@/lib/roles-server";
 import {createClient} from "@/lib/supabase/server";
-import type {FeasibilityReview} from "@/lib/feasibility-review";
+import {SCORECARD_FACTORS,type FeasibilityReview,type ScorecardItem} from "@/lib/feasibility-review";
 import type {BdFormState} from "../../../form-state";
 
 export async function recordFeasibility(id:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
@@ -17,6 +17,10 @@ export async function recordFeasibility(id:string,_previous:BdFormState,form:For
     Boolean(latitude)!==Boolean(longitude) ||
     (latitude&&(!Number.isFinite(Number(latitude))||Math.abs(Number(latitude))>90||
       !Number.isFinite(Number(longitude))||Math.abs(Number(longitude))>180)))return {error:"Check coordinates, technology, decision and utility evidence."};
+  const scorecard=Object.keys(SCORECARD_FACTORS).map(factor=>({
+    factor:factor as ScorecardItem["factor"],rating:value("rating_"+factor) as ScorecardItem["rating"],reason:value("reason_"+factor),
+  }));
+  if(scorecard.some(item=>!["green","yellow","red","unknown"].includes(item.rating)||!item.reason))return {error:"Complete all scorecard ratings and reasons."};
   const {error}=await bdClient(createClient()).from("feasibility_review_versions").insert({
     engagement_id:id,revision:value("revision"),address:value("address"),parcel_ids:value("parcel_ids"),
     latitude:latitude?Number(latitude):null,longitude:longitude?Number(longitude):null,
@@ -24,8 +28,57 @@ export async function recordFeasibility(id:string,_previous:BdFormState,form:For
     size_basis:value("size_basis"),rationale:value("rationale"),layout_note:value("layout_note"),
     planning_note:value("planning_note"),utility_capacity:utility as FeasibilityReview["utility_capacity"],
     source_ids:form.getAll("source").map(String),review_url:value("review_url"),
+    recipient:value("recipient")||null,public_data_as_of:value("data_as_of")||null,scorecard,
+    next_steps:value("next_steps")||null,layout_evidence_id:value("layout")||null,
   });
   if(error)return {error:error.message};
   revalidatePath("/bd/engagements/"+id+"/feasibility");
   return {saved:Date.now()};
+}
+
+export async function retrieveSiteSources(id:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const db=bdClient(createClient());
+ const engagement=await db.from("service_engagements").select("service_codes").eq("id",id).maybeSingle();
+ if(!engagement.data?.service_codes.includes("feasibility"))return {error:"Feasibility scope is unavailable."};
+ const latitudeText=String(form.get("research_latitude")??"").trim(),longitudeText=String(form.get("research_longitude")??"").trim();
+ if(!latitudeText||!longitudeText)return {error:"Enter coordinates for the public-data search."};
+ const latitude=Number(latitudeText),longitude=Number(longitudeText);
+ try{
+  const {retrieveFeasibilitySources}=await import("@/lib/feasibility-sources");
+  const observations=await retrieveFeasibilitySources({latitude,longitude,cookCounty:form.get("cook_county")==="on",
+    parcelIds:String(form.get("research_parcels")??"").split(/[,\s]+/).filter(Boolean).map(pin=>pin.replaceAll("-",""))});
+  const revision=new Date().toISOString()+"-"+crypto.randomUUID().slice(0,4);
+  const {error}=await db.from("engineering_site_records").insert(observations.map(observation=>({
+   engagement_id:id,kind:"constraint" as const,revision,title:observation.title,
+   notes:"Public screening retrieved "+new Date().toISOString()+" at "+latitude+", "+longitude+". "+observation.summary,
+   source_url:observation.source_url,status:"open" as const,
+  })));
+  if(error)return {error:error.message};
+  revalidatePath("/bd/engagements/"+id+"/feasibility");
+  revalidatePath("/bd/engagements/"+id+"/engineering");
+  return {saved:Date.now()};
+ }catch(error){return {error:error instanceof Error?error.message:"Public source retrieval failed."};}
+}
+
+export async function uploadFeasibilityLayout(id:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const client=createClient(),db=bdClient(client);
+ const engagement=await db.from("service_engagements").select("service_codes").eq("id",id).maybeSingle();
+ if(!engagement.data?.service_codes.includes("feasibility"))return {error:"Feasibility scope is unavailable."};
+ const file=form.get("image");
+ if(!file||typeof file==="string"||file.size===0||file.size>4000000||!["image/png","image/jpeg"].includes(file.type))return {error:"Choose a PNG or JPEG no larger than 4 MB."};
+ const signature=new Uint8Array(await file.slice(0,8).arrayBuffer());
+ const png=signature.length===8&&[137,80,78,71,13,10,26,10].every((byte,i)=>signature[i]===byte);
+ const jpeg=signature.length>=3&&signature[0]===255&&signature[1]===216&&signature[2]===255;
+ if((file.type==="image/png"&&!png)||(file.type==="image/jpeg"&&!jpeg))return {error:"The uploaded file does not match its image format."};
+ const path=id+"/"+crypto.randomUUID()+(file.type==="image/png"?".png":".jpg");
+ const storage=client.storage.from("rapid-feasibility-layouts");
+ const {error:uploadError}=await storage.upload(path,file,{contentType:file.type,upsert:false});
+ if(uploadError)return {error:uploadError.message};
+ const {error}=await db.from("feasibility_layout_evidence").insert({engagement_id:id,storage_path:path,
+  title:String(form.get("layout_title")??"").trim(),source_url:String(form.get("layout_source")??"").trim(),source_date:String(form.get("layout_date")??"")});
+ if(error){await storage.remove([path]);return {error:error.message};}
+ revalidatePath("/bd/engagements/"+id+"/feasibility");
+ return {saved:Date.now()};
 }

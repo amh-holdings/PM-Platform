@@ -38,6 +38,7 @@ jobs:
       - run: npm run test:bid-sheet
       - run: npx tsx scripts/bd/run-preconstruction-tests.ts
       - run: npx tsx scripts/bd/run-preconstruction-db-tests.ts
+      - run: npx tsx scripts/bd/run-feasibility-source-tests.ts
   isolated-browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 35

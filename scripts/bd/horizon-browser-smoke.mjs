@@ -227,9 +227,10 @@ try {
   if (existsSync("db/migrations/0124_internal_engagement_workspaces.sql")) {
     const { exerciseEngagementBrowser } = await import("./engagement-browser.mjs");
     const internal = await exerciseEngagementBrowser({ page, db, app, client, check, activeReviewerId: auth.user.id });
+    let rapidResults;
     if (existsSync("db/migrations/0137_reviewed_crew_carry.sql")) {
       const {exerciseRapidPreconBrowser}=await import("./rapid-precon-browser.mjs");
-      await exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId:auth.user.id});
+      rapidResults=await exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId:auth.user.id});
     }
     if(internal.oversightHref && internal.clientReportHref) {
       await check("BD-role direct URLs cannot reach owner oversight or client report export", async () => {
@@ -256,6 +257,15 @@ try {
           assert.equal(await signed.getByRole("heading",{name:"Owner's representation",exact:true}).count(),0);
           const exportResponse=await restricted.request.get(new URL(internal.clientReportHref,app).href);
           assert.equal(exportResponse.status(),404);
+          if(rapidResults?.reviewPdfHref)assert.equal((await restricted.request.get(new URL(rapidResults.reviewPdfHref,app))).status(),403);
+          if(rapidResults?.handoffHref)assert.equal((await restricted.request.get(new URL(rapidResults.handoffHref,app))).status(),403);
+          if(rapidResults?.layoutStoragePath){
+            const viewerBackend=createClient(backend.href,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+            const viewerLogin=await viewerBackend.auth.signInWithPassword({email:viewerEmail,password:viewerPassword});
+            assert.ifError(viewerLogin.error);
+            const object=await viewerBackend.storage.from("rapid-feasibility-layouts").download(rapidResults.layoutStoragePath);
+            assert(object.error,"BD viewer must not access private feasibility layout");
+          }
         } finally {await restricted.close();}
       });
     }

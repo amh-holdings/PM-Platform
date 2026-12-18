@@ -11,8 +11,10 @@ import { saveAssembly, recordCandidate } from "./assembly-actions";
 export async function AssemblyLibrary({opportunityId}:{opportunityId:string}){
  if(await readDbRole()!=="phil")return null;
  const db=takeoffClient(createClient());
+ const company=await db.rpc("opportunity_operating_company",{p_opportunity:opportunityId});
+ if(company.error||!company.data)return <Card title="Reusable quantity assemblies"><Empty>Operating company unavailable.</Empty></Card>;
  const [defs,items,history]=await Promise.all([
-  db.from("bd_quantity_assemblies").select("*").order("name").order("revision",{ascending:false}).limit(500),
+  db.from("bd_quantity_assemblies").select("*").eq("operating_company",company.data).order("name").order("revision",{ascending:false}).limit(500),
   db.from("takeoff_items").select("id,label,quantity,unit,updated_at,is_pay_item").eq("opportunity_id",opportunityId).eq("is_pay_item",true).order("label"),
   db.from("bd_quantity_candidates").select("*").eq("opportunity_id",opportunityId).order("reviewed_at",{ascending:false}).limit(200),
  ]);
@@ -20,7 +22,7 @@ export async function AssemblyLibrary({opportunityId}:{opportunityId:string}){
  const rows=defs.data??[],source=items.data??[],candidates=history.data??[];
  return <div className="space-y-4">
  <Card title="Reusable quantity assemblies">
- <p className="text-sm text-muted-foreground">Save source-linked formula revisions and review dependent quantities from the current takeoff. Candidate records are separate from carried quantities; a new specification requires a new revision.</p>
+ <p className="text-sm text-muted-foreground">{company.data} / Save source-linked formula revisions and review dependent quantities from the current takeoff. Candidate records are separate from carried quantities; a new specification requires a new revision.</p>
  <details className="mt-4 rounded-lg border p-4"><summary className="cursor-pointer font-medium">Save a reviewed assembly revision</summary>
  <ActionForm action={saveAssembly.bind(null,opportunityId)} submitLabel="Save immutable revision" className="mt-4 space-y-3">
  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

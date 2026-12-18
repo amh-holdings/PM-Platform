@@ -19,7 +19,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
   const ensure=async (selector,text)=>page.locator(selector).filter({hasText:text}).first().waitFor();
   const title="TEST Rapid feasibility to precon";
   const opportunity=await seed("bd_opportunities",{name:title,company_id:client.id,stage:"lead",state:"DE",next_follow_up_date:"2027-01-15"});
-  let engagement,crew,estimate,portfolio,application,finance;
+  let engagement,crew,estimate,portfolio,application,finance,reviewPdfHref,layoutStoragePath,handoffHref;
   await check("Rapid scenario 1: create free feasibility workspace, review evidence, export and upgrade same site",async()=>{
     await page.goto(route("/bd/engagements?parent=opportunity/"+opportunity.id));
     await page.getByLabel("Engagement type").selectOption("rapid_precon");
@@ -45,13 +45,26 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await ensure("h3","TEST configurable package · Scope TEST initial");
     const intake=await seed("engineering_site_records",{engagement_id:engagement.id,kind:"intake",title:"TEST reviewed ground mount intake",notes:"Synthetic source and parcel",source_url:source,status:"verified",reviewed_on:"2020-01-01",created_by:activeReviewerId});
     await page.goto(route("/bd/engagements/"+engagement.id+"/feasibility"));
+    const layoutForm=form("Upload layout evidence");
+    await layoutForm.locator('[name="image"]').setInputFiles({
+      name:"synthetic.png",mimeType:"image/png",
+      buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ1sAAAAASUVORK5CYII=","base64"),
+    });
+    await fill(layoutForm,{layout_title:"TEST synthetic layout fixture",layout_source:source,layout_date:"2020-01-01"});
+    await layoutForm.getByRole("button",{name:"Upload layout evidence"}).click();
+    await page.getByRole("link",{name:"TEST synthetic layout fixture",exact:true}).waitFor();
+    const layout=await find("feasibility_layout_evidence","engagement_id",engagement.id);
+    layoutStoragePath=layout.storage_path;
     const review=form("Record reviewed revision");
+    await review.locator('[name="layout"]').selectOption(layout.id);
     await fill(review,{revision:"1",address:"TEST Synthetic address",latitude:"40",longitude:"-75",parcel_ids:"TEST parcel",size_basis:"Unknown pending utility",
-      rationale:"Hold for utility capacity confirmation.",layout_note:"Conceptual layout only.",planning_note:"Costs and schedule unknown.",review_url:source});
+      rationale:"Hold for utility capacity confirmation.",layout_note:"Conceptual layout only.",planning_note:"Costs and schedule unknown.",review_url:source,next_steps:"TEST Verify outstanding sources"});
+    for(const factor of ["size_fit","incentive","environmental","interconnection","site_control","zoning","community","floodplain"])await review.locator(`[name="reason_${factor}"]`).fill("Unknown pending manual review.");
     await review.locator(`[name="source"][value="${intake.id}"]`).check();
     await review.getByRole("button",{name:"Record reviewed revision"}).click();
     await ensure("h2","TEST Synthetic address · 1");
     const download=page.waitForEvent("download");
+    reviewPdfHref=await page.getByRole("link",{name:"Download internal review PDF"}).getAttribute("href");
     await page.getByRole("link",{name:"Download internal review PDF"}).click();
     const file=await download;
     const path="horizon-browser-artifacts/rapid-feasibility.pdf";
@@ -66,7 +79,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.getByRole("link",{name:"Open interconnection workspace"}).waitFor();
     const {data:retained,error}=await db.from("engineering_site_records").select("id").eq("engagement_id",engagement.id);
     assert.ifError(error);assert(retained.some(row=>row.id===intake.id));
-    await page.screenshot({path:"horizon-browser-artifacts/rapid-command-center.png"});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-command-center.png",fullPage:true});
   });
 
   if(!engagement)return;
@@ -163,7 +177,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       risk_review:source,client_summary:"TEST Open utility and review items"});
     await handoff.getByRole("button",{name:"Freeze handoff review"}).click();
     await ensure("h2","1 · TEST Receiving EPC · Blocked");
-    const response=await page.request.get(route(await page.getByRole("link",{name:"Download owner-facing manifest"}).getAttribute("href")));
+    handoffHref=await page.getByRole("link",{name:"Download owner-facing manifest"}).getAttribute("href");
+    const response=await page.request.get(route(handoffHref));
     assert.equal(response.status(),200);
     const body=await response.text();
     assert.match(body,/"readiness":"blocked"|"readiness": "blocked"/);
@@ -222,4 +237,5 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected page overflow");
     await page.screenshot({path:"horizon-browser-artifacts/rapid-"+label+".png",fullPage:true});
   });
+  return {reviewPdfHref,layoutStoragePath,handoffHref};
 }

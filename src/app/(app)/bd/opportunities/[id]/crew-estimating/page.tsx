@@ -65,9 +65,9 @@ export default async function CrewEstimatingPage({params}:{params:{id:string}}){
       <label className="flex gap-2 text-sm"><input name="confirm" type="checkbox" required/> Publish direct cost only. General conditions stay separate for schedule review.</label>
       </ActionForm>}
       {published&&<>{carried&&<p className="text-sm font-semibold text-primary">Current reviewed line carry</p>}<Link href={"/bd/opportunities/"+params.id+"/bid-sheet"} className="text-sm underline">Published to estimate leveling</Link>
-      <ActionForm action={selectCrewCarry.bind(null,params.id,e.id)} submitLabel="Carry reviewed direct cost">
+      {!carried&&<ActionForm action={selectCrewCarry.bind(null,params.id,e.id)} submitLabel="Carry reviewed direct cost">
       <label className="flex gap-2 text-sm"><input type="checkbox" name="confirm" required/> Replace the retained line carry with this reviewed candidate.</label>
-      </ActionForm></>}
+      </ActionForm>}</>}
       <p className="text-xs text-muted-foreground">Planning duration excludes calendar and dependency constraints.</p>
     </article>;
    })}

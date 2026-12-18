@@ -1,5 +1,9 @@
 import type { SiteRecord } from "./engagement-engineering";
 
+export const SCORECARD_FACTORS = {size_fit:"Size and fit",incentive:"Incentive",environmental:"Environmental",
+  interconnection:"Interconnection",site_control:"Site control",zoning:"Zoning",community:"Community",floodplain:"Floodplain"} as const;
+export type ScorecardItem={factor:keyof typeof SCORECARD_FACTORS;rating:"green"|"yellow"|"red"|"unknown";reason:string};
+export type LayoutEvidence={id:string;engagement_id:string;storage_path:string;title:string;source_url:string;source_date:string;created_by:string;created_at:string};
 export type FeasibilityReview = {
   id: string;
   engagement_id: string;
@@ -18,6 +22,11 @@ export type FeasibilityReview = {
   source_ids: string[];
   source_snapshot: Pick<SiteRecord, "id"|"kind"|"title"|"revision"|"status"|"source_url"|"reviewed_on">[];
   review_url: string;
+  recipient: string|null;
+  public_data_as_of: string|null;
+  scorecard: ScorecardItem[];
+  next_steps: string|null;
+  layout_evidence_id: string|null;
   reviewed_by: string;
   reviewed_at: string;
 };

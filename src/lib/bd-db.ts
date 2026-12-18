@@ -315,6 +315,8 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "opportunity_id"|"line_id"|"crew_version_id"|"revision"|"total_quantity"|"self_quantity"|"crew_count"|"productivity_factor"|"basis"|"source_url">;
       crew_estimate_publications: Table<{estimate_id:string;bidder_id:string;published_by:string;published_at:string},"estimate_id"|"bidder_id"|"published_by">;
       crew_estimate_reviews: Table<import("@/lib/crew-estimating").CrewReview,"estimate_id"|"evidence_url">;
+      feasibility_layout_evidence: Table<import("@/lib/feasibility-review").LayoutEvidence,
+        "engagement_id"|"storage_path"|"title"|"source_url"|"source_date">;
       feasibility_review_versions: Table<import("@/lib/feasibility-review").FeasibilityReview,
         "engagement_id"|"revision"|"address"|"parcel_ids"|"technology"|"size_basis"|"decision"|"rationale"|
         "layout_note"|"planning_note"|"utility_capacity"|"source_ids"|"review_url">;
