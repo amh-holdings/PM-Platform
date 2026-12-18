@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -139,6 +140,7 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
       <h1 className="mt-2 text-2xl font-semibold">Permit register</h1>
       <p className="text-sm text-muted-foreground">Track research, checklist evidence, agency decisions and schedule impact.</p>
     </header>
+    <FeasibilityContext engagementId={params.id}/>
     {scheduleError&&<p role="alert" className="text-sm text-destructive">Permit schedule calculations are unavailable. Review dependencies and dates.</p>}
     {permits.data.map(permit=><PermitRecord key={permit.id} permit={permit} all={permits.data}
       links={(links?.data??[]).filter(row=>row.permit_id===permit.id)}

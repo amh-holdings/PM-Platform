@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
@@ -45,6 +46,7 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
           <Button asChild size="sm"><Link href={`/bd/opportunities/${opp.id}/proposals`}>Review proposal</Link></Button>
         </div>
       </header>
+    <FeasibilityContext opportunityId={opp.id}/>
 
       {notReady ? (
         <Card>

@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -82,6 +83,7 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
       <h1 className="mt-2 text-2xl font-semibold">Feasibility and engineering</h1>
       <p className="text-sm text-muted-foreground">Source records, assigned review authority and controlled drawing revisions.</p>
     </header>
+    <FeasibilityContext engagementId={params.id}/>
     <Card title="Site intake and feasibility register">
       <div className="space-y-2">{site.data.map(row=><details key={row.id} className="rounded border p-3 text-sm">
         <summary className="cursor-pointer font-semibold">{SITE_KINDS[row.kind]} / {row.title} / {row.revision} / {row.status}</summary>

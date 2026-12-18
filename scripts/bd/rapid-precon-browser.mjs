@@ -88,6 +88,13 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     assert.ifError(error);assert(retained.some(row=>row.id===intake.id));
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:"horizon-browser-artifacts/rapid-command-center.png",fullPage:true});
+    for(const path of ["/bd/opportunities/"+opportunity.id+"/takeoff","/bd/opportunities/"+opportunity.id+"/bid-sheet","/bd/engagements/"+engagement.id+"/engineering","/bd/engagements/"+engagement.id+"/permits","/bd/engagements/"+engagement.id+"/interconnection"]){
+      await page.goto(route(path));
+      const retainedAssessment=page.locator("summary").filter({hasText:"Reviewed site assessment · 1 · hold"});
+      await retainedAssessment.click();
+      await page.getByText("TEST Synthetic address",{exact:true}).waitFor();
+      assert.equal(await page.getByRole("link",{name:"Open reviewed PDF"}).getAttribute("href"),reviewPdfHref);
+    }
   });
 
   if(!engagement)return;
