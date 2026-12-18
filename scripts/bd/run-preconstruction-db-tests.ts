@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
+import {preawardCashflow,type PreawardFinance} from "../../src/lib/preaward-financial";
 import type {FeasibilityReview} from "../../src/lib/feasibility-review";
 import {readFileSync,readdirSync} from "node:fs";
 import {permitRegisterSchedule,type ServicePermit,type PermitDependency} from "../../src/lib/service-permits";
@@ -10,7 +11,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[01234])_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[012345])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -783,6 +784,32 @@ async function main(){
   await assert.rejects(()=>q("select apply_utility_forecast($1)",[queueForecast]),/Not authorized/);
   await q("reset role");await role("phil");
   console.log("Standalone utility case: checklist, queue forecast dependency, exact fees, study authorization and role access checked.");
+  const forecastRows=[
+    {label:"TEST owner SOV A",period_month:"2026-01-01",owner_cents:600000,cost_cents:500000,cost_terms_days:0,cost_retainage_pct:5,cost_kind:"subcontract",source_url:"https://example.invalid/line-a"},
+    {label:"TEST owner SOV B",period_month:"2026-02-01",owner_cents:400000,cost_cents:300000,cost_terms_days:30,cost_retainage_pct:0,cost_kind:"equipment",source_url:"https://example.invalid/line-b"},
+  ];
+  const financeVersion=(revision:string,budget:number,perspective="developer")=>q<PreawardFinance>(`insert into preaward_financial_versions
+    (engagement_id,revision,perspective,owner_budget_cents,owner_terms_days,owner_retainage_pct,retainage_release_month,inputs,schedule_source,budget_source,review_source)
+    values($1,$2,$3,$4,30,10,'2026-05-01',$5::jsonb,'https://example.invalid/schedule','https://example.invalid/budget','https://example.invalid/review') returning *`,
+    [rapidEngagement,revision,perspective,budget,JSON.stringify(forecastRows)]);
+  await assert.rejects(()=>financeVersion("1",999999),/reconcile exactly/);
+  const [preaward]=await financeVersion("1",1000000);
+  const cashflow=preawardCashflow({...preaward,retainage_release_month:iso(preaward.retainage_release_month)});
+  assert.equal(cashflow.ownerCents,1000000);assert.equal(cashflow.costCents,800000);
+  assert.equal(cashflow.peakNegative,475000);assert.equal(cashflow.endingBalance,200000);
+  const [{id:handoffId,snapshot:handoffSnapshot}]=await q<{id:string;snapshot:Record<string,unknown>}>(`insert into preaward_handoff_versions
+    (engagement_id,financial_version_id,revision,recipient,scope_review_url,drawing_review_url,procurement_review_url,risk_review_url,client_summary)
+    values($1,$2,'1','TEST receiving EPC','https://example.invalid/scope','https://example.invalid/drawings','https://example.invalid/procurement','https://example.invalid/risk','TEST owner-facing open items') returning id,snapshot`,
+    [rapidEngagement,preaward.id]);
+  assert.equal(handoffSnapshot.readiness,"blocked");
+  assert.doesNotMatch(JSON.stringify(handoffSnapshot),/cost_cents|cost_terms|cost_retainage|500000|300000/);
+  await assert.rejects(()=>q("update preaward_handoff_versions set client_summary='changed' where id=$1",[handoffId]),/immutable/);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select * from preaward_financial_versions")).length,0);
+  assert.equal((await q("select * from preaward_handoff_versions")).length,0);
+  await q("reset role");await role("phil");
+  console.log("Pre-award SOV: cent reconciliation, payment lags, retainage, peak cash, blocked handoff and client snapshot checked.");
+
 
 
 

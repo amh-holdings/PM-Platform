@@ -9,7 +9,7 @@ Baseline: main f09ba6dbf72afe5a7acc2626fcce17296a6bd435 (PR 232). Verified remot
 | C Pricing and quantities | Partial / migration and targeted tests | 0132 adds immutable company-use approvals, dated permissions, server-side opportunity benchmark filtering and exact source IDs in historical carry candidates. Existing import and quantity library retained. Mixed quarantine import, applicability as structured fields, vendor coverage, drawings and verified production counts remain outstanding. |
 | D Crew estimating | Partial / isolated calculations and candidate publication tested | 0133 company-owned reviewed crew revisions, quantity/unit validation, self-perform/hybrid math, ideal workdays, labor/equipment/material/mobilization/GC, evidence and transactional reviewed candidate publication to the existing bid sheet. Structured role rates, calendar/CPM constraints, field actuals, complete owner breakout and visual acceptance remain outstanding. |
 | E Permit and interconnection | Partial / isolated workflow tested | 0134 dedicated utility case plus studies, fees, queue forecasts, requirements and authorization gate on existing permit lifecycle. Documented forecast updates dependency duration. Reusable requirements templates, client-safe case export, revised application metadata and full browser acceptance outstanding. |
-| F Engineering, procurement, finance, handoff | Pending | Existing registers and projection engines require integration. |
+| F Engineering, procurement, finance, handoff | Partial / isolated financial and gate tests | 0135 extends drawing stages and preserves fee/EOR/QA gates; adds reviewed SOV/cash scenario with monthly lags and retainage, separate owner construction amount, frozen reviewed/blocked handoff and restricted owner-only JSON manifest. Automatic schedule/SOV synthesis, deposits/actuals, procurement comparison, partner effort, full NTP manifest, browser and export visual tests remain outstanding. |
 | G Retainer economics and capacity | Pending | Existing positive-fee and portfolio constraints require extension. |
 | H Integrated acceptance | Pending | All eight end-to-end workflows, access, exports, regression, build and screenshots required. |
 
@@ -34,3 +34,7 @@ Checkpoint D1: typecheck, isolated database regression and exact scenario checks
 Checkpoint D1 implementation commit: 455ed95.
 
 Checkpoint E1: typecheck and isolated database tests passed. Standalone commercial/permitting engagement with no engineering or estimating, missing checklist blocked, queue milestone revised downstream date, deposit/study fee summed to cents, unresolved utility study denied authorization and permit approval, authorized completion passed; unauthorized role denied.
+
+Checkpoint E1 implementation commit: 2752ae2.
+
+Checkpoint F1: typecheck and database regression passed. Synthetic owner SOV $10,000, payouts $8,000, retained funds, payment lags, peak negative cash $4,750 and ending $2,000 reconcile exactly. Frozen blocked handoff excluded internal payout values and denied unauthorized access. New design stages inherit commercial and engineering review controls.

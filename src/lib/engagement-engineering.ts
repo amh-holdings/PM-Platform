@@ -8,7 +8,7 @@ export const DISCIPLINES = ["civil","electrical","structural","geotechnical","en
 export const ASSIGNMENT_ROLES = {
   lead:"Discipline lead", partner:"Engineering partner", eor:"Engineer of record", field:"Field reviewer", qa:"Final QA reviewer",
 };
-export const DELIVERY_STAGES = { layout:"Layout", sixty:"60% review", final:"Final engineered set", production:"Production support" };
+export const DELIVERY_STAGES = { concept:"Concept", layout:"Layout", ten:"10% design", thirty:"30% design", sixty:"60% review", ninety:"90% design", final:"Final engineered set", ifc:"IFC", as_built:"As-built", production:"Production support" };
 export const ENGINEERING_REVIEWS = {
   criteria:"EOR design criteria approval", eor_sixty:"EOR 60% review", constructability:"Independent constructability review", qa:"Final engineering QA",
 };

@@ -292,6 +292,12 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,
         "revision_id"|"kind"|"reviewer_id"|"evidence_url"|"reviewed_on"|"note">;
+      preaward_financial_versions: Table<import("@/lib/preaward-financial").PreawardFinance,
+        "engagement_id"|"revision"|"perspective"|"owner_budget_cents"|"owner_terms_days"|"owner_retainage_pct"|
+        "retainage_release_month"|"inputs"|"schedule_source"|"budget_source"|"review_source">;
+      preaward_handoff_versions: Table<import("@/lib/preaward-financial").PreawardHandoff,
+        "engagement_id"|"financial_version_id"|"revision"|"recipient"|"scope_review_url"|"drawing_review_url"|
+        "procurement_review_url"|"risk_review_url"|"client_summary">;
       service_interconnection_cases: Table<import("@/lib/service-interconnection").InterconnectionCase,
         "permit_id"|"utility"|"territory"|"application_type"|"poi"|"requirements_source"|"verified_on">;
       service_utility_requirements: Table<import("@/lib/service-interconnection").UtilityRequirement,
