@@ -235,6 +235,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       select_reviewed_crew_carry: { Args:{p_estimate:string};Returns:string };
       publish_crew_estimate: { Args: {p_estimate:string}; Returns:string };
       reference_rates_for_opportunity: { Args: {p_opportunity:string;p_state:string;p_from:string;p_to:string}; Returns:BdReferenceRate[] };
+      precon_quote_eligible: {Args:{p_quote:string;p_engagement:string};Returns:boolean};
       precon_schedule_sources: { Args:{p_engagement:string}; Returns:import("@/lib/precon-schedule").ScheduleSource[] };
       transfer_bd_project_with_handoff: { Args: { p_opp_id:string; p_name:string; p_client:string|null; p_contract:number|null; p_mw:number|null; p_zip:string|null; p_ntp:string|null; p_cod:string|null; p_bid_id:string|null }; Returns:string };
       bd_handoff_budget_rows: { Args: { p_rollup:import("@/lib/database.types").Json }; Returns:{key:string;label:string;category:string;amount:number}[] };
@@ -303,10 +304,13 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "operating_company"|"period_month"|"person"|"revision"|"available_hours"|"source_url">;
       service_retainer_entitlements: Table<import("@/lib/retainer-capacity").RetainerEntitlement,
         "fee_revision_id"|"unit"|"monthly_limit"|"starts_month"|"agreement_url">;
+      service_retainer_role_costs: Table<import("@/lib/retainer-capacity").RetainerRoleCost,"plan_id"|"phase"|"role_name"|"rate_cents"|"rate_source"|"evidence_url"|"source_ref">;
       service_retainer_usage: Table<import("@/lib/retainer-capacity").RetainerUsage,
         "entitlement_id"|"engagement_id"|"period_month"|"task"|"assigned_to"|"source_url"|"source_ref">;
       preaward_cash_events: Table<import("@/lib/preaward-financial").CashEvent,
         "financial_version_id"|"line_number"|"payment_kind"|"event_on"|"amount_cents"|"source_url"|"source_ref">;
+      precon_procurement_drafts: Table<import("@/lib/precon-sourcing").ProcurementDraft,"engagement_id"|"quote_version_id"|"package_code"|"revision"|"title"|"responsible_party"|"lead_workdays"|"status"|"scope_gaps"|"source_url"|"quote_cents">;
+      precon_developer_bid_reviews: Table<import("@/lib/precon-sourcing").DeveloperBidReview,"engagement_id"|"revision"|"comparison_basis"|"quote_versions"|"rationale"|"scope_gaps"|"source_url">;
       precon_schedule_versions: Table<import("@/lib/precon-schedule").PreconSchedule,"engagement_id"|"revision"|"start_on"|"work_week"|"tasks"|"source_snapshot"|"forecast"|"weeks"|"review_url">;
       preaward_financial_versions: Table<import("@/lib/preaward-financial").PreawardFinance,
         "engagement_id"|"revision"|"perspective"|"owner_budget_cents"|"owner_terms_days"|"owner_retainage_pct"|
@@ -319,6 +323,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
       service_requirement_template_applications: Table<{template_id:string;permit_id:string;applied_by:string;applied_at:string},"template_id"|"permit_id"|"applied_by">;
       service_interconnection_cases: Table<import("@/lib/service-interconnection").InterconnectionCase,
         "permit_id"|"utility"|"territory"|"application_type"|"poi"|"requirements_source"|"verified_on">;
+      service_utility_application_revisions: Table<import("@/lib/service-interconnection").UtilityApplicationRevision,"case_id"|"permit_application_id"|"revision"|"poi"|"applicability_note"|"source_url">;
       service_utility_requirements: Table<import("@/lib/service-interconnection").UtilityRequirement,
         "case_id"|"kind"|"title"|"responsible_party"|"source_url">;
       service_utility_events: Table<import("@/lib/service-interconnection").UtilityEvent,
@@ -377,6 +382,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         id:string;batch_id:string;row_number:number;raw_values:string[];normalized:import("@/lib/bd-rate-import").RateImportRow|null;issues:string[];
       },"batch_id"|"row_number"|"raw_values"|"issues">;
       bd_rate_review_approvals: Table<{row_id:string;rate_id:string;review_source:string;reviewed_by:string;reviewed_at:string},"row_id"|"rate_id"|"review_source"|"reviewed_by">;
+      bd_rate_site_applicability: Table<import("@/lib/bd-benchmarks").RateSiteApplicability,"opportunity_id"|"line_id"|"rate_id"|"min_quantity"|"max_quantity"|"scope_note"|"exclusions"|"source_url"|"expires_on">;
       bd_rate_company_approvals: Table<{
         id:string;rate_id:string;source_company:"AHC"|"AMH";eligible_company:"AHC"|"AMH";permission_url:string;
         applicability:string;reviewed_on:string;expires_on:string;created_by:string;created_at:string;

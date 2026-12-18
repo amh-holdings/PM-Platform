@@ -3,12 +3,12 @@ import {notFound} from "next/navigation";
 import {bdClient} from "@/lib/bd-db";
 import {createClient} from "@/lib/supabase/server";
 import {guardCapability} from "@/lib/roles-server";
-import {ENTITLEMENT_UNITS,capacityPeriod} from "@/lib/retainer-capacity";
+import {ENTITLEMENT_UNITS,capacityPeriod,roleCostTotal} from "@/lib/retainer-capacity";
 import type {PortfolioDeliverySite} from "@/lib/portfolio-delivery";
 import {formatCurrency} from "@/lib/format";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
-import {addEntitlement,addAllocation,recordUsage,saveTeamAvailability} from "./actions";
+import {addEntitlement,addAllocation,recordUsage,saveTeamAvailability,recordRoleCost} from "./actions";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 function Input({name,label,type="text",required=false,min,step,defaultValue}:{name:string;label:string;type?:string;required?:boolean;min?:string;step?:string;defaultValue?:string}){
@@ -35,6 +35,8 @@ export default async function CapacityPage({params,searchParams}:{params:{id:str
  const plans=entitlements?.data??[],ids=plans.map(e=>e.id);
  const usage=ids.length?await db.from("service_retainer_usage").select("*").in("entitlement_id",ids).eq("period_month",month+"-01"):null;
  if(usage?.error)return <Card><Empty>Usage records unavailable.</Empty></Card>;
+ const taskIds=(usage?.data??[]).filter(row=>row.planned_units!==null).map(row=>row.id);const roleCosts=taskIds.length?await db.from("service_retainer_role_costs").select("*").in("plan_id",taskIds):null;
+ if(roleCosts?.error)return <Card><Empty>Role economics unavailable.</Empty></Card>;
  return <main className="space-y-5">
   <Link href={"/bd/portfolios/"+params.id+"/report?company="+company} className="text-sm underline">Delivery report</Link>
   <h1 className="text-2xl font-semibold">{portfolio.data.name} · Capacity</h1>
@@ -80,6 +82,10 @@ export default async function CapacityPage({params,searchParams}:{params:{id:str
       {!actual&&fee.status==="active"&&<ActionForm action={recordUsage.bind(null,params.id,entitlement.id,plan.id)} submitLabel="Record actual usage">
        <div className="grid gap-3 sm:grid-cols-2"><Input name="units" label={"Actual "+entitlement.unit} type="number" min="0" step={entitlement.unit==="hours"?".01":"1"} required/><Input name="source" label="Actual evidence URL" type="url" required/><Input name="reference" label="Unique evidence reference" required/><Input name="overage" label="Overage approval URL if needed" type="url"/><Input name="actual_hours" label="Actual human hours" type="number" min="0" step=".01"/><Input name="completed_on" label="Completion date" type="date"/><Input name="rework_rounds" label="Rework rounds" type="number" min="0"/></div>
       </ActionForm>}
+      <div className="mt-3 space-y-2 rounded border p-3"><h3 className="font-medium">Role-level task economics</h3>
+       {(()=>{const rows=(roleCosts?.data??[]).filter(row=>row.plan_id===plan.id),totals=roleCostTotal(rows);return <><p>Traditional basis {rows.some(r=>r.phase==="plan")?formatCurrency(totals.traditionalCents/100):"Unknown"} · Assisted basis {rows.some(r=>r.phase==="plan")?formatCurrency(totals.assistedCents/100):"Unknown"} · Actual labor {rows.some(r=>r.phase==="actual")?formatCurrency(totals.actualCents/100):"Unreported"}</p>{rows.map(row=><p key={row.id}>{row.role_name} · {row.phase} · {row.phase==="plan"?`${row.traditional_hours} / ${row.assisted_hours} hours`: `${row.actual_hours} hours`} · <a href={row.evidence_url} className="underline">Evidence</a></p>)}</>;})()}
+       {(["plan",...(actual?["actual"]:[])] as ("plan"|"actual")[]).map(phase=><details key={phase}><summary className="cursor-pointer">Record {phase==="plan"?"role cost forecast":"reviewed actual role cost"}</summary><ActionForm action={recordRoleCost.bind(null,params.id,entitlement.id,plan.id,phase)} submitLabel={phase==="plan"?"Save role forecast":"Post reviewed role actual"}><div className="grid gap-2 sm:grid-cols-2"><Input name="role" label="Labor role" required/>{phase==="plan"?<><Input name="traditional" label="Traditional hours" type="number" min="0" step=".01" required/><Input name="assisted" label="Assisted hours" type="number" min="0" step=".01" required/></>:<><Input name="actual" label="Actual human hours" type="number" min="0" step=".01" required/><Input name="posted_on" label="Actual cost date" type="date" required/></>}<Input name="rate" label="Reviewed burdened hourly rate ($)" type="number" min="0" step=".01" required/><Input name="rate_source" label="Rate source URL" type="url" required/><Input name="evidence" label="Task cost or time evidence URL" type="url" required/><Input name="reference" label="Unique cost evidence reference" required/></div><label className="flex gap-2"><input type="checkbox" name="confirm" required/> Review hours, rate and evidence{phase==="actual"?" and post or link the exact ledger cost":""}.</label></ActionForm></details>)}
+      </div>
      </details>)}
      {fee.status==="active"&&<details className="rounded border p-3"><summary className="cursor-pointer text-sm font-semibold">Allocate capacity</summary>
       <ActionForm action={addAllocation.bind(null,params.id,entitlement.id)} submitLabel="Save planned allocation">

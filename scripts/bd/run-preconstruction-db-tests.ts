@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {calculatePreconSchedule,scheduleOwnerAllocation,type ScheduleSource,type ScheduleTask,type PreconSchedule} from "../../src/lib/precon-schedule";
+import {benchmark,withRateSiteReviews,type RateSiteApplicability} from "../../src/lib/bd-benchmarks";
+import type {BdReferenceRate} from "../../src/lib/bd-db";
 import {renderSiteLayout} from "../../src/lib/feasibility-layout";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
@@ -835,6 +837,19 @@ async function main(){
   const crewSheet=id(223),crewLine=id(224);
   await q("insert into bid_sheets(id,company_id,opportunity_id) values($1,$2,$3)",[crewSheet,company,id(222)]);
   await q("insert into bid_sheet_lines(id,sheet_id,section,qty,uom) values($1,$2,'C',8000,'EA')",[crewLine,crewSheet]);
+  await q("update bd_opportunities set state='DE' where id=$1",[id(222)]);await q("update bid_sheet_lines set code='C-1' where id=$1",[crewLine]);
+  const reviewSiteRate=(lineId:string,min:number,max:number)=>q<RateSiteApplicability>(`insert into bd_rate_site_applicability(opportunity_id,line_id,rate_id,min_quantity,max_quantity,scope_note,exclusions,source_url,expires_on)
+   values($1,$2,$3,$4,$5,'TEST same scope','TEST exclusions','https://example.invalid/scope',current_date+20) returning *`,[id(222),lineId,rateId,min,max]);
+  await assert.rejects(()=>reviewSiteRate(line,1,1),/matching site estimate line/);await assert.rejects(()=>reviewSiteRate(crewLine,1,2),/Per-site observations/);
+  const [siteApproval]=await reviewSiteRate(crewLine,1,1);
+  const [siteRate]=await q<BdReferenceRate>("select * from bd_reference_rates where id=$1",[rateId]);
+  const siteBasis={state:"DE",lineCode:"C-1",lineId:crewLine,basis:"site",quantity:1,wageBasis:"Open shop",today:iso(siteRate.bid_date)};
+  const rateNormalized={...siteRate,bid_date:iso(siteRate.bid_date)};
+  assert.equal(benchmark(withRateSiteReviews([rateNormalized],true,[]),siteBasis),null);
+  const siteReviewed=withRateSiteReviews([rateNormalized],true,[{...siteApproval,expires_on:iso(siteApproval.expires_on)}]);
+  assert.equal(benchmark(siteReviewed,siteBasis)?.median,100);assert.equal(benchmark(siteReviewed,{...siteBasis,quantity:2}),null);assert.equal(benchmark(siteReviewed,{...siteBasis,lineId:line}),null);
+  console.log("Site-specific historical source applicability: matching line, same-site evidence, range, and exact candidate checked.");
+
   const crewVersion=(company:string,reviewed:boolean)=>q<{id:string}>(`insert into crew_assembly_versions
     (operating_company,name,revision,category,unit,production_per_shift,labor_per_shift_cents,equipment_per_shift_cents,
       shift_hours,wage_basis,region,composition,reviewed,evidence_url)
@@ -928,6 +943,21 @@ async function main(){
   assert(importedRapid.id);
   await assert.rejects(importRapid,/already imported|already has/);
   console.log("Rapid AMH confirmed quote import requires current matching company-qualified vendor and coverage review.");
+  const procurement=(engagement:string,status:string,revision:number)=>q<{id:string;quote_cents:number}>(`insert into precon_procurement_drafts(engagement_id,quote_version_id,package_code,revision,title,responsible_party,earliest_on,needed_on,lead_workdays,status,scope_gaps,source_url,quote_cents)
+   values($1,$2,'TEST civil',$3,'TEST civil lead time','TEST buyer','2026-01-05','2026-02-01',10,$4,'TEST reviewed gaps','https://example.invalid/lead',0) returning id,quote_cents`,[engagement,quoteRevision,revision,status]);
+  await assert.rejects(()=>procurement(eng,"reviewed",1),/same-site quote/);
+  await procurement(rapidEngagement,"draft",1);const [reviewedProcurement]=await procurement(rapidEngagement,"reviewed",2);assert.equal(Number(reviewedProcurement.quote_cents),5000025);
+  assert((await q<ScheduleSource>("select * from precon_schedule_sources($1)",[rapidEngagement])).some(s=>s.key==="procurement/"+reviewedProcurement.id&&s.duration===10));
+  const secondBidder=id(889),secondLine=id(890);await q("insert into rfp_bidders(id,round_id,firm,package,status) values($1,$2,'TEST second qualified EPC','civil','received')",[secondBidder,rapidRound]);
+  await q("insert into rfp_bid_lines(id,bidder_id,package,description,amount,sort_order) values($1,$2,'civil','TEST same scope',52000.75,1)",[secondLine,secondBidder]);
+  await q("update rfp_bidders set lines_confirmed_at=now(),printed_total=52000.75 where id=$1",[secondBidder]);
+  const [{id:secondQuote}]=await q<{id:string}>("select id from rfp_bid_versions where bidder_id=$1",[secondBidder]);
+  const [{id:secondVendor}]=await q<{id:string}>(`insert into bd_vendor_revisions(operating_company,vendor_key,legal_name,status,trade,verification_url,verified_on,notes,qualification_scope,qualification_expires_on) values('AMH','test second qualified epc','TEST second qualified EPC','reviewed','civil','https://example.invalid/vendor',current_date,'TEST notes','TEST qualified scope',current_date+90) returning id`);
+  await q(`insert into bd_quote_vendor_reviews(quote_version_id,vendor_revision_id,opportunity_id,coverage_pct,scope_gaps,valid_until,reviewed_on,review_source) values($1,$2,$3,100,'TEST scopes compared',current_date+60,current_date,'https://example.invalid/review')`,[secondQuote,secondVendor,id(222)]);
+  const [{snapshot:comparison}]=await q<{snapshot:{amount_cents:number;recommended:boolean}[]}>(`insert into precon_developer_bid_reviews(engagement_id,revision,comparison_basis,quote_versions,recommended_quote,rationale,scope_gaps,source_url) values($1,'TEST independent comparison','TEST same package',$2::uuid[],$3,'TEST advisory recommendation','TEST scope gaps reviewed','https://example.invalid/review') returning snapshot`,[rapidEngagement,[quoteRevision,secondQuote],quoteRevision]);
+  assert.deepEqual(comparison.map(b=>Number(b.amount_cents)).sort((a,b)=>a-b),[5000025,5200075]);assert(comparison.find(row=>row.recommended));
+  console.log("Pre-award unsigned procurement, linked lead time and independent developer comparison: same-site qualification and exact quote cent totals checked.");
+
 
 
   await q("insert into bd_opportunities(id,company_id,name) values($1,$2,'TEST standalone utility')",[id(225),company]);
@@ -973,13 +1003,22 @@ async function main(){
     where permit_id=$1 and title='TEST utility application'`,[utilityPermit.id]);
   const [{id:utilityApplication}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
     values($1,'application','2020-01-04','TEST utility application','TEST revision','https://example.invalid/application') returning id`,[utilityPermit.id]);
+  const [{id:utilityRevision1}]=await q<{id:string}>(`insert into service_utility_application_revisions(case_id,permit_application_id,revision,poi,mw_ac,mw_dc,export_mw,applicability_note,source_url) values($1,$2,'1','TEST POI',5,6,5,'TEST sourced parameters','https://example.invalid/revision') returning id`,[utilityCase,utilityApplication]);
   await utilityStatus("ready","Ready");await utilityStatus("submitted","Submitted",utilityApplication);await utilityStatus("agency_review","Utility review");
   await utilityEvent("deposit","Receipt 1",null,120000);
   await utilityEvent("study_fee","Receipt 2",study,34567);
   assert.equal(Number((await q<{total:string}>("select sum(amount_cents) as total from service_utility_events where case_id=$1",[utilityCase]))[0].total),154567);
-  await assert.rejects(()=>utilityEvent("authorization","Premature authorization"),/Resolve required studies/);
+  await assert.rejects(()=>utilityEvent("authorization","Premature authorization"),/Resolve(?: or reconfirm all)? required studies/);
   await assert.rejects(()=>utilityStatus("approved","Premature permit"),/Document actual utility authorization/);
   await utilityEvent("requirement_resolved","Study resolved",study);
+  await utilityStatus("revision_required","Authority revision");
+  const [{id:utilityApplication2}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url) values($1,'application','2020-01-05','TEST revision 2','TEST updated parameters','https://example.invalid/rev2') returning id`,[utilityPermit.id]);
+  const [{id:utilityRevision2}]=await q<{id:string}>(`insert into service_utility_application_revisions(case_id,permit_application_id,revision,poi,mw_ac,mw_dc,export_mw,applicability_note,source_url) values($1,$2,'2','TEST revised POI',4,6,4,'TEST revised export','https://example.invalid/rev2') returning id`,[utilityCase,utilityApplication2]);
+  assert.notEqual(utilityRevision1,utilityRevision2);
+  await assert.rejects(()=>utilityEvent("authorization","Before revised submission"),/has not been submitted/);
+  await utilityStatus("ready","Revised ready");await utilityStatus("submitted","Revised submission",utilityApplication2);await utilityStatus("agency_review","Revised review");
+  await assert.rejects(()=>utilityEvent("authorization","Outdated study resolution"),/current utility application revision/);
+  await utilityEvent("requirement_resolved","Study reconfirmed for revision 2",study);
   await utilityEvent("authorization","Authorization evidence");
   await utilityStatus("approved","Actual approval");
   assert.equal((await q<{status:string}>("select status from service_permits where id=$1",[utilityPermit.id]))[0].status,"approved");
@@ -1117,6 +1156,15 @@ async function main(){
   await q(`insert into service_retainer_usage(entitlement_id,engagement_id,period_month,task,assigned_to,actual_units,plan_id,source_url,source_ref,actual_human_hours,completed_on,rework_rounds)
     values($1,$2,'2020-01-01','TEST completed task','TEST assigned team',50,$3,'https://example.invalid/actual-hours','Actual 1',45,'2020-01-20',1)`,
     [entitlement,retainerEngagement,firstPlan]);
+  const roleForecast=(roleName:string,traditional:number,assisted:number)=>q("insert into service_retainer_role_costs(plan_id,phase,role_name,traditional_hours,assisted_hours,rate_cents,rate_source,evidence_url,source_ref) values($1,'plan',$2,$3,$4,1000,'https://example.invalid/rate','https://example.invalid/role-plan','TEST role plan')",[firstPlan,roleName,traditional,assisted]);
+  await roleForecast("TEST estimator",20,15);await assert.rejects(()=>roleForecast("TEST other role",20,10),/exceed the retained task-hour/);
+  const roleActual=(roleName:string,hours:number,ref:string)=>q<{ledger_id:string}>(`insert into service_retainer_role_costs(plan_id,phase,role_name,actual_hours,rate_cents,rate_source,evidence_url,source_ref,posted_on) values($1,'actual',$2,$3,1000,'https://example.invalid/rate','https://example.invalid/role-actual',$4,'2020-01-20') returning ledger_id`,[firstPlan,roleName,hours,ref]);
+  const [{ledger_id:roleLedger}]=await roleActual("TEST estimator",40,"TEST role actual");
+  assert.equal(Number((await q<{cents:string}>("select cents from service_actual_costs where id=$1",[roleLedger]))[0].cents),40000);
+  await assert.rejects(()=>roleActual("TEST second actual",10,"TEST excess hours"),/within recorded human time/);
+  await assert.rejects(()=>roleActual("TEST estimator",1,"TEST duplicate role"),/duplicate key/);
+  assert.equal((await q("select id from service_actual_costs where source_ref='TEST duplicate role'")).length,0,"failed duplicate role cost leaves no ledger row");
+  console.log("Role budget, actual human time allocation, cent-exact labor posting and atomic duplicate rejection checked.");
   await allocation(rapidEngagement,"2020-01-01",20,"Approved overage","https://example.invalid/overage");
   await allocation(rapidEngagement,"2020-02-01",100,"Next month");
   await assert.rejects(()=>allocation(rapidEngagement,"2020-07-01",1,"Outside term"),/outside the retainer term/);

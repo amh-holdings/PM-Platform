@@ -8,7 +8,7 @@ import {UTILITY_REQUIREMENTS,UTILITY_EVENTS,utilityReadiness} from "@/lib/servic
 import {formatCurrency} from "@/lib/format";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
-import {registerUtilityCase,addUtilityRequirement,addUtilityEvent,applyUtilityForecast} from "./actions";
+import {registerUtilityCase,addUtilityRequirement,addUtilityEvent,applyUtilityForecast,recordUtilityApplicationRevision} from "./actions";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 const human=(value:string)=>value.replaceAll("_"," ");
@@ -31,11 +31,13 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
  ]);
  if(cases?.error||dependencies?.error)return <Card><Empty>Utility case register unavailable.</Empty></Card>;
  const allCases=cases?.data??[],caseIds=allCases.map(c=>c.id);
- const [requirements,events]=await Promise.all([
+ const [requirements,events,revisions,applications]=await Promise.all([
   caseIds.length?db.from("service_utility_requirements").select("*").in("case_id",caseIds):Promise.resolve(null),
   caseIds.length?db.from("service_utility_events").select("*").in("case_id",caseIds).order("event_on",{ascending:false}):Promise.resolve(null),
+  caseIds.length?db.from("service_utility_application_revisions").select("*").in("case_id",caseIds).order("created_at",{ascending:false}).order("id",{ascending:false}):Promise.resolve(null),
+  permitIds.length?db.from("service_permit_events").select("id,permit_id,reference,event_on").in("permit_id",permitIds).eq("kind","application"):Promise.resolve(null),
  ]);
- if(requirements?.error||events?.error)return <Card><Empty>Utility evidence unavailable.</Empty></Card>;
+ if(requirements?.error||events?.error||revisions?.error||applications?.error)return <Card><Empty>Utility evidence unavailable.</Empty></Card>;
  const schedule=permitRegisterSchedule(permits.data,dependencies?.data??[]);
  const available=permits.data.filter(p=>p.status==="research"&&!allCases.some(c=>c.permit_id===p.id));
  return <main className="space-y-5">
@@ -49,13 +51,21 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
    {!allCases.length?<Empty>No linked utility applications.</Empty>:allCases.map(c=>{
     const permit=permits.data.find(p=>p.id===c.permit_id)!;
     const items=(requirements?.data??[]).filter(r=>r.case_id===c.id),history=(events?.data??[]).filter(e=>e.case_id===c.id);
-    const ready=utilityReadiness(items,history),forecast=schedule.find(s=>s.id===permit.id);
+    const historyRevisions=(revisions?.data??[]).filter(r=>r.case_id===c.id),current=historyRevisions[0],parameters=current??c;
+    const ready=utilityReadiness(items,history,current?.id??null),forecast=schedule.find(s=>s.id===permit.id);
     const money=(kind:string)=>formatCurrency(history.filter(e=>e.kind===kind).reduce((sum,e)=>sum+Number(e.amount_cents??0),0)/100);
     return <article key={c.id} className="space-y-4 rounded-md border p-4">
      <h2 className="font-semibold">{c.utility} · {permit.identifier}</h2>
      <p className="text-sm">{c.territory} · {c.application_type} · {PERMIT_STATES[permit.status]}</p>
+     <details className="rounded border p-3"><summary className="font-medium cursor-pointer">Application parameter revisions · {current?.revision??"Original basis"}</summary>
+      {historyRevisions.map(revision=><p key={revision.id} className="text-sm py-2">{revision.revision} · {revision.poi} · {revision.mw_ac??"Unknown"} MWac / {revision.mw_dc??"Unknown"} MWdc · {revision.applicability_note} <a href={revision.source_url} className="underline">Evidence</a></p>)}
+      {["research","ready","revision_required"].includes(permit.status)&&<ActionForm action={recordUtilityApplicationRevision.bind(null,params.id,c.id)} submitLabel="Retain application parameters">
+       <p className="text-sm text-muted-foreground">Record the application revision in the permit register first. Required studies need confirmation against each new parameter revision.</p>
+       <div className="grid gap-3 sm:grid-cols-2"><label>Application revision<select name="application" className={control} required><option value="">Choose recorded application</option>{(applications?.data??[]).filter(a=>a.permit_id===permit.id&&!historyRevisions.some(r=>r.permit_application_id===a.id)).map(a=><option key={a.id} value={a.id}>{a.reference} · {a.event_on}</option>)}</select></label><Input name="revision" label="Parameter revision" required/><Input name="poi" label="Point of interconnection or unknown" required/>{["mw_ac","mw_dc","export_mw","charging_mw"].map(name=><Input key={name} name={name} label={human(name)} type="number" step=".0001" min="0"/>)}<Input name="source" label="Revision evidence URL" type="url" required/></div><label>Applicability and changes<textarea name="note" className={control} required maxLength={2000}/></label>
+      </ActionForm>}
+     </details>
      <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-      {[["Point of interconnection",c.poi],["AC / DC MW",(c.mw_ac??"Unknown")+" / "+(c.mw_dc??"Unknown")],["Export / charge MW",(c.export_mw??"Unknown")+" / "+(c.charging_mw??"Unknown")],
+      {[["Point of interconnection",parameters.poi],["AC / DC MW",(parameters.mw_ac??"Unknown")+" / "+(parameters.mw_dc??"Unknown")],["Export / charge MW",(parameters.export_mw??"Unknown")+" / "+(parameters.charging_mw??"Unknown")],
         ["Permit-network forecast",forecast?.ownerFinish??"Unknown"],["Deposits",money("deposit")],["Study fees",money("study_fee")],["Upgrade costs",money("upgrade_cost")],
         ["Utility readiness",ready.authorized?"Authorization recorded":ready.open.length+" required items open; authorization pending"]].map(([label,value])=>
         <div key={label}><p className="text-muted-foreground">{label}</p><strong>{value}</strong></div>)}

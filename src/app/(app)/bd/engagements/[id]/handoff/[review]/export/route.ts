@@ -19,6 +19,9 @@ export async function GET(request:Request,{params}:{params:{id:string;review:str
    ...(snapshot.package_work??[]).map(row=>[row.label,row.status,row.due_on]),
    ["Drawing code","Title","Revision","Stage","Status"],...(snapshot.drawings??[]).map(row=>[row.code,row.title,row.revision,row.stage,row.status]),
    ["Permit","Title","Status","Target"],...(snapshot.permits??[]).map(row=>[row.identifier,row.title,row.status,row.target_on]),
+   ["Procurement package","Title","Status","Needed","Lead workdays"],...(snapshot.procurement??[]).map(row=>[row.package,row.title,row.status,row.needed_on,row.lead_workdays]),
+   ["Developer comparison",snapshot.developer_bid_review?.revision],["Comparison basis",snapshot.developer_bid_review?.comparison_basis],["Advisory rationale",snapshot.developer_bid_review?.rationale],["Scope gaps",snapshot.developer_bid_review?.scope_gaps],
+   ["EPC bidder","Scope package","Confirmed price cents","Advisory recommendation"],...(snapshot.developer_bid_review?.bids??[]).map(row=>[row.firm,row.package,row.amount_cents,row.recommended]),
    ["Schedule revision",snapshot.schedule_revision],["Schedule activity","Phase","Start","Finish","Critical"],...(snapshot.schedule??[]).map(row=>[row.label,row.phase,row.start,row.finish,row.critical]),
    ["Utility","Application","Status","Required items open"],...(snapshot.utility??[]).map(row=>[row.utility,row.application,row.status,row.pending_required]),
   ];

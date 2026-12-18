@@ -1,0 +1,3 @@
+export type ProcurementDraft={id:string;engagement_id:string;scope_id:string|null;quote_version_id:string;package_code:string;revision:number;title:string;responsible_party:string;earliest_on:string|null;needed_on:string|null;lead_workdays:number;status:"draft"|"reviewed";scope_gaps:string;source_url:string;quote_cents:number;created_at:string;created_by:string};
+export type DeveloperBidRow={quote_id:string;firm:string;package:string;confirmed_on:string;amount_cents:number;recommended:boolean|null};
+export type DeveloperBidReview={id:string;engagement_id:string;revision:string;comparison_basis:string;quote_versions:string[];recommended_quote:string|null;rationale:string;scope_gaps:string;source_url:string;snapshot:DeveloperBidRow[];created_at:string;created_by:string};

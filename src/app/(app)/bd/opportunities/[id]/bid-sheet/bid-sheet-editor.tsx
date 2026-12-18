@@ -707,7 +707,7 @@ export function BidSheetEditor(props: {
     const wage=wages.includes(benchmarkWage)?benchmarkWage:"";
     const current=prices.get(l.id)?.amount??null;
     const bases=[{basis:"mwdc",quantity:mwDc??0},{basis:"mwac",quantity:Number(benchmarkMwAc)||0},{basis:"site",quantity:1},{basis:"lf",quantity:l.uom.toUpperCase()==="LF"?num(l.qty):0}];
-    const matches=props.benchmarkState&&wage?bases.flatMap(b=>{const stats=benchmark(eligible,{state:props.benchmarkState!,lineCode:l.code,basis:b.basis,quantity:b.quantity,wageBasis:wage,today:todayIso()});return stats?[{...b,stats}]:[]}):[];
+    const matches=props.benchmarkState&&wage?bases.flatMap(b=>{const stats=benchmark(eligible,{state:props.benchmarkState!,lineCode:l.code,lineId:l.id,basis:b.basis,quantity:b.quantity,wageBasis:wage,today:todayIso()});return stats?[{...b,stats}]:[]}):[];
     return <section className="rounded-xl border bg-muted/20 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-sm font-semibold">Historical pricing</h3><Link className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300" href={`/bd/opportunities/${opp}/benchmarks`}>Full benchmark review</Link></div>
       <p className="mt-1 text-xs text-muted-foreground">Verified same-state and scope-code observations within 12 months. Informational only; never changes the carry basis.</p>

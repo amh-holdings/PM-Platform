@@ -179,6 +179,25 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       assert.ifError(error);return data;
     });
     assert.equal(imported.sheet_id,sheet.id);
+    await page.goto(route("/bd/engagements/"+engagement.id+"/preaward-sourcing"));
+    const procurement=form("Retain unsigned procurement draft");await procurement.locator('[name="quote"]').selectOption(quote.id);await procurement.locator('[name="status"]').selectOption("reviewed");
+    await fill(procurement,{package:"TEST civil",revision:"1",title:"TEST long lead package",party:"TEST buyer",earliest:"2026-01-05",needed:"2026-03-01",lead_days:"10",source,gaps:"TEST reviewed exclusions"});
+    await procurement.locator('[name="confirm"]').check();await procurement.getByRole("button",{name:"Retain unsigned procurement draft"}).click();
+    await ensure("h2","TEST civil · TEST long lead package · Revision 1 · reviewed");
+    const draft=await find("precon_procurement_drafts","engagement_id",engagement.id);assert.equal(Number(draft.quote_cents),5000025);
+    const secondBidder=await seed("rfp_bidders",{round_id:round.id,opportunity_id:opportunity.id,firm:"TEST second EPC vendor",package:"civil",status:"received",printed_total:52000.75,bid_total:52000.75,validity_date:"2027-12-31",created_by:activeReviewerId});
+    await seed("rfp_bid_lines",{bidder_id:secondBidder.id,package:"civil",description:"TEST comparable scope",amount:52000.75,sort_order:1});
+    const secondConfirm=await db.from("rfp_bidders").update({lines_confirmed_at:new Date().toISOString()}).eq("id",secondBidder.id);assert.ifError(secondConfirm.error);
+    const secondQuote=await find("rfp_bid_versions","bidder_id",secondBidder.id);
+    const secondVendor=await seed("bd_vendor_revisions",{operating_company:"AMH",vendor_key:"test second epc vendor",legal_name:"TEST second EPC vendor",status:"reviewed",trade:"civil",verification_url:source,verified_on:new Date().toISOString().slice(0,10),notes:"TEST qualified",qualification_scope:"TEST civil scope",qualification_expires_on:"2027-12-31",created_by:activeReviewerId});
+    await seed("bd_quote_vendor_reviews",{quote_version_id:secondQuote.id,vendor_revision_id:secondVendor.id,opportunity_id:opportunity.id,coverage_pct:100,scope_gaps:"TEST comparable scope",valid_until:"2027-12-31",reviewed_on:new Date().toISOString().slice(0,10),review_source:source,created_by:activeReviewerId});
+    await page.reload();const comparison=form("Freeze advisory bid comparison");
+    for(const q of [quote,secondQuote])await comparison.locator(`[name="quote"][value="${q.id}"]`).check();
+    await comparison.locator('[name="recommended"]').selectOption(quote.id);await fill(comparison,{revision:"TEST advisory comparison",basis:"TEST civil same scope",gaps:"TEST reviewed gaps",rationale:"TEST independent owner recommendation",source});
+    await comparison.locator('[name="confirm"]').check();await comparison.getByRole("button",{name:"Freeze advisory bid comparison"}).click();
+    await ensure("h2","TEST advisory comparison · Advisory only");const exportLink=await page.getByRole("link",{name:"Download client comparison"}).getAttribute("href");const exported=await page.request.get(route(exportLink));assert.equal(exported.status(),200);const advisory=await exported.json();assert.equal(advisory.bids.length,2);assert(advisory.bids.some(b=>b.amount_cents===5000025&&b.recommended));
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-preaward-sourcing.png",fullPage:true});
+
 
 
   });
@@ -293,13 +312,20 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.getByRole("button",{name:"Apply reviewed requirements"}).waitFor();
     await page.goto(route("/bd/engagements/"+engagement.id+"/interconnection"));
     await ensure("strong","TEST required impact study");
+    const applicationRevision=await seed("service_permit_events",{permit_id:application.id,kind:"application",event_on:"2020-01-01",reference:"TEST application revision",notes:"TEST revised parameters",source_url:source,created_by:activeReviewerId});
+    await page.reload();await page.locator("summary").filter({hasText:"Application parameter revisions"}).click();
+    const parameterForm=form("Retain application parameters");await parameterForm.locator('[name="application"]').selectOption(applicationRevision.id);
+    await fill(parameterForm,{revision:"TEST R1",poi:"TEST sourced POI",mw_ac:"4",mw_dc:"5",export_mw:"4",note:"TEST reviewed parameter revision",source});
+    await parameterForm.getByRole("button",{name:"Retain application parameters"}).click();
+    await ensure("summary","Application parameter revisions · TEST R1");
+
     await page.locator("summary").filter({hasText:"Record utility event"}).click();
     const event=form("Record event");
     await event.locator('[name="kind"]').selectOption("authorization");
     await fill(event,{date:"2020-01-02",reference:"TEST prohibited authorization",note:"Synthetic attempt",source});
     await event.getByRole("button",{name:"Record event"}).click();
     await event.getByRole("alert").waitFor();
-    assert.match(await event.getByRole("alert").innerText(),/Resolve required studies/);
+    assert.match(await event.getByRole("alert").innerText(),/Current utility application revision has not been submitted|Resolve required studies/);
     const utilityCsv=await page.request.get(route("/bd/engagements/"+engagement.id+"/interconnection/client"));
     assert.equal(utilityCsv.status(),200);
     assert.match(await utilityCsv.text(),/TEST Utility/);
@@ -388,6 +414,15 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await fill(usage,{units:"16",source,reference:"TEST actual usage",actual_hours:"14",completed_on:"2026-01-20",rework_rounds:"1"});
     await usage.getByRole("button",{name:"Record actual usage"}).click();
     await page.getByText("Actual human hours 14",{exact:false}).waitFor();
+    await page.locator("summary").filter({hasText:"Record role cost forecast"}).click();
+    const roleForecast=form("Save role forecast");await fill(roleForecast,{role:"TEST estimator",traditional:"18",assisted:"12",rate:"10",rate_source:source,evidence:source,reference:"TEST role plan"});
+    await roleForecast.locator('[name="confirm"]').check();await roleForecast.getByRole("button",{name:"Save role forecast"}).click();
+    await page.getByText("TEST estimator · plan",{exact:false}).waitFor();
+    await page.locator("summary").filter({hasText:"Record reviewed actual role cost"}).click();
+    const roleActual=form("Post reviewed role actual");await fill(roleActual,{role:"TEST estimator",actual:"14",rate:"10",rate_source:source,evidence:source,reference:"TEST role ledger",posted_on:"2026-01-20"});
+    await roleActual.locator('[name="confirm"]').check();await roleActual.getByRole("button",{name:"Post reviewed role actual"}).click();
+    await page.getByText("Actual labor $140.00",{exact:false}).waitFor();
+
     const capacityExport=await page.request.get(route("/bd/portfolios/"+portfolio.id+"/capacity/client?company=AMH&period=2026-01"));
     assert.equal(capacityExport.status(),200);const clientCapacity=await capacityExport.text();
     assert.match(clientCapacity,/"Portfolio total","20.00","0.00","16.00","16.00","4.00"/);

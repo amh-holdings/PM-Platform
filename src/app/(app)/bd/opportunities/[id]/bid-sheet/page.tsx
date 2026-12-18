@@ -1,3 +1,4 @@
+import {loadSiteRates} from "@/lib/bd-rate-site-server";
 import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -29,7 +30,7 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
   const canRunRfp=canWith(effective,grants,"runRfp");
   const benchmarkState=normalizeState(opp.state);
   const today=todayIso();
-  const history=canRunRfp&&benchmarkState&&s.sheet?await bdClient(supabase).rpc("reference_rates_for_opportunity",{p_opportunity:opp.id,p_state:benchmarkState,p_from:twelveMonthsBefore(today),p_to:today}):null;
+  const history=canRunRfp&&benchmarkState&&s.sheet?await loadSiteRates(bdClient(supabase),opp.id,benchmarkState,twelveMonthsBefore(today),today):null;
 
   return (
     <div className="space-y-5">

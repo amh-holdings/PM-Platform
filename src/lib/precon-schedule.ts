@@ -1,6 +1,6 @@
 import {computeCpm,parsePredecessors} from "./schedule-cpm";
 import {makeCalendar,durationInWorkingDays,isWorkingDay,type WorkWeek} from "./schedule-calendar";
-export type ScheduleSource={key:string;label:string;kind:"scope"|"permit"|"drawing"|"crew"|"quote";duration:number|null;start_on:string|null;due_on:string|null;source_url:string;dependencies:string[];crew_pool:string|null;crew_count:number|null;fingerprint:string};
+export type ScheduleSource={key:string;label:string;kind:"scope"|"permit"|"drawing"|"crew"|"quote"|"procurement";duration:number|null;start_on:string|null;due_on:string|null;source_url:string;dependencies:string[];crew_pool:string|null;crew_count:number|null;fingerprint:string};
 export type ScheduleTask={code:string;label:string;phase:"precon"|"construction"|"closeout";source_key:string|null;source_url:string;duration:number;predecessors:string;estimate_code:string;crew_limit:number|null};
 export type ScheduleResultRow={code:string;label:string;phase:ScheduleTask["phase"];source_key:string|null;estimate_code:string;start:string;finish:string;duration:number;float:number;critical:boolean};
 export type PreconSchedule={id:string;engagement_id:string;revision:string;start_on:string;work_week:WorkWeek;nonworking_dates:string[];recovery_dates:string[];tasks:ScheduleTask[];source_snapshot:ScheduleSource[];forecast:ScheduleResultRow[];weeks:{precon:number;construction:number;closeout:number};review_url:string;created_at:string;created_by:string};

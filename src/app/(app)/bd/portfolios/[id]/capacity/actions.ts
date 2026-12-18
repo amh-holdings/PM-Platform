@@ -3,6 +3,7 @@ import {revalidatePath} from "next/cache";
 import {bdClient} from "@/lib/bd-db";
 import {createClient} from "@/lib/supabase/server";
 import {readDbRole} from "@/lib/roles-server";
+import {feeInputCents} from "@/lib/service-fees";
 import {ENTITLEMENT_UNITS,type RetainerEntitlement} from "@/lib/retainer-capacity";
 import type {BdFormState} from "../../../form-state";
 
@@ -61,4 +62,15 @@ export async function saveTeamAvailability(portfolio:string,company:"AHC"|"AMH",
   available_hours:Number(val(form,"hours")),source_url:val(form,"source"),
  });
  return error?{error:error.message}:refresh(portfolio);
+}
+
+export async function recordRoleCost(portfolio:string,entitlement:string,planId:string,phase:"plan"|"actual",_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil"||!(await hasEntitlement(portfolio,entitlement))||form.get("confirm")!=="on")return {error:"Confirm the reviewed role evidence."};
+ const db=bdClient(createClient());
+ const plan=await db.from("service_retainer_usage").select("id").eq("id",planId).eq("entitlement_id",entitlement).maybeSingle();if(!plan.data)return {error:"Task unavailable in this portfolio."};
+ try{
+  const rate=feeInputCents(val(form,"rate"));if(rate===null)return {error:"Supply reviewed hourly rate."};
+  const {error}=await db.from("service_retainer_role_costs").insert({plan_id:planId,phase,role_name:val(form,"role"),traditional_hours:phase==="plan"?num(form,"traditional"):null,assisted_hours:phase==="plan"?num(form,"assisted"):null,actual_hours:phase==="actual"?num(form,"actual"):null,rate_cents:rate,rate_source:val(form,"rate_source"),evidence_url:val(form,"evidence"),source_ref:val(form,"reference"),posted_on:phase==="actual"?val(form,"posted_on"):null});
+  if(error)return {error:error.message};revalidatePath(`/bd/portfolios/${portfolio}/report`);return refresh(portfolio);
+ }catch(error){return {error:error instanceof Error?error.message:"Invalid role cost."};}
 }

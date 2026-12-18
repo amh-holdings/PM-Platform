@@ -50,3 +50,9 @@ export function clientCapacityCsv(fees:FeeRevision[],entitlements:RetainerEntitl
  // remaining capacity can stay numeric in spreadsheets. User text is escaped.
  return rows.map((row,rowIndex)=>row.map((cell,column)=>rowIndex>0&&column>=5?`"${cell}"`:csvCell(cell)).join(",")).join("\r\n")+"\r\n";
 }
+
+export type RetainerRoleCost={id:string;plan_id:string;phase:"plan"|"actual";role_name:string;traditional_hours:number|null;assisted_hours:number|null;actual_hours:number|null;rate_cents:number;rate_source:string;evidence_url:string;source_ref:string;posted_on:string|null;ledger_id:string|null;created_at:string;created_by:string};
+export function roleCostTotal(rows:RetainerRoleCost[]){
+ const total=(hours:"traditional_hours"|"assisted_hours"|"actual_hours")=>rows.reduce((sum,row)=>sum+Math.round(Number(row[hours]??0)*Number(row.rate_cents)),0);
+ return {traditionalCents:total("traditional_hours"),assistedCents:total("assisted_hours"),actualCents:total("actual_hours"),actualHours:rows.reduce((sum,row)=>sum+Number(row.actual_hours??0),0)};
+}

@@ -67,3 +67,9 @@ export async function applyUtilityForecast(id:string,caseId:string,eventId:strin
  revalidatePath("/bd/engagements/"+id+"/permits");
  return refresh(id);
 }
+
+export async function recordUtilityApplicationRevision(id:string,caseId:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil"||!(await utilityCaseBelongs(id,caseId)))return {error:"Not authorized for this case."};
+ const {error}=await bdClient(createClient()).from("service_utility_application_revisions").insert({case_id:caseId,permit_application_id:val(form,"application"),revision:val(form,"revision"),poi:val(form,"poi"),mw_ac:num(form,"mw_ac"),mw_dc:num(form,"mw_dc"),export_mw:num(form,"export_mw"),charging_mw:num(form,"charging_mw"),applicability_note:val(form,"note"),source_url:val(form,"source")});
+ if(error)return {error:error.message};revalidatePath(`/bd/engagements/${id}/precon-schedule`);return refresh(id);
+}
