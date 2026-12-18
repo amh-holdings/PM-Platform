@@ -1,10 +1,11 @@
 import Link from "next/link";
 import {notFound} from "next/navigation";
+import {takeoffClient} from "@/lib/takeoff-db";
 import {bdClient} from "@/lib/bd-db";
 import {createClient} from "@/lib/supabase/server";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty,Field} from "../../../_components/fields";
-import {recordFeasibility,retrieveSiteSources,uploadFeasibilityLayout} from "./actions";
+import {recordFeasibility,retrieveSiteSources,uploadFeasibilityLayout,generateDrawingOverlay} from "./actions";
 import {SCORECARD_FACTORS} from "@/lib/feasibility-review";
 
 export const maxDuration=30;
@@ -12,15 +13,21 @@ const control="block w-full rounded-md border bg-background p-2 text-sm";
 const technologyLabels={ground_mount:"Ground mount PV",rooftop:"Rooftop PV",bess_screening:"BESS screening",other:"Other"};
 
 export default async function FeasibilityPage({params}:{params:{id:string}}){
-  const db=bdClient(createClient());
+  const client=createClient(),db=bdClient(client),takeoff=takeoffClient(client);
   const [engagement,records,reviews,layouts]=await Promise.all([
-    db.from("service_engagements").select("service_codes").eq("id",params.id).maybeSingle(),
+    db.from("service_engagements").select("service_codes,opportunity_id,project_id").eq("id",params.id).maybeSingle(),
     db.from("engineering_site_records").select("*").eq("engagement_id",params.id).in("status",["open","verified","resolved"]),
     db.from("feasibility_review_versions").select("*").eq("engagement_id",params.id).order("reviewed_at",{ascending:false}),
     db.from("feasibility_layout_evidence").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   ]);
   if(!engagement.data?.service_codes.includes("feasibility"))notFound();
   if(records.error||reviews.error||layouts.error)return <Card><Empty>Feasibility records are unavailable.</Empty></Card>;
+  let opportunity=engagement.data.opportunity_id;
+  if(!opportunity&&engagement.data.project_id){const linked=await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).maybeSingle();opportunity=linked.data?.id??null;}
+  const geoSources=opportunity?await takeoff.from("takeoff_sources").select("id,file_name").eq("opportunity_id",opportunity).eq("source_crs_label","EPSG:4326"):null;
+  const sourceIds=geoSources?.data?.map(source=>source.id)??[];
+  const geoLayers=sourceIds.length?await takeoff.from("takeoff_layers").select("id,name,geometry_type,source_id").in("source_id",sourceIds):null;
+  const layerOptions=geoLayers?.data??[];
   return <main className="space-y-5">
     <Link href={"/bd/engagements/"+params.id} className="text-sm underline">Engagement dashboard</Link>
     <h1 className="text-2xl font-semibold">Site feasibility review</h1>
@@ -42,7 +49,16 @@ export default async function FeasibilityPage({params}:{params:{id:string}}){
     </Card>
     <Card title="Aerial and layout evidence">
       <p className="text-sm text-muted-foreground">Upload a reviewed, annotated aerial or concept layout with the source and date. Files stay in the restricted feasibility bucket.</p>
-      {layouts.data.map(layout=><p key={layout.id} className="text-sm"><a className="underline" href={layout.source_url}>{layout.title}</a> · {layout.source_date}</p>)}
+      {layouts.data.map(layout=><p key={layout.id} className="text-sm"><a className="underline" href={layout.source_url}>{layout.title}</a> · {layout.source_date}{layout.boundary_layer_id&&<> · {Number(layout.mapped_acres).toFixed(2)} mapped acres · {Number(layout.mapped_perimeter_ft).toFixed(0)} LF rings · aerial {layout.aerial_status?.replaceAll("_"," ")}</>}</p>)}
+      <details className="rounded border p-3"><summary className="cursor-pointer font-semibold">Generate from linked takeoff drawings</summary>
+        {opportunity&&<Link href={`/bd/opportunities/${opportunity}/takeoff`} className="text-sm underline">Upload and measure georeferenced drawings in takeoff</Link>}
+        {layerOptions.length?<ActionForm action={generateDrawingOverlay.bind(null,params.id)} submitLabel="Generate planning overlay">
+          <Field label="Boundary polygon layer" htmlFor="boundary" required><select id="boundary" name="boundary" className={control} required><option value="">Choose measured boundary</option>{layerOptions.filter(layer=>["Polygon","MultiPolygon"].includes(layer.geometry_type??"")).map(layer=><option value={layer.id} key={layer.id}>{layer.name} · {geoSources?.data?.find(source=>source.id===layer.source_id)?.file_name}</option>)}</select></Field>
+          <fieldset className="space-y-1"><legend className="font-medium text-sm">Optional layout layers (choose distinct layers)</legend>{layerOptions.map(layer=><label key={layer.id} className="block text-sm"><input type="checkbox" name="overlay" value={layer.id}/> {layer.name}</label>)}</fieldset>
+          <div className="grid gap-2 sm:grid-cols-2"><Field label="Layout title" htmlFor="overlay_title" required><input id="overlay_title" name="title" className={control} required maxLength={150}/></Field><Field label="Drawing source URL" htmlFor="drawing_source" required><input id="drawing_source" name="drawing_source" type="url" className={control} required/></Field><Field label="Drawing source date" htmlFor="drawing_date" required><input id="drawing_date" name="drawing_date" type="date" className={control} required/></Field><label className="text-sm flex gap-2 items-center"><input name="aerial" type="checkbox"/> Retrieve USGS aerial backdrop</label></div>
+          <p className="text-sm text-muted-foreground">Uses the retained measured geometry. An unavailable aerial yields a labeled geometry-only image; the report still requires review.</p>
+        </ActionForm>:<Empty>No WGS84 drawing layers in the linked takeoff register.</Empty>}
+      </details>
       <ActionForm action={uploadFeasibilityLayout.bind(null,params.id)} submitLabel="Upload layout evidence">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Image (PNG or JPEG)" htmlFor="image" required><input id="image" name="image" type="file" accept="image/png,image/jpeg" required className={control}/></Field>

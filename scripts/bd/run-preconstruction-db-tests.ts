@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {renderSiteLayout} from "../../src/lib/feasibility-layout";
 import {PDFDocument} from "pdf-lib";
 import {feasibilityPdf} from "../../src/lib/feasibility-pdf";
 import {crewCalendarForecast,type CrewEstimate} from "../../src/lib/crew-estimating";
@@ -16,7 +17,7 @@ async function main(){
  const db=new PGlite();
  try{
   await db.exec(readFileSync("scripts/bd/preconstruction-fixture.sql","utf8"));
-  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9]|50)_.*\.sql$/.test(f)).sort()){
+  for(const file of readdirSync("db/migrations").filter(f=>/^01(?:0[7-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9]|5[0-9])_.*\.sql$/.test(f)).sort()){
    await db.exec(readFileSync("db/migrations/"+file,"utf8"));
    console.log("Migration checked:",file);
   }
@@ -740,6 +741,19 @@ async function main(){
   assert.equal((await q("select * from feasibility_review_versions")).length,0);
   await q("reset role");await role("phil");
   console.log("Manual feasibility review: same-site provenance, unknown utility, immutability, access and three-page PDF checked.");
+  const boundaryGeometry={type:"Polygon" as const,coordinates:[[[-75,40],[-74.999,40],[-74.999,40.001],[-75,40.001],[-75,40]]]};
+  const overlay=await renderSiteLayout({name:"TEST parcel",geometries:[boundaryGeometry]},[],true,async()=>new Response("unavailable",{status:503}));
+  assert(overlay.areaAcres>2&&overlay.areaAcres<3);assert(overlay.perimeterFeet>1200&&overlay.perimeterFeet<1500);assert.equal(overlay.aerialStatus,"unavailable");assert.equal(overlay.png.subarray(1,4).toString(),"PNG");
+  const [{id:layoutDrawing}]=await q<{id:string}>("insert into takeoff_sources(opportunity_id) values($1) returning id",[id(222)]);
+  const [{id:layoutLayer}]=await q<{id:string}>("insert into takeoff_layers(source_id) values($1) returning id",[layoutDrawing]);
+  const [{id:unrelatedDrawing}]=await q<{id:string}>("insert into takeoff_sources(opportunity_id) values($1) returning id",[opp]);
+  const [{id:unrelatedLayer}]=await q<{id:string}>("insert into takeoff_layers(source_id) values($1) returning id",[unrelatedDrawing]);
+  const generatedPath=rapidEngagement+"/"+id(774)+".png";
+  await q("set role authenticated");await q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[generatedPath]);
+  const generateOverlay=(layer:string)=>q(`insert into feasibility_layout_evidence(engagement_id,storage_path,title,source_url,source_date,boundary_layer_id,mapped_acres,mapped_perimeter_ft,aerial_status,aerial_source_url)
+    values($1,$2,'TEST generated overlay','https://example.invalid/drawing','2020-01-01',$3,$4,$5,'unavailable',$6)`,[rapidEngagement,generatedPath,layer,overlay.areaAcres,overlay.perimeterFeet,overlay.url]);
+  await assert.rejects(()=>generateOverlay(unrelatedLayer),/Drawing layer must belong/);await generateOverlay(layoutLayer);await q("reset role");
+  console.log("Georeferenced parcel overlay: exact ellipsoid area and perimeter, provider outage fallback and cross-site layer denial checked.");
   const layoutPath=rapidEngagement+"/"+id(770)+".png";
   await q("set role authenticated");
   await q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[layoutPath]);

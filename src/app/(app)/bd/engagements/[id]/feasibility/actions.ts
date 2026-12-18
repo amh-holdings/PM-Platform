@@ -82,3 +82,41 @@ export async function uploadFeasibilityLayout(id:string,_previous:BdFormState,fo
  revalidatePath("/bd/engagements/"+id+"/feasibility");
  return {saved:Date.now()};
 }
+
+export async function generateDrawingOverlay(id:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const client=createClient(),db=bdClient(client);
+ const {takeoffClient}=await import("@/lib/takeoff-db");const takeoff=takeoffClient(client);
+ const engagement=await db.from("service_engagements").select("opportunity_id,project_id,service_codes").eq("id",id).maybeSingle();
+ if(!engagement.data?.service_codes.includes("feasibility"))return {error:"Feasibility scope unavailable."};
+ let opportunity=engagement.data.opportunity_id;
+ if(!opportunity&&engagement.data.project_id){const linked=await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).maybeSingle();opportunity=linked.data?.id??null;}
+ if(!opportunity)return {error:"No linked opportunity drawing register."};
+ const boundary=String(form.get("boundary")??""),overlays=form.getAll("overlay").map(String),ids=[boundary,...overlays];
+ if(!boundary||ids.length>9||new Set(ids).size!==ids.length)return {error:"Choose distinct boundary and layout layers."};
+ const sources=await takeoff.from("takeoff_sources").select("id,source_crs_label").eq("opportunity_id",opportunity);
+ if(sources.error)return {error:sources.error.message};
+ const sourceIds=sources.data.filter(source=>source.source_crs_label==="EPSG:4326").map(source=>source.id);
+ if(!sourceIds.length)return {error:"Upload a georeferenced drawing in the takeoff workspace."};
+ const layers=await takeoff.from("takeoff_layers").select("id,name,feature_count").in("source_id",sourceIds).in("id",ids);
+ if(layers.error||layers.data.length!==ids.length)return {error:"Drawing layers must belong to this site and use WGS84."};
+ try{
+  const drawings=await Promise.all(ids.map(async layerId=>{
+   const layer=layers.data.find(item=>item.id===layerId)!;
+   if(layer.feature_count>1000)throw Error("Drawing layer exceeds the planning overlay limit.");
+   const result=await takeoff.from("takeoff_features").select("geojson").eq("layer_id",layerId).limit(1001);
+   if(result.error||result.data.length!==layer.feature_count)throw Error("Drawing layer is incomplete; verify the takeoff import.");
+   return {name:layer.name,geometries:result.data.map(row=>row.geojson as unknown as import("geojson").Geometry)};
+  }));
+  const {renderSiteLayout}=await import("@/lib/feasibility-layout");
+  const result=await renderSiteLayout(drawings[0],drawings.slice(1),form.get("aerial")==="on");
+  const path=id+"/"+crypto.randomUUID()+".png",storage=client.storage.from("rapid-feasibility-layouts");
+  const uploaded=await storage.upload(path,result.png,{contentType:"image/png",upsert:false});
+  if(uploaded.error)return {error:uploaded.error.message};
+  const saved=await db.from("feasibility_layout_evidence").insert({engagement_id:id,storage_path:path,title:String(form.get("title")??"").trim(),
+   source_url:String(form.get("drawing_source")??"").trim(),source_date:String(form.get("drawing_date")??""),boundary_layer_id:boundary,overlay_layer_ids:overlays,
+   mapped_acres:result.areaAcres,mapped_perimeter_ft:result.perimeterFeet,aerial_status:result.aerialStatus,aerial_source_url:result.url});
+  if(saved.error){await storage.remove([path]);return {error:saved.error.message};}
+  revalidatePath("/bd/engagements/"+id+"/feasibility");return {saved:Date.now()};
+ }catch(error){return {error:error instanceof Error?error.message:"Could not generate drawing overlay."};}
+}

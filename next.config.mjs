@@ -8,7 +8,7 @@ const nextConfig = {
     // pdf.js resolves its worker, standard fonts and cmaps relative to its
     // own package directory at runtime. Bundling rewrites those paths and the
     // lookups fail, so it stays an external require on the server.
-    serverComponentsExternalPackages: ["pdfjs-dist"],
+    serverComponentsExternalPackages: ["pdfjs-dist", "@napi-rs/canvas"],
     // The worker is imported by its package path so the tracer can follow it,
     // but naming it here as well costs nothing and means a tracer change can
     // never quietly strand it. Without the file the PDF reader fails only in

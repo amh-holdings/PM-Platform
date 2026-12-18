@@ -52,6 +52,15 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
 
     const intake=await seed("engineering_site_records",{engagement_id:engagement.id,kind:"intake",title:"TEST reviewed ground mount intake",notes:"Synthetic source and parcel",source_url:source,status:"verified",reviewed_on:"2020-01-01",created_by:activeReviewerId});
     await page.goto(route("/bd/engagements/"+engagement.id+"/feasibility"));
+    const drawing=await seed("takeoff_sources",{opportunity_id:opportunity.id,company_id:client.id,kind:"geojson",file_name:"TEST site boundary.geojson",source_crs_label:"EPSG:4326",uploaded_by:activeReviewerId});
+    const boundary=await seed("takeoff_layers",{source_id:drawing.id,company_id:client.id,name:"TEST property boundary",geometry_type:"Polygon",feature_count:1});
+    await seed("takeoff_features",{layer_id:boundary.id,company_id:client.id,geojson:{type:"Polygon",coordinates:[[[-75,40],[-74.999,40],[-74.999,40.001],[-75,40.001],[-75,40]]]},properties:{name:"TEST property boundary"}});
+    await page.reload();await page.locator("summary").filter({hasText:"Generate from linked takeoff drawings"}).click();
+    const generated=form("Generate planning overlay");await generated.locator('[name="boundary"]').selectOption(boundary.id);
+    await fill(generated,{title:"TEST generated drawing overlay",drawing_source:source,drawing_date:"2020-01-01"});
+    await generated.getByRole("button",{name:"Generate planning overlay"}).click();
+    await page.getByRole("link",{name:"TEST generated drawing overlay",exact:true}).waitFor();
+    const generatedLayout=await find("feasibility_layout_evidence","engagement_id",engagement.id);assert.equal(generatedLayout.boundary_layer_id,boundary.id);assert(Number(generatedLayout.mapped_acres)>2);
     const layoutForm=form("Upload layout evidence");
     await layoutForm.locator('[name="image"]').setInputFiles({
       name:"synthetic.png",mimeType:"image/png",
