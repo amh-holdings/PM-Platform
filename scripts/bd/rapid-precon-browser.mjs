@@ -394,6 +394,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     for(const kind of ["research","ahj_meeting","portal_audit","signatures","schedule_confirmed"]){
       await seed("service_permit_events",{permit_id:application.id,kind,event_on:"2020-01-01",reference:"TEST "+kind,notes:"TEST retained protocol evidence",source_url:source,created_by:activeReviewerId});
     }
+    await seed("service_permit_checklist",{permit_id:application.id,title:"TEST complete utility submission checklist",required:true,evidence_url:source,verified_on:"2020-01-01",created_by:activeReviewerId});
     const checklist=await db.from("service_permit_checklist").update({evidence_url:source,verified_on:"2020-01-01"}).eq("permit_id",application.id);assert.ifError(checklist.error);
     await page.goto(route("/bd/engagements/"+engagement.id+"/permits"));
     const transition=async(status,reference,expected,applicationId=null)=>{
@@ -420,6 +421,18 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await recordEvent("requirement_resolved","TEST study resolved current revision",requirement.id);await recordEvent("authorization","TEST utility authorization");
     await page.getByText("Authorization recorded",{exact:true}).waitFor();
     await page.goto(route("/bd/engagements/"+engagement.id+"/permits"));await transition("approved","TEST actual approval","Approved");
+    const utilityEvidence=await seed("engineering_site_records",{engagement_id:engagement.id,kind:"interconnection",title:"TEST reviewed utility authorization",notes:"TEST isolated utility authorization",source_url:source,status:"verified",reviewed_on:"2020-01-06",created_by:activeReviewerId});
+    const intake=await db.from("engineering_site_records").select("id").eq("engagement_id",engagement.id).eq("kind","intake").single();assert.ifError(intake.error);
+    const layout=await find("feasibility_layout_evidence","engagement_id",engagement.id);
+    await page.goto(route("/bd/engagements/"+engagement.id+"/feasibility"));
+    const assessment=form("Record reviewed revision");
+    await assessment.locator('[name="layout"]').selectOption(layout.id);
+    await fill(assessment,{revision:"2",address:"TEST Synthetic address",latitude:"40",longitude:"-75",parcel_ids:"TEST parcel",size_basis:"TEST reviewed planning size",rationale:"TEST advance after utility authorization",layout_note:"TEST concept layout",planning_note:"TEST reviewed planning assumptions",review_url:source,next_steps:"TEST complete scoped procurement and delivery"});
+    await assessment.locator('[name="decision"]').selectOption("advance");await assessment.locator('[name="utility_capacity"]').selectOption("documented");
+    for(const factor of ["size_fit","incentive","environmental","interconnection","site_control","zoning","community","floodplain"])await assessment.locator(`[name="reason_${factor}"]`).fill("TEST scoped reviewed evidence and assumptions.");
+    await assessment.locator('[name="rating_interconnection"]').selectOption("green");
+    for(const id of [intake.data.id,utilityEvidence.id])await assessment.locator(`[name="source"][value="${id}"]`).check();
+    await assessment.getByRole("button",{name:"Record reviewed revision"}).click();await ensure("h2","TEST Synthetic address · 2");
     await page.goto(route("/bd/engagements/"+engagement.id));
     const {data:milestones,error:milestoneError}=await db.from("service_engagement_milestones").select("milestone_key,label,status").eq("engagement_id",engagement.id);assert.ifError(milestoneError);
     for(const milestone of milestones.filter(m=>m.status!=="verified")){
@@ -443,7 +456,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await integrated.getByRole("button",{name:"Calculate and freeze schedule"}).click();await page.getByText("TEST EPC current schedule · Reviewed",{exact:true}).waitFor();
     const currentSchedule=await find("precon_schedule_versions","engagement_id",engagement.id);assert.equal(currentSchedule.revision,"TEST EPC current schedule");
     const revisionArticle=page.locator("article").filter({has:page.getByText("TEST EPC current schedule · Reviewed",{exact:true})});
-    const apply=revisionArticle.locator("form");await apply.locator('[name="confirm"]').check();await apply.getByRole("button",{name:"Apply reviewed GC phase durations"}).click();await apply.getByRole("button",{name:"Apply reviewed GC phase durations"}).waitFor();
+    const apply=revisionArticle.locator("form");await apply.locator('[name="confirm"]').check();await apply.getByRole("button",{name:"Apply reviewed GC phase durations"}).click();await apply.locator('[name="confirm"]').waitFor();await page.waitForFunction(()=>!document.querySelector("article form input[name=confirm]:checked"));
+    const applied=await db.from("bid_sheets").select("precon_weeks,construction_weeks,closeout_weeks,notes").eq("id",estimateSheet.id).single();assert.ifError(applied.error);assert(applied.data.notes.includes(currentSchedule.id));assert.equal(Number(applied.data.construction_weeks),Number(currentSchedule.weeks.construction));
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/proposals"));await page.locator("summary").filter({hasText:"Freeze current estimate"}).click();
     const frozen=form("Create frozen draft");await frozen.locator('[name="revision_type"]').selectOption("final");await frozen.locator('[name="equipment_basis"]').selectOption("epc_furnished");
     await fill(frozen,{expected_decision_date:"2027-01-15",client_scope:"TEST scoped EPC planning and reviewed construction estimate",valid_until:"2027-12-31",client_schedule:"TEST current integrated schedule",client_clarifications:"TEST scoped delivery",exclusions:"TEST licensed engineering production excluded from this contracted scope"});
@@ -452,11 +466,13 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await form("Request review").getByRole("button",{name:"Request review"}).click();await page.getByRole("button",{name:"Approve price"}).waitFor();
     const evidenceForms=form("Record price evidence");while(await evidenceForms.count()){
       const evidence=evidenceForms.first();await fill(evidence,{source_url:source,review_note:"TEST reviewed frozen source, direct crew cost and GC reconciliation"});
-      const prior=await evidenceForms.count();await evidence.getByRole("button",{name:"Record price evidence"}).click();await page.waitForFunction(n=>Array.from(document.querySelectorAll("button")).filter(b=>b.textContent==="Record price evidence").length<n,prior);
+      const prior=await page.getByRole("link",{name:"Reviewed evidence",exact:true}).count();await evidence.getByRole("button",{name:"Record price evidence"}).click();await page.waitForFunction(n=>Array.from(document.querySelectorAll("a")).filter(a=>a.textContent==="Reviewed evidence").length>n,prior);
     }
     await form("Approve price").getByRole("button",{name:"Approve price"}).click();
     await page.getByText(/final \/ approved/).waitFor();
     approvedProposalId=draft.id;const approved=await db.from("bd_proposal_drafts").select("status,price").eq("id",draft.id).single();assert.ifError(approved.error);assert.equal(approved.data.status,"approved");
+    const submission=page.locator("form").filter({has:page.locator(`input[id="date_${draft.id}"]`)});await fill(submission,{submitted_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),proposal_url:source});
+    await submission.locator('[name="confirm_submitted"]').check();await submission.getByRole("button",{name:"Record actual submission"}).click();await page.getByText(/final \/ submitted/).waitFor();
     await page.goto(route("/bd/engagements/"+engagement.id+"/handoff"));
     const financial=form("Freeze reviewed scenario");await financial.locator('[name="schedule_version_id"]').selectOption(currentSchedule.id);await financial.locator('[name="proposal_id"]').selectOption(draft.id);
     await fill(financial,{revision:"TEST final EPC finance",owner_terms:"30",owner_retainage:"10",retainage_month:"2027-12",schedule_source:source,budget_source:source,review_source:source});
@@ -470,7 +486,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const handoff=form("Freeze handoff review");await handoff.locator('[name="finance"]').selectOption(currentFinance.id);
     await fill(handoff,{handoff_revision:"TEST EPC reviewed",recipient:"TEST receiving EPC",scope_review:source,drawing_review:source,procurement_review:source,risk_review:source,client_summary:"TEST scoped preconstruction received and reviewed; engineering production excluded."});
     await handoff.getByRole("button",{name:"Freeze handoff review"}).click();await ensure("h2","TEST EPC reviewed · TEST receiving EPC · Reviewed package");
-    const positive=await find("preaward_handoff_versions","engagement_id",engagement.id);assert.equal(positive.snapshot.readiness,"reviewed_package");assert.equal(positive.snapshot.schedule_ready,true);assert.equal(positive.snapshot.proposal_ready,true);assert.equal(positive.snapshot.pending_utility,0);assert.doesNotMatch(JSON.stringify(positive.snapshot),/cost_cents|cost_terms|margin_pct/);
+    const positive=await find("preaward_handoff_versions","engagement_id",engagement.id);assert.equal(positive.snapshot.readiness,"reviewed_package");assert.equal(positive.snapshot.schedule_ready,true);assert.equal(positive.snapshot.feasibility_ready,true);assert.equal(positive.snapshot.proposal_ready,true);assert.equal(positive.snapshot.pending_utility,0);assert.doesNotMatch(JSON.stringify(positive.snapshot),/cost_cents|cost_terms|margin_pct/);
     await page.screenshot({path:"horizon-browser-artifacts/rapid-epc-ready-handoff.png",fullPage:true});
   });
 

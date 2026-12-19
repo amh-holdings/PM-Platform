@@ -16,6 +16,7 @@ export type PreawardSnapshot={
  pending_milestones:number;pending_drawings:number;pending_permits:number;pending_utility:number;open_risks:number;proposal_ready:boolean;
  readiness:"reviewed_package"|"blocked";
  pending_procurement?:number;procurement?:Array<{package:string;title:string;status:string;needed_on:string|null;lead_workdays:number}>;developer_review_current?:boolean;developer_bid_review?:{revision:string;comparison_basis:string;rationale:string;scope_gaps:string;bids:import("./precon-sourcing").DeveloperBidRow[]};
+ feasibility_ready?:boolean;feasibility_revision?:string|null;feasibility_decision?:string|null;
  schedule_ready?:boolean;schedule_revision?:string; schedule?:Array<{label:string;phase:string;start:string;finish:string;critical:boolean}>;
  scope_status?:Array<{label:string;status:string;due_on:string|null}>;
  package_work?:Array<{label:string;status:string;due_on:string|null}>;

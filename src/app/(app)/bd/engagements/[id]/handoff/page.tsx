@@ -85,6 +85,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
    {!handoffs.data.length?<Empty>No handoff review records.</Empty>:handoffs.data.map(h=><article key={h.id} className="rounded-md border p-3 text-sm">
     <h2 className="font-semibold">{h.revision} · {h.recipient} · {h.snapshot.readiness==="blocked"?"Blocked":"Reviewed package"}</h2>
     <p>Open milestones {h.snapshot.pending_milestones} · Drawings {h.snapshot.pending_drawings} · Permits {h.snapshot.pending_permits} · Utility {h.snapshot.pending_utility} · Risks {h.snapshot.open_risks}</p>
+    {h.snapshot.feasibility_ready!==undefined&&<p>{h.snapshot.feasibility_ready?`Reviewed feasibility ${h.snapshot.feasibility_revision}`:"Current feasibility decision requires review"}</p>}
     {h.snapshot.schedule_ready!==undefined&&<p>{h.snapshot.schedule_ready?`Reviewed schedule ${h.snapshot.schedule_revision}`:"Reviewed current schedule required"}</p>}
     <p>{h.snapshot.proposal_ready?"Owner budget basis reviewed":"Owner proposal approval required"}</p>
     <p className="whitespace-pre-wrap">{h.client_summary}</p>
