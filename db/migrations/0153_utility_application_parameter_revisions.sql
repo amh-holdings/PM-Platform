@@ -8,9 +8,10 @@ create table public.service_utility_application_revisions(
  applicability_note text not null check(length(btrim(applicability_note)) between 1 and 2000),source_url text not null check(source_url ~* '^https?://[^[:space:]]+$'),
  created_at timestamptz not null default now(),created_by uuid not null default auth.uid() references public.profiles(id),unique(case_id,revision)
 );
-create function public.validate_utility_application_revision() returns trigger language plpgsql set search_path='' as $$
+create function public.validate_utility_application_revision() returns trigger language plpgsql security definer set search_path='' as $$
 declare p uuid;
 begin
+ if auth.uid() is null or public.current_user_role()::text is distinct from 'phil' then raise exception 'Not authorized';end if;
  select permit_id into p from public.service_interconnection_cases where id=new.case_id;
  if p is null then raise exception 'Utility case unavailable';end if;
  perform id from public.service_permits where id=p for update;
@@ -18,6 +19,7 @@ begin
  if exists(select 1 from public.service_permit_events where permit_id=p and kind='submitted' and related_event_id=new.permit_application_id) then raise exception 'Application revision already submitted';end if;
  return new;
 end $$;
+revoke execute on function public.validate_utility_application_revision() from public,anon,authenticated;
 create trigger utility_application_revision_validate before insert on public.service_utility_application_revisions for each row execute function public.validate_utility_application_revision();
 create trigger utility_application_revision_immutable before update or delete on public.service_utility_application_revisions for each row execute function public.bd_manifest_immutable();
 alter table public.service_utility_application_revisions enable row level security;
@@ -32,9 +34,10 @@ create function public.current_utility_revision(p_case uuid) returns uuid langua
 $$;
 revoke execute on function public.current_utility_revision(uuid) from public,anon;
 grant execute on function public.current_utility_revision(uuid) to authenticated;
-create function public.bind_utility_revision_event() returns trigger language plpgsql set search_path='' as $$
+create function public.bind_utility_revision_event() returns trigger language plpgsql security definer set search_path='' as $$
 declare p uuid;
 begin
+ if auth.uid() is null or public.current_user_role()::text is distinct from 'phil' then raise exception 'Not authorized';end if;
  select permit_id into p from public.service_interconnection_cases where id=new.case_id;
  perform id from public.service_permits where id=p for update;
  new.application_revision_id:=public.current_utility_revision(new.case_id);
@@ -44,6 +47,7 @@ begin
  end if;
  return new;
 end $$;
+revoke execute on function public.bind_utility_revision_event() from public,anon,authenticated;
 create trigger application_revision_event before insert on public.service_utility_events for each row execute function public.bind_utility_revision_event();
 create function public.enforce_current_utility_submission() returns trigger language plpgsql set search_path='' as $$
 declare latest uuid;

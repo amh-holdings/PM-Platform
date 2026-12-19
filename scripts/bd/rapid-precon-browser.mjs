@@ -190,8 +190,11 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const secondConfirm=await db.from("rfp_bidders").update({lines_confirmed_at:new Date().toISOString()}).eq("id",secondBidder.id);assert.ifError(secondConfirm.error);
     const secondQuote=await find("rfp_bid_versions","bidder_id",secondBidder.id);
     const secondVendor=await seed("bd_vendor_revisions",{operating_company:"AMH",vendor_key:"test second epc vendor",legal_name:"TEST second EPC vendor",status:"reviewed",trade:"civil",verification_url:source,verified_on:new Date().toISOString().slice(0,10),notes:"TEST qualified",qualification_scope:"TEST civil scope",qualification_expires_on:"2027-12-31",created_by:activeReviewerId});
-    await seed("bd_quote_vendor_reviews",{quote_version_id:secondQuote.id,vendor_revision_id:secondVendor.id,opportunity_id:opportunity.id,coverage_pct:100,scope_gaps:"TEST comparable scope",valid_until:"2027-12-31",reviewed_on:new Date().toISOString().slice(0,10),review_source:source,created_by:activeReviewerId});
-    await page.reload();const comparison=form("Freeze advisory bid comparison");
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/quote-qualification"));
+    const secondQualification=form("Save quote coverage review");await secondQualification.locator('[name="quote"]').selectOption(secondQuote.id);await secondQualification.locator('[name="vendor"]').selectOption(secondVendor.id);
+    await fill(secondQualification,{coverage:"100",gaps:"TEST comparable scope",valid_until:"2027-12-31",reviewed_on:new Date().toISOString().slice(0,10),source});
+    await secondQualification.locator('[name="confirm"]').check();await secondQualification.getByRole("button",{name:"Save quote coverage review"}).click();await ensure("strong","Coverage 100%");
+    await page.goto(route("/bd/engagements/"+engagement.id+"/preaward-sourcing"));const comparison=form("Freeze advisory bid comparison");
     for(const q of [quote,secondQuote])await comparison.locator(`[name="quote"][value="${q.id}"]`).check();
     await comparison.locator('[name="recommended"]').selectOption(quote.id);await fill(comparison,{revision:"TEST advisory comparison",basis:"TEST civil same scope",gaps:"TEST reviewed gaps",rationale:"TEST independent owner recommendation",source});
     await comparison.locator('[name="confirm"]').check();await comparison.getByRole("button",{name:"Freeze advisory bid comparison"}).click();

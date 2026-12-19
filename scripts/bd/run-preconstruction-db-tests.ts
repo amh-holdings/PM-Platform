@@ -1003,7 +1003,9 @@ async function main(){
     where permit_id=$1 and title='TEST utility application'`,[utilityPermit.id]);
   const [{id:utilityApplication}]=await q<{id:string}>(`insert into service_permit_events(permit_id,kind,event_on,reference,notes,source_url)
     values($1,'application','2020-01-04','TEST utility application','TEST revision','https://example.invalid/application') returning id`,[utilityPermit.id]);
+  await q("set role authenticated");
   const [{id:utilityRevision1}]=await q<{id:string}>(`insert into service_utility_application_revisions(case_id,permit_application_id,revision,poi,mw_ac,mw_dc,export_mw,applicability_note,source_url) values($1,$2,'1','TEST POI',5,6,5,'TEST sourced parameters','https://example.invalid/revision') returning id`,[utilityCase,utilityApplication]);
+  await q("reset role");
   await utilityStatus("ready","Ready");await utilityStatus("submitted","Submitted",utilityApplication);await utilityStatus("agency_review","Utility review");
   await utilityEvent("deposit","Receipt 1",null,120000);
   await utilityEvent("study_fee","Receipt 2",study,34567);
