@@ -487,6 +487,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await fill(handoff,{handoff_revision:"TEST EPC reviewed",recipient:"TEST receiving EPC",scope_review:source,drawing_review:source,procurement_review:source,risk_review:source,client_summary:"TEST scoped preconstruction received and reviewed; engineering production excluded."});
     await handoff.getByRole("button",{name:"Freeze handoff review"}).click();await ensure("h2","TEST EPC reviewed · TEST receiving EPC · Reviewed package");
     const positive=await find("preaward_handoff_versions","engagement_id",engagement.id);assert.equal(positive.snapshot.readiness,"reviewed_package");assert.equal(positive.snapshot.schedule_ready,true);assert.equal(positive.snapshot.feasibility_ready,true);assert.equal(positive.snapshot.proposal_ready,true);assert.equal(positive.snapshot.pending_utility,0);assert.doesNotMatch(JSON.stringify(positive.snapshot),/cost_cents|cost_terms|margin_pct/);
+    const manifest=await page.request.get(route("/bd/engagements/"+engagement.id+"/handoff/"+positive.id+"/export?format=csv"));
+    assert.equal(manifest.status(),200);const csv=await manifest.text();assert.match(csv,/"Feasibility revision","2"/);assert.match(csv,/"Feasibility decision","advance"/);assert.doesNotMatch(csv,/cost_cents|cost_terms|margin_pct/);
     await page.screenshot({path:"horizon-browser-artifacts/rapid-epc-ready-handoff.png",fullPage:true});
   });
 
@@ -535,7 +537,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     assert.doesNotMatch(clientCapacity,/TEST person|TEST task|example.invalid|TEST actual usage/);
     const otherCompanyExport=await page.request.get(route("/bd/portfolios/"+portfolio.id+"/capacity/client?company=AHC&period=2026-01"));
     assert.equal(otherCompanyExport.status(),200);assert.doesNotMatch(await otherCompanyExport.text(),/Portfolio total/);
-    const secondSite=await seed("bd_opportunities",{name:"TEST Rapid second retainer site",company_id:client.id,portfolio_id:portfolio.id,stage:"lead",state:"DE"});
+    const secondSite=await seed("bd_opportunities",{name:"TEST Rapid second retainer site",company_id:client.id,portfolio_id:portfolio.id,stage:"lead",state:"DE",next_follow_up_date:"2027-01-15"});
     const secondEngagement=await seed("service_engagements",{opportunity_id:secondSite.id,engagement_type:"rapid_precon",operating_company:"AMH",service_codes:["commercial","sourcing"],created_by:activeReviewerId});
     await page.reload();await page.locator("summary").filter({hasText:"Allocate capacity"}).click();
     const secondAllocation=form("Save planned allocation");await secondAllocation.locator('[name="engagement"]').selectOption(secondEngagement.id);
@@ -572,8 +574,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
   });
 
   await check("Rapid cross-client report IDs cannot be reused across independent sites",async()=>{
-    const otherClient=await seed("bd_companies",{name:"TEST unrelated Rapid client",company_type:"Developer",created_by:activeReviewerId});
-    const otherOpportunity=await seed("bd_opportunities",{company_id:otherClient.id,name:"TEST unrelated client site",stage:"lead",state:"DE"});
+    const otherClient=await seed("bd_companies",{name:"TEST unrelated Rapid client",company_type:"Developer",relationship_stage:"not_contacted",next_touch_date:"2027-01-15",created_by:activeReviewerId});
+    const otherOpportunity=await seed("bd_opportunities",{company_id:otherClient.id,name:"TEST unrelated client site",stage:"lead",state:"DE",next_follow_up_date:"2027-01-15"});
     const otherEngagement=await seed("service_engagements",{opportunity_id:otherOpportunity.id,engagement_type:"rapid_precon",operating_company:"AMH",service_codes:["commercial","feasibility","sourcing"],created_by:activeReviewerId});
     for(const href of [reviewPdfHref,handoffHref,developerExportHref]){
       assert(href,"Expected retained client-safe export");

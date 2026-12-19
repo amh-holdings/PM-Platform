@@ -13,6 +13,7 @@ export async function GET(request:Request,{params}:{params:{id:string;review:str
    ["Handoff revision",data.revision],["Recipient",data.recipient],["Readiness",snapshot.readiness],
    ["Perspective",snapshot.perspective],["Owner construction budget (cents)",snapshot.owner_budget_cents],
    ["Summary",data.client_summary],["Open milestones",snapshot.pending_milestones],["Open drawings",snapshot.pending_drawings],
+   ["Feasibility revision",snapshot.feasibility_revision],["Feasibility decision",snapshot.feasibility_decision],["Feasibility reviewed",snapshot.feasibility_ready],
    ["Open permits",snapshot.pending_permits],["Open utility cases",snapshot.pending_utility],["Open risks",snapshot.open_risks],
    ["SOV item","Period","Owner amount (cents)"],...snapshot.owner_sov.map(row=>[row.label,row.period_month,row.owner_cents]),
    ["Scope work","Status","Due"],...(snapshot.scope_status??[]).map(row=>[row.label,row.status,row.due_on]),
