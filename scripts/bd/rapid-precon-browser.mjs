@@ -92,7 +92,12 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const settings=form("Save service selections");
     await settings.locator('[name="service"][value="sourcing"]').check();
     await settings.locator('[name="service"][value="permitting"]').check();
+    const savedSettings=page.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname==="/bd/engagements/"+engagement.id);
     await settings.getByRole("button",{name:"Save service selections"}).click();
+    assert((await savedSettings).ok());
+    await settings.getByRole("button",{name:"Save service selections"}).waitFor();
+    const updatedEngagement=await find("service_engagements","id",engagement.id);
+    assert(updatedEngagement.service_codes.includes("sourcing")&&updatedEngagement.service_codes.includes("permitting"));
     await page.getByRole("navigation",{name:"Project workspace"}).getByRole("link",{name:"Overview",exact:true}).click();
     await page.getByRole("link",{name:"Interconnection",exact:true}).waitFor();
     const {data:retained,error}=await db.from("engineering_site_records").select("id").eq("engagement_id",engagement.id);

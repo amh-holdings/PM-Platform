@@ -28,7 +28,7 @@ export async function RapidCommandCenter({ engagement, opportunity, opportunityE
   const [scopes, site, feasibility, drawings, permits, schedule, sources, finance, handoff, takeoffs, estimate, quotes, projectData, projectTasks, sov, clients, contract] = await Promise.all([
     db.from("service_package_scopes").select("id", { count: "exact", head: true }).eq("engagement_id", id),
     db.from("engineering_site_records").select("id", { count: "exact", head: true }).eq("engagement_id", id),
-    db.from("feasibility_review_versions").select("revision,decision").eq("engagement_id", id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    db.from("feasibility_review_versions").select("revision,decision").eq("engagement_id", id).order("reviewed_at", { ascending: false }).limit(1).maybeSingle(),
     db.from("engineering_deliverable_revisions").select("id,status").eq("engagement_id", id),
     db.from("service_permits").select("id,status").eq("engagement_id", id),
     db.from("precon_schedule_versions").select("id,revision,forecast,source_snapshot,weeks").eq("engagement_id", id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
