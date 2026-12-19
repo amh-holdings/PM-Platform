@@ -1,4 +1,5 @@
 "use server";
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
 import {revalidatePath} from "next/cache";
 import {bdClient} from "@/lib/bd-db";
 import {bidSheetClient} from "@/lib/bid-sheet-db";
@@ -37,7 +38,8 @@ export async function applyScheduleGc(id:string,scheduleId:string,_previous:BdFo
  if(!schedule.data||!engagement.data||sources.error)return {error:"Reviewed schedule unavailable."};
  const version=schedule.data;
  if(version.source_snapshot.some(s=>!sources.data.some(current=>current.key===s.key&&current.fingerprint===s.fingerprint)))return {error:"A retained source changed. Review and freeze a new schedule revision."};
- let opportunity=engagement.data.opportunity_id;if(!opportunity&&engagement.data.project_id){const linked=await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).maybeSingle();opportunity=linked.data?.id??null;}
+ const linked=await resolveEngagementOpportunity(db,engagement.data);
+ const opportunity=linked.data?.id??null;
  if(!opportunity)return {error:"No linked estimate."};
  const bid=bidSheetClient(client),sheet=await bid.from("bid_sheets").select("id,updated_at,notes").eq("opportunity_id",opportunity).maybeSingle();
  if(!sheet.data)return {error:"Start the estimate first."};
@@ -46,4 +48,15 @@ export async function applyScheduleGc(id:string,scheduleId:string,_previous:BdFo
  const result=await bid.from("bid_sheets").update({precon_weeks:version.weeks.precon,construction_weeks:version.weeks.construction,closeout_weeks:version.weeks.closeout,notes:[sheet.data.notes,note].filter(Boolean).join("\n")}).eq("id",sheet.data.id).eq("opportunity_id",opportunity).eq("updated_at",sheet.data.updated_at).select("id").single();
  if(result.error||!result.data)return {error:"Estimate changed; reload and review before applying."};
  revalidatePath(`/bd/opportunities/${opportunity}/bid-sheet`);revalidatePath(`/bd/engagements/${id}/precon-schedule`);return {saved:Date.now()};
+}
+
+export async function publishProjectSchedule(id:string,scheduleId:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil"||form.get("confirm")!=="on")return {error:"Confirm publishing the reviewed planning forecast to the empty linked project."};
+ const db=bdClient(createClient());
+ const result=await db.rpc("publish_rapid_project_schedule",{p_engagement:id,p_schedule:scheduleId,p_link_sov:form.get("link_sov")==="on"});
+ if(result.error)return {error:result.error.message};
+ const engagement=await db.from("service_engagements").select("project_id,opportunity_id").eq("id",id).maybeSingle();
+ if(engagement.data){const linked=await resolveEngagementOpportunity(db,engagement.data);const projectId=engagement.data.project_id??linked.data?.project_id;if(projectId)revalidatePath(`/projects/${projectId}`,"layout");}
+ revalidatePath(`/bd/engagements/${id}/precon-schedule`);revalidatePath(`/bd/engagements/${id}`);
+ return {saved:Date.now()};
 }

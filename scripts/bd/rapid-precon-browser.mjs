@@ -595,6 +595,49 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const wrongPortfolio=await db.from("bd_opportunities").update({portfolio_id:portfolio.id}).eq("id",otherOpportunity.id);assert(wrongPortfolio.error,"Cross-client portfolio assignment must fail at the database boundary");
   });
 
+  await check("Connected Rapid pilot: contract PDF intake, initial scope, linked estimate and PM schedule",async()=>{
+    const project=await seed("projects",{name:"TEST connected pilot",client:"TEST developer",status:"Planning"});
+    const connected=await seed("service_engagements",{project_id:project.id,operating_company:"AHC",engagement_type:"rapid_precon",service_codes:["commercial","sourcing","engineering"],created_by:activeReviewerId});
+    const base="/bd/engagements/"+connected.id;
+    await page.goto(route(base));await page.getByRole("heading",{name:"Project command center"}).waitFor();
+    await page.getByText("Create the linked estimating opportunity",{exact:true}).click();
+    const connect=form("Create linked opportunity");await connect.locator('[name="company"]').selectOption(client.id);await fill(connect,{state:"DE",follow_up:"2027-01-15"});await connect.getByRole("button",{name:"Create linked opportunity"}).click();
+    await page.getByRole("link",{name:"Opportunity",exact:true}).waitFor();
+    const linked=await find("bd_opportunities","project_id",project.id);assert.equal(linked.stage,"lead");
+    await page.goto(route(base+"/contract-intake"));
+    const {PDFDocument,StandardFonts}=await import("pdf-lib");const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica);
+    const contents=[
+      ["Contract Price. As consideration, Owner shall pay an aggregate sum of $300.00.","Owner shall pay the full undisputed invoice amount within thirty (30) days after receipt.","Retainage. Owner shall withhold from each progress payment five percent (5%)."],
+      ["EXHIBIT B CONTRACTOR'S SCOPE OF WORK","TEST engineering, sourcing and delivery requirements."],
+      ["Exhibit E - Schedule of Values","Contract Value $300.00","Item Number Description Percentage Scheduled Value","1.01 Design milestone 33.333% $100.01 14060","2.00 Delivery milestone 66.667% $199.99 14060","Total $300.00"],
+    ];
+    for(const lines of contents){const sheet=pdf.addPage([720,480]);lines.forEach((line,index)=>sheet.drawText(line,{x:30,y:440-index*22,size:10,font}));}
+    await page.locator('#contract-files').setInputFiles({name:"TEST connected agreement.pdf",mimeType:"application/pdf",buffer:Buffer.from(await pdf.save())});
+    await page.getByRole("heading",{name:"Source candidates"}).waitFor();
+    const intake=form("Retain reviewed contract intake");assert.equal(await intake.locator('[name="price"]').inputValue(),"300.00");assert.equal(await intake.locator('[name="terms"]').inputValue(),"30");assert.equal(await intake.locator('[name="retainage"]').inputValue(),"5");
+    await fill(intake,{revision:"TEST source",source_url:source,review_note:"TEST reviewed fictional source and exact SOV"});
+    await intake.locator('[name="create_scope"]').check();await intake.locator('[name="apply_terms"]').check();await intake.locator('[name="apply_sov"]').check();await intake.locator('[name="confirm_review"]').check();
+    await intake.getByRole("button",{name:"Retain reviewed contract intake"}).click();await ensure("summary","TEST source · $300.00");
+    const review=await find("rapid_contract_reviews","engagement_id",connected.id);assert.equal(Number(review.price_cents),30000);assert.equal(review.sov.length,2);assert.equal(review.applied_terms,true);assert.equal(review.applied_sov,true);
+    await page.goto(route(base));await page.getByText(/2 SOV lines/).waitFor();
+    await page.goto(route(`/bd/opportunities/${linked.id}/bid-sheet`));await page.getByRole("button",{name:"Start the bid sheet"}).click();await page.getByRole("button",{name:/General conditions/}).first().waitFor();
+    await page.goto(route(base+"/precon-schedule"));const plan=form("Calculate and freeze schedule");
+    await fill(plan,{revision:"TEST initial",start_on:"2027-01-04",review_url:source});
+    const task1=plan.getByRole("group",{name:"Task 1",exact:true});await fill(task1,{label:"TEST design",duration:"3",estimate_code:"1.01",source_url:source});
+    await plan.getByRole("button",{name:"Add schedule task"}).click();const task2=plan.getByRole("group",{name:"Task 2",exact:true});await fill(task2,{label:"TEST delivery",duration:"4",predecessors:"1",estimate_code:"2.00",source_url:source});await task2.locator('[name="phase"]').selectOption("construction");
+    await plan.getByRole("button",{name:"Calculate and freeze schedule"}).click();await ensure("h2","TEST initial · Reviewed");
+    const publish=form("Publish planning tasks to PM schedule");await publish.locator('[name="confirm"]').check();await publish.locator('[name="link_sov"]').check();await publish.getByRole("button",{name:"Publish planning tasks to PM schedule"}).click();await page.getByText(/2 existing PM tasks/).waitFor();
+    const tasks=await db.from("schedule_tasks").select("wbs_code,status,pct_complete").eq("project_id",project.id);assert.ifError(tasks.error);assert.equal(tasks.data.length,2);assert(tasks.data.every(row=>row.status==="Not Started"&&Number(row.pct_complete)===0));
+    const billing=await db.from("billing_lines").select("item_number,scheduled_value,linked_task_wbs_codes").eq("project_id",project.id);assert.ifError(billing.error);assert.equal(billing.data.length,2);assert.equal(billing.data.reduce((sum,line)=>sum+Math.round(Number(line.scheduled_value)*100),0),30000);assert(billing.data.every(line=>line.linked_task_wbs_codes?.length===1));
+    await page.goto(route(base+"/handoff"));await page.getByRole("button",{name:/Use reviewed contract SOV/}).click();
+    const cashPlan=form("Freeze reviewed scenario");assert.equal(await cashPlan.locator('[name="owner_budget"]').inputValue(),"300.00");assert.equal(await cashPlan.locator('[name="owner_terms"]').inputValue(),"30");assert.equal(await cashPlan.locator('[name="owner_retainage"]').inputValue(),"5");
+    await cashPlan.locator('[name="schedule_version_id"]').selectOption({label:"TEST initial"});
+    assert.deepEqual(await cashPlan.locator('[name="owner"]').evaluateAll(rows=>rows.map(row=>row.value)),["100.01","199.99"]);assert.deepEqual(await cashPlan.locator('[name="period"]').evaluateAll(rows=>rows.map(row=>row.value)),["2027-01","2027-01"]);assert.deepEqual(await cashPlan.locator('[name="cost"]').evaluateAll(rows=>rows.map(row=>row.value)),["",""]);
+    await page.goto(route(base));await page.screenshot({path:"horizon-browser-artifacts/rapid-connected-command-center.png",fullPage:true});
+    await page.setViewportSize({width:390,height:844});await page.goto(route(base+"/contract-intake"));await page.getByRole("heading",{name:"Contract intake",exact:true}).waitFor();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));await page.screenshot({path:"horizon-browser-artifacts/rapid-contract-intake-mobile.png",fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+  });
+
   const visual=[
     ["mobile-dark",390,844,"dark","/bd/engagements/"+engagement.id+"/feasibility","Site feasibility review"],
     ["tablet-light",768,1024,"light","/bd/engagements/"+engagement.id+"/interconnection","Interconnection management"],

@@ -1,3 +1,4 @@
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {rfpClient} from "@/lib/rfp-db";
@@ -14,7 +15,8 @@ export default async function PreawardSourcing({params}:{params:{id:string}}){
  await guardCapability("transferBdToProject");const client=createClient(),db=bdClient(client),rfp=rfpClient(client);
  const [engagement,drafts,reviews,scopes]=await Promise.all([db.from("service_engagements").select("opportunity_id,project_id,service_codes").eq("id",params.id).maybeSingle(),db.from("precon_procurement_drafts").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),db.from("precon_developer_bid_reviews").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),db.from("service_package_scopes").select("id,revision").eq("engagement_id",params.id)]);
  if(!engagement.data?.service_codes.includes("sourcing"))notFound();if(drafts.error||reviews.error||scopes.error)return <Card><Empty>Procurement planning records unavailable.</Empty></Card>;
- let opportunity=engagement.data.opportunity_id;if(!opportunity&&engagement.data.project_id){const linked=await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).maybeSingle();opportunity=linked.data?.id??null;}
+ const linked=await resolveEngagementOpportunity(db,engagement.data);
+ const opportunity=linked.data?.id??null;
  const quotes=opportunity?await rfp.from("rfp_bid_versions").select("id,snapshot,confirmed_at").eq("opportunity_id",opportunity).order("created_at",{ascending:false}).limit(100):null;
  const options=(await Promise.all((quotes?.data??[]).map(async quote=>({quote,eligible:await db.rpc("precon_quote_eligible",{p_quote:quote.id,p_engagement:params.id})})))).filter(result=>result.eligible.data).map(({quote})=>{const snapshot=quote.snapshot as {bidder?:{firm?:string;package?:string}};return {id:quote.id,label:`${snapshot.bidder?.firm??"Confirmed vendor"} · ${snapshot.bidder?.package??"Package"} · ${quote.confirmed_at.slice(0,10)}`};});
  return <main className="space-y-5"><Link className="text-sm underline" href={`/bd/engagements/${params.id}`}>Engagement dashboard</Link><h1 className="text-2xl font-semibold">Pre-award procurement and EPC comparison</h1><p className="text-sm text-muted-foreground">Unsigned planning records from reviewed confirmed quotes. The owner retains award authority. Reviewed lead times are available in integrated schedule sources.</p>{opportunity&&<div className="flex gap-4 text-sm"><Link className="underline" href={`/bd/opportunities/${opportunity}/sourcing`}>Sourcing and quote comparison</Link><Link className="underline" href={`/bd/opportunities/${opportunity}/quote-qualification`}>Review vendor eligibility</Link></div>}

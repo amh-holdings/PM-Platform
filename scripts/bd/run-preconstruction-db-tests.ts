@@ -1279,6 +1279,57 @@ async function main(){
 
 
 
+  {
+  // Connected Rapid initialization: explicitly reviewed intake is retained even
+  // when source cents don't reconcile. Applying anything is atomic and role-scoped.
+  await role("phil");
+  const workflowProject=id(1101),workflowEngagement=id(1102),workflowSchedule=id(1103);
+  await q("insert into projects(id,name,status) values($1,'TEST new project','Planning')",[workflowProject]);
+  await q("insert into service_engagements(id,project_id,engagement_type,operating_company,service_codes) values($1,$2,'rapid_precon','AHC','{commercial,sourcing,engineering}')",[workflowEngagement,workflowProject]);
+  const scopeNotes=JSON.stringify([{service_code:"commercial",notes:"TEST source terms: review authority"},{service_code:"engineering",notes:"TEST source design review"}]);
+  const manifest=JSON.stringify([{name:"TEST agreement.pdf",sha256:"b".repeat(64),pages:4}]);
+  const sovPlan=JSON.stringify([{item_number:"1",description:"TEST design",amount_cents:10001},{item_number:"2",description:"TEST delivery",amount_cents:19999}]);
+  const intake=(revision:string,sov:string,applyTerms:boolean,applySov:boolean,createScope:boolean)=>q<{id:string}>("select save_rapid_contract_review($1,$2,'https://example.invalid/contract',$3::jsonb,30000,30,5,$4::jsonb,$5::jsonb,'TEST source reviewed',$6,$7,$8) id",[workflowEngagement,revision,manifest,scopeNotes,sov,applyTerms,applySov,createScope]);
+  await q("set role authenticated");await role("bd");
+  await assert.rejects(()=>intake("Denied",sovPlan,true,true,true),/Not authorized/);
+  await assert.rejects(()=>q("select connect_rapid_opportunity($1,$2,'DE','2027-01-01')",[workflowEngagement,company]),/Not authorized/);
+  await role("phil");
+  const linked=await q<{id:string}>("select connect_rapid_opportunity($1,$2,'DE','2027-01-01') id",[workflowEngagement,company]);
+  assert.deepEqual(await q("select connect_rapid_opportunity($1,$2,'DE','2027-01-01') id",[workflowEngagement,company]),linked);
+  await q("reset role");
+  assert.equal((await q("select id from bd_opportunities where project_id=$1",[workflowProject])).length,1);
+  await q("set role authenticated");
+  const mismatch=JSON.stringify([{item_number:"1",description:"TEST discrepancy",amount_cents:30001}]);
+  await assert.rejects(()=>intake("Mismatch",mismatch,true,true,true),/reconcile/);
+  assert.equal((await q("select id from rapid_contract_reviews where engagement_id=$1",[workflowEngagement])).length,0);
+  await intake("Reference only",mismatch,false,false,false);
+  const saved=await intake("Reviewed",sovPlan,true,true,true);
+  assert.deepEqual(await intake("Reviewed",sovPlan,true,true,true),saved);
+  await assert.rejects(()=>intake("Existing financials",sovPlan,true,true,false),/Existing billing records/);
+  await q("reset role");
+  const terms=(await q<{contract_value:string;owner_payment_terms_days:number;retainage_pct_default:string}>("select contract_value,owner_payment_terms_days,retainage_pct_default from projects where id=$1",[workflowProject]))[0];
+  assert.equal(Number(terms.contract_value),300);assert.equal(terms.owner_payment_terms_days,30);assert.equal(Number(terms.retainage_pct_default),5);
+  assert.equal(Number((await q<{total:string}>("select sum(scheduled_value) total from billing_lines where project_id=$1",[workflowProject]))[0].total),300);
+  assert.equal((await q("select w.module_id from service_scope_work w join service_package_scopes s on w.scope_id=s.id where s.engagement_id=$1",[workflowEngagement])).length,2);
+  assert.equal((await q("select id from rapid_contract_reviews where engagement_id=$1",[workflowEngagement])).length,2);
+  const forecast=calculatePreconSchedule([{code:"1",label:"TEST design",phase:"precon",duration:3,predecessors:"",source_key:null,source_url:"https://example.invalid/design",estimate_code:"1",crew_limit:null},{code:"2",label:"TEST field",phase:"construction",duration:4,predecessors:"1",source_key:null,source_url:"https://example.invalid/field",estimate_code:"2",crew_limit:null}],[],"2027-01-04",5,[],[]);
+  await q("insert into precon_schedule_versions(id,engagement_id,revision,start_on,work_week,tasks,source_snapshot,forecast,weeks,review_url) values($1,$2,'TEST startup','2027-01-04',5,$3::jsonb,'[]',$4::jsonb,$5::jsonb,'https://example.invalid/schedule')",[workflowSchedule,workflowEngagement,JSON.stringify(forecast.tasks),JSON.stringify(forecast.forecast),JSON.stringify(forecast.weeks)]);
+  await q("set role authenticated");await role("bd");
+  assert.equal((await q("select id from rapid_contract_reviews where engagement_id=$1",[workflowEngagement])).length,0);
+  await assert.rejects(()=>q("select publish_rapid_project_schedule($1,$2)",[workflowEngagement,workflowSchedule]),/Not authorized/);
+  await role("phil");
+  await assert.rejects(()=>q("select publish_rapid_project_schedule($1,$2)",[rapidEngagement,workflowSchedule]),/does not belong/);
+  const publish=()=>q<{n:number}>("select publish_rapid_project_schedule($1,$2,true) n",[workflowEngagement,workflowSchedule]);
+  assert.equal((await publish())[0].n,2);assert.equal((await publish())[0].n,0);
+  await q("reset role");
+  const tasks=await q<{wbs_code:string;predecessors:string;status:string;pct_complete:string}>("select wbs_code,predecessors,status,pct_complete from schedule_tasks where project_id=$1 order by wbs_code",[workflowProject]);
+  assert.equal(tasks.length,2);
+  assert.deepEqual((await q<{linked_task_wbs_codes:string[]}>("select linked_task_wbs_codes from billing_lines where project_id=$1 and item_number='1'",[workflowProject]))[0].linked_task_wbs_codes,["1"]);assert.equal(tasks[1].predecessors,"1FS");assert.equal(tasks[1].status,"Not Started");assert.equal(Number(tasks[1].pct_complete),0);
+  await assert.rejects(()=>q("update rapid_contract_reviews set review_note='changed' where id=$1",[saved[0].id]),/immutable/);
+  assert.equal((await q("select id from billing_lines where project_id=$1",[isolatedProject])).length,0);
+  assert.equal((await q<{allowed:boolean}>("select has_function_privilege('anon','public.save_rapid_contract_review(uuid,text,text,jsonb,bigint,integer,numeric,jsonb,jsonb,text,boolean,boolean,boolean,text)','execute') allowed"))[0].allowed,false);
+  console.log("Connected contract intake: source revision, exact SOV, scope bootstrap, linked opportunity, initial schedule and access isolation passed.");
+  }
   console.log("Preconstruction database integration checks passed.");
  }finally{await db.close();}
 }

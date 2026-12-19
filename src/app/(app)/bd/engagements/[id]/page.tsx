@@ -1,4 +1,6 @@
 import Link from "next/link";
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
+import {RapidCommandCenter} from "./rapid-command-center";
 import PackageScope from "./package-scope";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -53,12 +55,12 @@ export default async function EngagementDashboard({ params }: { params: { id: st
   const engagement = result.data;
   const [milestones, opportunity, project] = await Promise.all([
     db.from("service_engagement_milestones").select("*").eq("engagement_id", engagement.id).order("sequence"),
-    engagement.opportunity_id ? db.from("bd_opportunities").select("id,name,project_id").eq("id", engagement.opportunity_id).maybeSingle() : null,
+    resolveEngagementOpportunity(db,engagement),
     engagement.project_id ? client.from("projects").select("id,name").eq("id", engagement.project_id).maybeSingle() : null,
   ]);
   const definition = ENGAGEMENT_TYPES[engagement.engagement_type];
   const active = definition.services.filter(service => engagement.service_codes.includes(service));
-  const parent = opportunity?.data
+  const parent = engagement.opportunity_id && opportunity?.data
     ? { name: opportunity.data.name, href: "/bd/opportunities/" + opportunity.data.id }
     : project?.data ? { name: project.data.name, href: "/projects/" + project.data.id } : null;
   const associatedProject = project?.data?.id ?? opportunity?.data?.project_id;
@@ -68,7 +70,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
     feasibility: { label: "Open site feasibility review", href: "/bd/engagements/" + engagement.id + "/feasibility" },
     engineering: { label: "Open engineering register", href: "/bd/engagements/" + engagement.id + "/engineering" },
     production: { label: "Open drawing production", href: "/bd/engagements/" + engagement.id + "/engineering" },
-    sourcing: opportunity?.data ? { label: "Open opportunity sourcing", href: parent!.href + "/sourcing" } : undefined,
+    sourcing: opportunity?.data ? { label: "Open opportunity sourcing", href: "/bd/opportunities/" + opportunity.data.id + "/sourcing" } : undefined,
     permitting: { label: "Open permit register", href: "/bd/engagements/" + engagement.id + "/permits" },
     oversight: { label: "Open owner oversight", href: "/bd/engagements/" + engagement.id + "/oversight" },
     construction: associatedProject ? { label: "Open project dashboard", href: "/projects/" + associatedProject } : undefined,
@@ -86,6 +88,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
           {engagement.scope_source && <a className="underline" href={engagement.scope_source}>Contracted scope source</a>}
         </div>
       </header>
+      {engagement.engagement_type === "rapid_precon" && <RapidCommandCenter engagement={engagement} opportunity={opportunity.data} opportunityError={!!opportunity.error} projectId={associatedProject ?? null} />}
       <PackageScope engagement={engagement} />
       {engagement.engagement_type==="rapid_precon"&&active.includes("sourcing")&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/preaward-sourcing"}>Pre-award procurement and EPC comparison</Link>}
       {engagement.engagement_type==="rapid_precon"&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/precon-schedule"}>Integrated pre-award schedule</Link>}
