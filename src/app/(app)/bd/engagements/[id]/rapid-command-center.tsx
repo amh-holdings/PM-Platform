@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { ArrowRight, AlertCircle, CheckCircle2, Clock3 } from "lucide-react";
+import {
+  ArrowRight, AlertCircle, CheckCircle2, Clock3, FileText, MapPinned, Ruler,
+  Calculator, Package, DraftingCompass, ShieldCheck, CalendarDays, Wallet, ClipboardCheck,
+} from "lucide-react";
 import { bdClient } from "@/lib/bd-db";
 import { bidSheetClient, loadBidSheet } from "@/lib/bid-sheet-db";
 import { rfpClient } from "@/lib/rfp-db";
@@ -13,9 +16,10 @@ import type { ServiceEngagement } from "@/lib/service-engagements";
 
 type Stage = { title: string; detail: string; href: string; state: "ready" | "action" | "unknown"; action: string };
 
-export async function RapidCommandCenter({ engagement, opportunity, opportunityError, projectId }: {
+export async function RapidCommandCenter({ engagement, opportunity, opportunityError, projectId, progress, progressError }: {
   engagement: ServiceEngagement; opportunity: { id: string; name: string; size_mw_dc: number | null } | null;
   opportunityError: boolean; projectId: string | null;
+  progress: { total: number; completed: number; blocked: number }; progressError: boolean;
 }) {
   const client = createClient(), db = bdClient(client), rfp = rfpClient(client), takeoff = takeoffClient(client);
   const id = engagement.id, path = `/bd/engagements/${id}`, opp = opportunity ? `/bd/opportunities/${opportunity.id}` : null;
@@ -64,17 +68,89 @@ export async function RapidCommandCenter({ engagement, opportunity, opportunityE
     const sovTotal = sov?.data?.reduce((sum, row) => sum + Math.round(Number(row.scheduled_value ?? 0) * 100), 0);
     const contractCents = projectData?.data?.contract_value != null ? Math.round(Number(projectData.data.contract_value) * 100) : null;
     const reconciled = contractCents !== null && sovTotal === contractCents && !!sov?.data?.length;
-    add("Owner finance and billing", finance.data ? `${finance.data.revision} · ${formatCurrency(Number(finance.data.owner_budget_cents) / 100)}` : sov?.data?.length ? `${sov.data.length} SOV lines · ${formatCurrency((sovTotal ?? 0) / 100)}${reconciled ? " · reconciled" : " · reconciliation required"}` : "No financial scenario or SOV", project && sov?.data?.length ? `${project}/billing` : `${path}/handoff`, !!finance.data || reconciled, "Review payment terms and cash forecast", !!finance.error || !!sov?.error);
+    add("Owner finance and billing", finance.data ? `${finance.data.revision} · ${formatCurrency(Number(finance.data.owner_budget_cents) / 100)}` : sov?.data?.length ? `${sov.data.length} SOV lines · ${formatCurrency((sovTotal ?? 0) / 100)}${reconciled ? " · reconciled" : " · reconciliation required"}` : "No financial scenario or SOV", `${path}/handoff`, !!finance.data || reconciled, "Review payment terms and cash forecast", !!finance.error || !!sov?.error);
     add("Delivery handoff", handoff.data ? `${handoff.data.revision} · ${handoff.data.snapshot.readiness === "blocked" ? "Blocked" : "Reviewed package"}` : "No retained handoff review", `${path}/handoff`, handoff.data?.snapshot.readiness === "reviewed_package", "Check readiness and outstanding approvals", !!handoff.error);
   }
   const next = stages.filter(s => s.state !== "ready");
-  return <section className="rounded-xl border bg-card p-4 sm:p-5 space-y-4" aria-label="Rapid Precon command center">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold">Project command center</h2><p className="text-sm text-muted-foreground">{next.length} areas need review · {stages.length - next.length} currently have the indicated records</p></div>
-      <div id="linked-opportunity" className="flex flex-wrap gap-2 text-sm">{opp ? <Link href={opp} className="rounded-md border px-3 py-2">Opportunity</Link> : <Link href="/bd/pipeline" className="rounded-md border px-3 py-2">Open opportunities</Link>}{project && <Link className="rounded-md border px-3 py-2" href={project}>PM project</Link>}</div></div>
-    {!opportunity && !opportunityError && projectId && clients && !clients.error && <details className="rounded-md border p-3 text-sm" id="start-opportunity"><summary className="cursor-pointer font-medium">Create the linked estimating opportunity</summary><ActionForm action={connectRapidOpportunity.bind(null,id)} submitLabel="Create linked opportunity"><div className="grid gap-3 sm:grid-cols-3 mt-3"><label>Existing client<select name="company" required className="block w-full rounded border bg-background p-2"><option value="">Select client</option>{clients.data?.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>State<input name="state" maxLength={2} className="block w-full rounded border bg-background p-2"/></label><label>Follow-up date<input type="date" name="follow_up" required className="block w-full rounded border bg-background p-2"/></label></div><p className="text-muted-foreground">Creates an open lead linked to this project. Estimates, takeoff and sourcing reuse that record.</p></ActionForm></details>}
-    {opportunity && engagement.operating_company === "AHC" && active("sourcing") && estimate && !estimate.sheet && !estimate.error && <details className="rounded-md border p-3 text-sm"><summary className="font-medium cursor-pointer">Initialize the working estimate</summary><ActionForm action={startRapidEstimate.bind(null,id)} submitLabel="Initialize AHC working estimate"><p className="mt-2 text-muted-foreground">Uses the existing AHC estimating template, source takeoff quantities and unpriced scope lines. Starter general-conditions assumptions still require review.</p><label className="flex gap-2"><input type="checkbox" name="confirm" required/>Use the AHC draft template for this engagement.</label></ActionForm></details>}
-    {opportunityError && <p role="alert" className="text-sm text-destructive">Linked opportunity is ambiguous or unavailable. Reconcile it before starting estimating.</p>}
-    {next.length > 0 && <div className="rounded-md border bg-muted/40 p-3"><p className="text-sm font-medium">Next action</p><Link className="mt-1 inline-flex items-center gap-2 font-semibold text-primary" href={next[0].href}>{next[0].action} <ArrowRight className="h-4 w-4"/></Link></div>}
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{stages.map(stage => <Link href={stage.href} key={stage.title} className="flex flex-col justify-between gap-3 rounded-lg border p-3 hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"><div className="flex items-start justify-between gap-2"><h3 className="font-medium">{stage.title}</h3>{stage.state === "ready" ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-label="Record ready for review"/> : stage.state === "unknown" ? <AlertCircle className="h-5 w-5 shrink-0 text-destructive" aria-label="Unavailable"/> : <Clock3 className="h-5 w-5 shrink-0 text-amber-600" aria-label="Action required"/>}</div><p className="text-sm text-muted-foreground">{stage.detail}</p><span className="flex items-center gap-1 text-sm font-medium text-primary">{stage.action}<ArrowRight className="h-4 w-4"/></span></Link>)}</div>
-  </section>;
+  const available = stages.length - next.length;
+  const stageGroups = [
+    { label: "Scope & estimating", titles: ["Contract and scope", "Feasibility", "Drawing takeoff", "Working estimate", "Procurement and sourcing"] },
+    { label: "Engineering & approvals", titles: ["Engineering and drawings", "Permits and interconnection"] },
+    { label: "Schedule & delivery", titles: ["Integrated schedule", "Owner finance and billing", "Delivery handoff"] },
+  ];
+  const icons = {
+    "Contract and scope": FileText, "Feasibility": MapPinned, "Drawing takeoff": Ruler,
+    "Working estimate": Calculator, "Procurement and sourcing": Package, "Engineering and drawings": DraftingCompass,
+    "Permits and interconnection": ShieldCheck, "Integrated schedule": CalendarDays,
+    "Owner finance and billing": Wallet, "Delivery handoff": ClipboardCheck,
+  };
+  const additionalLinks: Record<string, {label: string; href: string}[]> = {
+    "Contract and scope": [{label:"Packages",href:path+"?view=scope"}, {label:"Service fees",href:path+"/fees"}],
+    "Working estimate": opp?[{label:"Crew estimating",href:opp+"/crew-estimating"}]:[],
+    "Procurement and sourcing": opp?[{label:"RFPs & quotes",href:opp+"/sourcing"}]:[],
+    "Permits and interconnection": [{label:"Interconnection",href:path+"/interconnection"}, {label:"Requirements",href:path+"/requirements"}],
+    "Integrated schedule": project?[{label:"PM schedule",href:project+"/schedule"}]:[],
+    "Owner finance and billing": project?[{label:"PM billing",href:project+"/billing"}]:[],
+  };
+  const setupOpportunity = !opportunity && !opportunityError && projectId && clients && !clients.error;
+  const setupEstimate = opportunity && engagement.operating_company === "AHC" && active("sourcing") && estimate && !estimate.sheet && !estimate.error;
+  const percent = progress.total ? Math.round(progress.completed / progress.total * 100) : 0;
+  return (
+    <section aria-label="Rapid Precon command center" className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold tracking-tight">Project command center</h2>
+        <p className="text-sm text-muted-foreground"><strong className="font-semibold text-foreground">{next.length}</strong> areas need attention</p>
+      </div>
+      <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <aside className="space-y-4 xl:order-2">
+          <div className="rounded-xl border border-sky-200 bg-sky-50 p-5 dark:border-sky-900 dark:bg-sky-950/40">
+            <p className="flex items-center gap-2 text-sm font-semibold text-sky-800 dark:text-sky-200"><Clock3 className="h-4 w-4"/>Next action</p>
+            {next.length ? <><p className="mt-3 text-lg font-semibold leading-snug">{next[0].title}</p><p className="mt-1 text-sm text-muted-foreground">{next[0].detail}</p><Link className="mt-4 flex items-center justify-between gap-2 rounded-lg bg-sky-700 px-3 py-2.5 text-sm font-semibold text-white hover:bg-sky-800" href={next[0].href}>{next[0].action}<ArrowRight className="h-4 w-4 shrink-0"/></Link></> : <p className="mt-3 text-sm">All listed workspaces have the indicated records. Review any outstanding milestone approvals.</p>}
+          </div>
+          <div className="rounded-xl border bg-card p-5 shadow-sm">
+            <h3 className="font-semibold">Project progress</h3>
+            {progressError?<p className="mt-3 text-sm text-muted-foreground">Milestone status unavailable.</p>:<>
+              <div className="mt-4 flex items-end justify-between gap-2"><span className="text-3xl font-semibold tabular-nums tracking-tight">{percent}%</span><span className="text-right text-xs text-muted-foreground">{progress.completed} of {progress.total}<br/>milestones verified</span></div>
+              <progress className="mt-3 h-2 w-full overflow-hidden rounded-full accent-emerald-600" aria-label="Verified milestones" value={progress.completed} max={Math.max(progress.total,1)}/>
+              <Link href={path+"?view=milestones"} className="mt-3 flex items-center justify-between text-sm font-medium hover:underline">Review milestones <ArrowRight className="h-4 w-4 text-muted-foreground"/></Link>
+              {!!progress.blocked&&<p className="mt-2 text-sm font-medium text-destructive">{progress.blocked} blocked milestones</p>}
+            </>}
+            <div className="mt-4 space-y-2 border-t pt-4 text-sm">
+              <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Workspaces with records</span><strong className="tabular-nums">{available} / {stages.length}</strong></div>
+              <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Need attention</span><strong className="tabular-nums">{next.length}</strong></div>
+            </div>
+          </div>
+          {projectData?.data?.contract_value!=null&&<div className="rounded-xl border bg-card p-5 shadow-sm"><h3 className="text-sm font-medium text-muted-foreground">Project contract value</h3><p className="mt-2 break-words text-2xl font-semibold tabular-nums tracking-tight">{formatCurrency(Number(projectData.data.contract_value))}</p><div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">{projectData.data.owner_payment_terms_days!=null&&<span>{projectData.data.owner_payment_terms_days} day terms</span>}{projectData.data.retainage_pct_default!=null&&<span>{projectData.data.retainage_pct_default}% retainage</span>}</div><Link className="mt-3 inline-flex items-center gap-2 text-sm font-medium hover:underline" href={path+"/contract-intake"}>Review contract <ArrowRight className="h-4 w-4 text-muted-foreground"/></Link></div>}
+          {(active("oversight")||active("reporting")||active("construction"))&&<div className="rounded-xl border bg-card p-5 shadow-sm space-y-3"><h3 className="font-semibold">Project resources</h3>{active("oversight")&&<Link className="block text-sm underline" href={path+"/oversight"}>Owner oversight</Link>}{active("reporting")&&project&&<Link className="block text-sm underline" href={project+"/reports"}>Construction reports</Link>}{active("construction")&&project&&<Link className="block text-sm underline" href={project}>Construction project</Link>}</div>}
+        </aside>
+        <div className="min-w-0 space-y-4">
+          {setupOpportunity&&<details className="rounded-xl border bg-card p-4 text-sm" id="start-opportunity"><summary className="cursor-pointer font-semibold">Create the linked estimating opportunity</summary><ActionForm action={connectRapidOpportunity.bind(null,id)} submitLabel="Create linked opportunity"><div className="mt-3 grid gap-3 sm:grid-cols-3"><label>Existing client<select name="company" required className="mt-1 block w-full rounded border bg-background p-2"><option value="">Select client</option>{clients.data?.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>State<input name="state" maxLength={2} className="mt-1 block w-full rounded border bg-background p-2"/></label><label>Follow-up date<input type="date" name="follow_up" required className="mt-1 block w-full rounded border bg-background p-2"/></label></div><p className="text-muted-foreground">Creates an open lead linked to this project. Estimates, takeoff and sourcing reuse that record.</p></ActionForm></details>}
+          {setupEstimate&&<details className="rounded-xl border bg-card p-4 text-sm"><summary className="font-semibold cursor-pointer">Initialize the working estimate</summary><ActionForm action={startRapidEstimate.bind(null,id)} submitLabel="Initialize AHC working estimate"><p className="mt-2 text-muted-foreground">Uses the existing AHC estimating template, source takeoff quantities and unpriced scope lines. Starter general-conditions assumptions still require review.</p><label className="flex gap-2"><input type="checkbox" name="confirm" required/>Use the AHC draft template for this engagement.</label></ActionForm></details>}
+          {opportunityError&&<p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">Linked opportunity is ambiguous or unavailable. Reconcile it before starting estimating.</p>}
+          {stageGroups.map(group=>{
+            const rows=stages.filter(stage=>group.titles.includes(stage.title));
+            if(!rows.length)return null;
+            return <section key={group.label} className="overflow-hidden rounded-xl border bg-card shadow-sm">
+              <h3 className="border-b bg-muted/40 px-4 py-3 text-sm font-semibold sm:px-5">{group.label}</h3>
+              <div className="divide-y">{rows.map(stage=>{
+                const Icon=icons[stage.title as keyof typeof icons]??FileText;
+                const stateLabel=stage.state==="ready"?"Record available":stage.state==="unknown"?"Unavailable":"Needs review";
+                const stateClass=stage.state==="ready"?"bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200":stage.state==="unknown"?"bg-destructive/10 text-destructive":"bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200";
+                const StatusIcon=stage.state==="ready"?CheckCircle2:stage.state==="unknown"?AlertCircle:Clock3;
+                return <article key={stage.title} className="group px-4 py-4 sm:px-5">
+                  <Link href={stage.href} className="grid min-w-0 grid-cols-[36px_minmax(0,1fr)_16px] items-start gap-3 sm:grid-cols-[40px_minmax(0,1fr)_auto_16px] sm:items-center">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200 sm:h-10 sm:w-10"><Icon className="h-5 w-5"/></span>
+                    <div className="min-w-0"><h4 className="font-semibold group-hover:text-sky-700 dark:group-hover:text-sky-300">{stage.title}</h4><p className="mt-1 break-words text-sm text-muted-foreground">{stage.detail}</p><span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground sm:hidden"><StatusIcon className="h-3.5 w-3.5"/>{stateLabel}</span></div>
+                    <span className={`hidden items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium sm:inline-flex ${stateClass}`}><StatusIcon className="h-3.5 w-3.5"/>{stateLabel}</span>
+                    <ArrowRight className="mt-2 h-4 w-4 text-muted-foreground sm:mt-0"/>
+                  </Link>
+                  {!!additionalLinks[stage.title]?.length&&<div className="ml-12 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium sm:ml-[52px]">{additionalLinks[stage.title].map(link=><Link key={link.href} className="text-sky-700 hover:underline dark:text-sky-300" href={link.href}>{link.label}</Link>)}</div>}
+                </article>;
+              })}</div>
+            </section>;
+          })}
+        </div>
+      </div>
+    </section>
+  );
 }
