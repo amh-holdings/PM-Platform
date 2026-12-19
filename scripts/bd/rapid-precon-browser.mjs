@@ -154,7 +154,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.goto(route("/bd/commercial-controls/vendors?company=AMH"));
     const directory=form("Save reviewed vendor");
     await fill(directory,{legal_name:"TEST qualified Rapid vendor",trade:"Civil",qualification_scope:"TEST reviewed installation scope",
-      qualification_expires_on:"2027-12-31",verified_on:new Date().toISOString().slice(0,10),verification_url:source,notes:"TEST reviewed vendor qualification"});
+      qualification_expires_on:"2027-12-31",verified_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),verification_url:source,notes:"TEST reviewed vendor qualification"});
     await directory.locator('[name="confirm"]').check();
     await directory.getByRole("button",{name:"Save reviewed vendor"}).click();
     await page.locator("p").filter({hasText:/[1-9]\d* reviewed identities/}).waitFor();
@@ -164,7 +164,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await qualification.locator('[name="quote"]').selectOption(quote.id);
     await qualification.locator('[name="vendor"]').selectOption(vendor.id);
     await fill(qualification,{coverage:"80",gaps:"TEST exclusions reviewed",valid_until:"2027-12-31",
-      reviewed_on:new Date().toISOString().slice(0,10),source});
+      reviewed_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),source});
     await qualification.locator('[name="confirm"]').check();
     await qualification.getByRole("button",{name:"Save quote coverage review"}).click();
     await ensure("strong","Coverage 80%");
@@ -189,10 +189,10 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await seed("rfp_bid_lines",{bidder_id:secondBidder.id,package:"civil",description:"TEST comparable scope",amount:52000.75,sort_order:1});
     const secondConfirm=await db.from("rfp_bidders").update({lines_confirmed_at:new Date().toISOString()}).eq("id",secondBidder.id);assert.ifError(secondConfirm.error);
     const secondQuote=await find("rfp_bid_versions","bidder_id",secondBidder.id);
-    const secondVendor=await seed("bd_vendor_revisions",{operating_company:"AMH",vendor_key:"test second epc vendor",legal_name:"TEST second EPC vendor",status:"reviewed",trade:"civil",verification_url:source,verified_on:new Date().toISOString().slice(0,10),notes:"TEST qualified",qualification_scope:"TEST civil scope",qualification_expires_on:"2027-12-31",created_by:activeReviewerId});
+    const secondVendor=await seed("bd_vendor_revisions",{operating_company:"AMH",vendor_key:"test second epc vendor",legal_name:"TEST second EPC vendor",status:"reviewed",trade:"civil",verification_url:source,verified_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),notes:"TEST qualified",qualification_scope:"TEST civil scope",qualification_expires_on:"2027-12-31",created_by:activeReviewerId});
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/quote-qualification"));
     const secondQualification=form("Save quote coverage review");await secondQualification.locator('[name="quote"]').selectOption(secondQuote.id);await secondQualification.locator('[name="vendor"]').selectOption(secondVendor.id);
-    await fill(secondQualification,{coverage:"100",gaps:"TEST comparable scope",valid_until:"2027-12-31",reviewed_on:new Date().toISOString().slice(0,10),source});
+    await fill(secondQualification,{coverage:"100",gaps:"TEST comparable scope",valid_until:"2027-12-31",reviewed_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),source});
     await secondQualification.locator('[name="confirm"]').check();await secondQualification.getByRole("button",{name:"Save quote coverage review"}).click();await ensure("strong","Coverage 100%");
     await page.goto(route("/bd/engagements/"+engagement.id+"/preaward-sourcing"));const comparison=form("Freeze advisory bid comparison");
     for(const q of [quote,secondQuote])await comparison.locator(`[name="quote"][value="${q.id}"]`).check();
