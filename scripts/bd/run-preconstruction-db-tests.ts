@@ -1245,6 +1245,33 @@ async function main(){
   await assert.rejects(()=>q("insert into storage.objects(bucket_id,name) values('takeoff-files',$1)",[id(222)+"/TEST-denied.geojson"]),/row-level security/);
   await q("reset role");await role("phil");
   console.log("Rapid AMH parent, direct estimate/RFP/takeoff descendants and storage denied to legacy BD while ordinary AHC access retained.");
+  // Converted AMH projects inherit the same isolation on indirect records, photo
+  // paths and the existing owner-executed equipment retirement RPC.
+  const isolatedProject=id(990),legacyProject=id(991),isolatedOrder=id(992),legacyOrder=id(993);
+  const isolatedEquipment=id(994),legacyEquipment=id(995);
+  await q("insert into projects(id,name) values($1,'TEST AMH converted'),($2,'TEST ordinary AHC')",[isolatedProject,legacyProject]);
+  await q("insert into service_engagements(project_id,engagement_type,operating_company,service_codes) values($1,'rapid_precon','AMH','{commercial}')",[isolatedProject]);
+  await q("insert into procurement_orders(id,project_id,vendor_name) values($1,$2,'TEST AMH'),($3,$4,'TEST AHC')",[isolatedOrder,isolatedProject,legacyOrder,legacyProject]);
+  await q("insert into procurement_order_lines(procurement_order_id,description) values($1,'TEST protected'),($2,'TEST ordinary')",[isolatedOrder,legacyOrder]);
+  await q("insert into project_equipment(id,project_id,subcontractor_id) values($1,$2,$3),($4,$5,$3)",[isolatedEquipment,isolatedProject,actor,legacyEquipment,legacyProject]);
+  await q("set role authenticated");
+  for(const bucket of ["dpr-photos","inspection-photos"]){
+    await q("insert into storage.objects(bucket_id,name) values($1,$2),($1,$3)",[bucket,isolatedProject+"/TEST.png",legacyProject+"/TEST.png"]);
+  }
+  await role("zarina");
+  assert.equal((await q("select id from procurement_order_lines where procurement_order_id=$1",[isolatedOrder])).length,0);
+  assert.equal((await q("select id from procurement_order_lines where procurement_order_id=$1",[legacyOrder])).length,1);
+  for(const bucket of ["dpr-photos","inspection-photos"]){
+    assert.equal((await q("select id from storage.objects where bucket_id=$1 and name=$2",[bucket,isolatedProject+"/TEST.png"])).length,0);
+    assert.equal((await q("select id from storage.objects where bucket_id=$1 and name=$2",[bucket,legacyProject+"/TEST.png"])).length,1);
+  }
+  await assert.rejects(()=>q("select retire_project_equipment($1)",[isolatedEquipment]),/unavailable/);
+  assert.equal((await q<{retired:boolean}>("select retire_project_equipment($1) as retired",[legacyEquipment]))[0].retired,true);
+  await role("phil");
+  assert.equal((await q<{retired:boolean}>("select retire_project_equipment($1) as retired",[isolatedEquipment]))[0].retired,true);
+  await q("reset role");
+  console.log("Converted AMH project isolation: legacy indirect procurement records, both photo buckets and equipment RPC denied; ordinary AHC and reviewer allow checks passed.");
+
 
 
 

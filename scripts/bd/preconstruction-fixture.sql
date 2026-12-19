@@ -84,3 +84,18 @@ insert into storage.buckets(id,name,public) values('takeoff-files','takeoff-file
 create policy fixture_legacy_storage on storage.objects for all to authenticated
  using(bucket_id in ('takeoff-files','project-documents') and public.current_user_role() in ('phil','bd','zarina'))
  with check(bucket_id in ('takeoff-files','project-documents') and public.current_user_role() in ('phil','bd','zarina'));
+
+-- Legacy project paths included in the controlled release security audit.
+create function public.current_user_subcontractor() returns uuid language sql stable as $$select nullif(current_setting('test.subcontractor',true),'')::uuid$$;
+create table public.project_equipment(id uuid primary key,project_id uuid not null references public.projects(id),subcontractor_id uuid not null,active boolean not null default true);
+alter table public.project_equipment enable row level security;
+alter table public.procurement_orders enable row level security;
+alter table public.procurement_order_lines enable row level security;
+grant select on public.project_equipment,public.procurement_orders,public.procurement_order_lines to authenticated;
+create policy fixture_equipment_read on public.project_equipment for select to authenticated using(public.current_user_role() in ('phil','zarina'));
+create policy fixture_order_read on public.procurement_orders for select to authenticated using(public.current_user_role() in ('phil','zarina'));
+create policy fixture_order_line_read on public.procurement_order_lines for select to authenticated using(public.current_user_role() in ('phil','zarina'));
+insert into storage.buckets(id,name,public) values('dpr-photos','dpr-photos',false),('inspection-photos','inspection-photos',false);
+create policy fixture_photo_storage on storage.objects for all to authenticated
+ using(bucket_id in ('dpr-photos','inspection-photos') and public.current_user_role() in ('phil','zarina'))
+ with check(bucket_id in ('dpr-photos','inspection-photos') and public.current_user_role() in ('phil','zarina'));
