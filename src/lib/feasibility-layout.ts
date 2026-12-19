@@ -59,6 +59,9 @@ export async function renderSiteLayout(boundary:SiteDrawing,overlays:SiteDrawing
    if(path.length===1){const [x,y]=path[0];ctx.arc((x-left)/(right-left)*width,(top-y)/(top-bottom)*mapHeight,4,0,Math.PI*2);ctx.fill();}else ctx.stroke();
   }
  });
+ ctx.fillStyle="rgba(23,36,62,0.85)";ctx.fillRect(15,15,300,plan.paths.length*22+12);
+ ctx.font="14px sans-serif";
+ plan.paths.forEach((layer,index)=>{ctx.fillStyle=colors[index];ctx.fillRect(25,25+index*22,12,12);ctx.fillStyle="#ffffff";ctx.fillText(layer.name.slice(0,34),45,36+index*22);});
  ctx.fillStyle="#17243e";ctx.fillRect(0,mapHeight,width,height-mapHeight);ctx.fillStyle="#ffffff";ctx.font="16px sans-serif";
  ctx.fillText(`Planning overlay | ${plan.areaAcres.toFixed(2)} mapped acres | ${plan.perimeterFeet.toFixed(0)} LF of polygon rings`,18,622);
  ctx.font="13px sans-serif";ctx.fillText(aerialStatus==="available"?"USGS aerial retrieved; capture date and site conditions require review.":"Geometry only — aerial not retained. Verify survey, site boundaries and field conditions.",18,644);

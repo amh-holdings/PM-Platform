@@ -94,9 +94,9 @@ export async function generateDrawingOverlay(id:string,_previous:BdFormState,for
  if(!opportunity)return {error:"No linked opportunity drawing register."};
  const boundary=String(form.get("boundary")??""),overlays=form.getAll("overlay").map(String),ids=[boundary,...overlays];
  if(!boundary||ids.length>9||new Set(ids).size!==ids.length)return {error:"Choose distinct boundary and layout layers."};
- const sources=await takeoff.from("takeoff_sources").select("id,source_crs_label").eq("opportunity_id",opportunity);
+ const sources=await takeoff.from("takeoff_sources").select("id,kind,source_crs_label").eq("opportunity_id",opportunity);
  if(sources.error)return {error:sources.error.message};
- const sourceIds=sources.data.filter(source=>source.source_crs_label==="EPSG:4326").map(source=>source.id);
+ const sourceIds=sources.data.filter(source=>["kml","kmz","geojson","shapefile"].includes(source.kind)&&source.source_crs_label!==null).map(source=>source.id);
  if(!sourceIds.length)return {error:"Upload a georeferenced drawing in the takeoff workspace."};
  const layers=await takeoff.from("takeoff_layers").select("id,name,feature_count").in("source_id",sourceIds).in("id",ids);
  if(layers.error||layers.data.length!==ids.length)return {error:"Drawing layers must belong to this site and use WGS84."};

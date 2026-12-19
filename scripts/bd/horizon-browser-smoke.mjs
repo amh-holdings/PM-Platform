@@ -259,10 +259,13 @@ try {
           assert.equal(exportResponse.status(),404);
           if(rapidResults?.reviewPdfHref)assert.equal((await restricted.request.get(new URL(rapidResults.reviewPdfHref,app).href)).status(),403);
           if(rapidResults?.handoffHref)assert.equal((await restricted.request.get(new URL(rapidResults.handoffHref,app).href)).status(),403);
+          if(rapidResults?.developerExportHref)assert.equal((await restricted.request.get(new URL(rapidResults.developerExportHref,app).href)).status(),403);
           if(rapidResults?.layoutStoragePath){
             const viewerBackend=createClient(backend.href,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
             const viewerLogin=await viewerBackend.auth.signInWithPassword({email:viewerEmail,password:viewerPassword});
             assert.ifError(viewerLogin.error);
+            if(rapidResults.approvedProposalId){const direct=await viewerBackend.rpc("transition_bd_proposal",{p_draft_id:rapidResults.approvedProposalId,p_action:"supersede"});assert(direct.error,"BD may not transition a protected Rapid proposal");}
+            if(rapidResults.engagementId){for(const table of ["precon_schedule_versions","precon_procurement_drafts","precon_developer_bid_reviews","preaward_handoff_versions"]){const data=await viewerBackend.from(table).select("id").eq("engagement_id",rapidResults.engagementId);assert(data.error||data.data?.length===0,"BD Data API denies "+table);}}
             const object=await viewerBackend.storage.from("rapid-feasibility-layouts").download(rapidResults.layoutStoragePath);
             assert(object.error,"BD viewer must not access private feasibility layout");
             if(rapidResults.opportunityId){

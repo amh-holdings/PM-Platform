@@ -378,6 +378,11 @@ async function main(){
       [engagement,rev,stage,author]);
   const [{id:sixty}]=await drawing(eng,lead,"sixty","60-A");
   const [{id:pausedDrawing}]=await drawing(paused,pausedAuthor,"layout","LA");
+  const workBasis=(author:string,predecessors:string[])=>q("insert into engineering_work_basis(deliverable_id,revision,assignment_id,planning_hours,workdays,predecessor_ids,assumptions,review_url) values($1,1,$2,24.5,5,$3::uuid[],'TEST discipline work estimate','https://example.invalid/work-basis')",[sixty,author,predecessors]);
+  await assert.rejects(()=>workBasis(pausedAuthor,[]),/same-site assigned discipline/);await assert.rejects(()=>workBasis(lead,[pausedDrawing]),/same-site revisions/);await workBasis(lead,[]);
+  const drawingSource=(await q<ScheduleSource>("select * from precon_schedule_sources($1)",[eng])).find(source=>source.key==="drawing/"+sixty);assert.equal(drawingSource?.duration,5);
+  assert.equal(Number((await q<{planning_hours:number}>("select planning_hours from engineering_work_basis where deliverable_id=$1",[sixty]))[0].planning_hours),24.5);
+
   const advance=(revision:string,target:string,issue:string|null=null)=>
     q("select transition_engineering_revision($1,$2,$3,$4)",[revision,target,issue,issue?"https://example.invalid/issue":null]);
   const engReview=(revision:string,kind:string,reviewer:string)=>
@@ -1124,12 +1129,22 @@ async function main(){
   await q("select transition_bd_proposal($1,'review')",[epcDraft]);
   for(const index of [0,1,2])await q("insert into bd_rapid_price_reviews(draft_id,line_index,source_url,review_note) values($1,$2,'https://example.invalid/review','TEST synthetic verified price')",[epcDraft,index]);
   await q("select transition_bd_proposal($1,'approve')",[epcDraft]);
+  const submittedEpc=await q<{id:string}>("select transition_bd_proposal($1,'submit','2020-01-06','https://example.invalid/synthetic-sent') as id",[epcDraft]);
+  await q("set role authenticated");await role("bd");await assert.rejects(()=>q("select transition_bd_proposal($1,'submit','2020-01-06','https://example.invalid/synthetic-sent')",[epcDraft]),/Not authorized/);await q("reset role");await role("phil");
+  assert.equal((await q<{id:string}>("select transition_bd_proposal($1,'submit','2020-01-06','https://example.invalid/synthetic-sent') as id",[epcDraft]))[0].id,submittedEpc[0].id);
+
   const [{id:epcFinance}]=await q<{id:string}>(`insert into preaward_financial_versions(engagement_id,revision,perspective,owner_budget_cents,owner_terms_days,owner_retainage_pct,retainage_release_month,inputs,schedule_source,budget_source,review_source,schedule_version_id,proposal_source_id)
     values($1,'TEST EPC','epc',1000000,30,10,'2026-05-01',$2::jsonb,'https://example.invalid/schedule','https://example.invalid/budget','https://example.invalid/review',$3,$4) returning id`,[utilityEngagement,JSON.stringify(forecastRows),reviewedSchedule,epcDraft]);
   const [{snapshot:epcReady}]=await q<{snapshot:Record<string,unknown>}>(`insert into preaward_handoff_versions(engagement_id,financial_version_id,revision,recipient,scope_review_url,drawing_review_url,procurement_review_url,risk_review_url,client_summary)
     values($1,$2,'TEST EPC ready','TEST EPC','https://example.invalid/scope','https://example.invalid/drawings','https://example.invalid/procurement','https://example.invalid/risk','TEST reviewed scope without contracted engineering production') returning snapshot`,[utilityEngagement,epcFinance]);
   assert.equal(epcReady.readiness,"reviewed_package");assert.equal(epcReady.schedule_ready,true);assert.equal(epcReady.proposal_ready,true);assert.doesNotMatch(JSON.stringify(epcReady),/cost_cents|cost_terms|500000|300000/);
   console.log("Positive scoped EPC handoff: exact approved owner price, current reviewed schedule, cleared authority and utility dependencies, private cost exclusion.");
+  const [{id:permitModule}]=await q<{id:string}>(`insert into service_catalog_versions(operating_company,service_code,name,revision,scope,inclusions,exclusions,deliverables,evidence_url) values('AMH','permitting','TEST scoped authority','1','TEST scope','TEST included','TEST excluded','TEST permit','https://example.invalid/scope') returning id`);
+  const [{id:permitPackage}]=await q<{id:string}>(`insert into service_package_versions(operating_company,name,revision,audience,module_ids,scope_note) values('AMH','TEST separate permit package','1','either',$1::uuid[],'TEST scoped authority') returning id`,[[permitModule]]);
+  const [{id:permitScope}]=await q<{id:string}>(`insert into service_package_scopes(engagement_id,package_version_id,revision,purpose,review_source) values($1,$2,'TEST standalone amendment','independent','https://example.invalid/scope') returning id`,[utilityEngagement,permitPackage]);
+  const scopedPermit=(engagementId:string)=>q<{id:string}>(`insert into service_permits(engagement_id,scope_id,identifier,title,jurisdiction,research_url,verified_on,requirements,submission_owner,start_on,review_days) values($1,$2,'TEST scoped permit','TEST authority','TEST AHJ','https://example.invalid/source','2020-01-01','TEST requirement','TEST owner','2020-01-01',10) returning id`,[engagementId,permitScope]);
+  await assert.rejects(()=>scopedPermit(rapidEngagement),/permitting scope from this engagement/);const [scoped]=await scopedPermit(utilityEngagement);await assert.rejects(()=>q("update service_permits set scope_id=null where id=$1",[scoped.id]),/contracted scope is retained/);
+
 
 
   const [{id:freeCatalog}]=await q<{id:string}>(`insert into service_catalog_versions

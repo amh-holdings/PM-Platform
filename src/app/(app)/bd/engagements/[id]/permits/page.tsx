@@ -117,13 +117,14 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
   const origin=engagement.data.opportunity_id ?? (engagement.data.project_id
     ? (await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).limit(1).maybeSingle()).data?.id : null);
   const ids=permits.data.map(row=>row.id);
-  const [links,checklist,events,plans]=await Promise.all([
+  const [links,checklist,events,plans,scopes]=await Promise.all([
     ids.length?db.from("service_permit_dependencies").select("*").in("permit_id",ids):null,
     ids.length?db.from("service_permit_checklist").select("*").in("permit_id",ids):null,
     ids.length?db.from("service_permit_events").select("*").in("permit_id",ids).order("event_on",{ascending:false}):null,
     origin?db.from("bd_permit_plan_revisions").select("id,jurisdiction,reviewed_on,protocol").eq("opportunity_id",origin).order("reviewed_on",{ascending:false}):null,
+    db.from("service_package_scopes").select("id,revision").eq("engagement_id",params.id),
   ]);
-  if(links?.error||checklist?.error||events?.error)return <Card><Empty>Permit evidence unavailable.</Empty></Card>;
+  if(links?.error||checklist?.error||events?.error||scopes.error)return <Card><Empty>Permit evidence unavailable.</Empty></Card>;
   let network:ReturnType<typeof permitRegisterSchedule>=[];
   let scheduleError=false;
   try{network=permitRegisterSchedule(permits.data,links?.data??[]);}catch{scheduleError=true;}
@@ -156,6 +157,7 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
           <Field label="Planning start date" name="start_on" type="date" required/><Field label="Required owner date" name="target_on" type="date"/>
           <Field label="Pricing review days" name="review_days" type="number" required/><Field label="Revision turnaround days" name="turnaround_days" type="number" initial="0"/>
           <Field label="Additional owner review cycles" name="owner_extra_cycles" type="number" initial="0"/>
+          {!!scopes.data.length&&<label>Contracted permitting scope<select name="scope_id" className={control}><option value="">General or standalone engagement</option>{scopes.data.map(scope=><option key={scope.id} value={scope.id}>{scope.revision}</option>)}</select></label>}
           {!!plans?.data?.length&&<label>Reviewed permit plan<select name="plan_revision_id" className={control}><option value="">Choose when applicable</option>
             {plans.data.map(plan=><option key={plan.id} value={plan.id}>{plan.jurisdiction} / {plan.reviewed_on}</option>)}</select></label>}
         </div>

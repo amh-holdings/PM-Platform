@@ -32,3 +32,5 @@ export type EngineeringReview = {
   id:string;revision_id:string;kind:keyof typeof ENGINEERING_REVIEWS;reviewer_id:string;evidence_url:string;
   reviewed_on:string;note:string;created_at:string;created_by:string;
 };
+
+export type EngineeringWorkBasis={id:string;deliverable_id:string;revision:number;assignment_id:string;planning_hours:number|null;workdays:number;earliest_on:string|null;predecessor_ids:string[];partner_quote_cents:number|null;partner_quote_url:string|null;assumptions:string;review_url:string;created_at:string;created_by:string};

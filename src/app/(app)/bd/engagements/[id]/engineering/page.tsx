@@ -2,20 +2,20 @@ import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
-import { ASSIGNMENT_ROLES, DELIVERY_STAGES, DISCIPLINES, ENGINEERING_REVIEWS, SITE_KINDS, type DeliverableRevision, type EngineeringAssignment, type EngineeringReview } from "@/lib/engagement-engineering";
+import { ASSIGNMENT_ROLES, DELIVERY_STAGES, DISCIPLINES, ENGINEERING_REVIEWS, SITE_KINDS, type DeliverableRevision, type EngineeringAssignment, type EngineeringReview,type EngineeringWorkBasis } from "@/lib/engagement-engineering";
 import { formatCurrency } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { ActionForm } from "../../../_components/action-form";
 import { Card, Empty } from "../../../_components/fields";
-import { addEngineeringRecord, advanceEngineeringRevision, recordEngineeringReview } from "./actions";
+import { addEngineeringRecord, advanceEngineeringRevision, recordEngineeringReview,saveEngineeringWorkBasis } from "./actions";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 const grid="grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
 
-function Field({ name, label, type="text", required=false, value }: {
-  name:string;label:string;type?:string;required?:boolean;value?:string;
+function Field({ name, label, type="text", required=false, value, step }: {
+  name:string;label:string;type?:string;required?:boolean;value?:string;step?:string;
 }) {
-  return <label className="block text-sm">{label}<input name={name} type={type} className={control} required={required} defaultValue={value}/></label>;
+  return <label className="block text-sm">{label}<input name={name} type={type} step={step} className={control} required={required} defaultValue={value}/></label>;
 }
 function Select({ name,label,options }: {name:string;label:string;options:[string,string][]}) {
   return <label className="block text-sm">{label}<select className={control} name={name} required>
@@ -23,7 +23,7 @@ function Select({ name,label,options }: {name:string;label:string;options:[strin
   </select></label>;
 }
 
-function RevisionCard({ item, reviews, team }: {item:DeliverableRevision;reviews:EngineeringReview[];team:EngineeringAssignment[]}) {
+function RevisionCard({ item, reviews, team, basis, drawings }: {item:DeliverableRevision;reviews:EngineeringReview[];team:EngineeringAssignment[];basis:EngineeringWorkBasis[];drawings:DeliverableRevision[]}) {
   const applicable: (keyof typeof ENGINEERING_REVIEWS)[] = item.status==="draft" && item.stage!=="production" ? ["criteria"]
     : item.status==="working" && item.stage==="sixty" ? ["eor_sixty"]
     : item.status==="review" ? ["constructability","qa"] : [];
@@ -35,6 +35,10 @@ function RevisionCard({ item, reviews, team }: {item:DeliverableRevision;reviews
     <div className="mt-3 space-y-3">
       <p>{DELIVERY_STAGES[item.stage]} / {item.discipline}{item.due_on?" / Due "+item.due_on:""}</p>
       <p><a className="underline" href={item.source_url}>Drawing or document revision</a></p>
+      <details className="rounded border p-3"><summary className="cursor-pointer font-medium">Reviewed engineering resource and partner basis</summary>
+        {basis.map(row=><p key={row.id} className="py-2 text-sm">Revision {row.revision} · {team.find(person=>person.id===row.assignment_id)?.person??"Assigned party"} · {row.planning_hours??"Unknown"} hours / {row.workdays} workdays · Partner quote {row.partner_quote_cents===null?"Unknown":formatCurrency(Number(row.partner_quote_cents)/100)} · <a className="underline" href={row.review_url}>Review</a></p>)}
+        {item.status!=="superseded"&&<ActionForm action={saveEngineeringWorkBasis.bind(null,item.engagement_id,item.id)} submitLabel="Retain reviewed engineering basis"><div className={grid}><Field name="revision" label="Basis revision" type="number" required/><Select name="assignment" label="Assigned discipline lead or partner" options={team.filter(person=>person.discipline===item.discipline&&["lead","partner","eor"].includes(person.reviewer_role)).map(person=>[person.id,person.person])}/><Field name="hours" label="Estimated human hours" type="number" step=".01"/><Field name="workdays" label="Reviewed working-day duration" type="number" required/><Field name="earliest" label="Earliest work date" type="date"/><Field name="quote" label="Verified partner quote ($), if available" type="number" step=".01"/><Field name="quote_source" label="Partner quote evidence URL" type="url"/><Field name="review_url" label="Resource review evidence URL" type="url" required/></div><fieldset><legend className="text-sm font-medium">Drawing prerequisites</legend>{drawings.filter(d=>d.id!==item.id&&d.status!=="superseded").map(d=><label key={d.id} className="block"><input name="predecessor" type="checkbox" value={d.id}/> {d.document_code} · {d.revision}</label>)}</fieldset><label>Planning assumptions<textarea name="assumptions" className={control} required maxLength={2000}/></label></ActionForm>}
+      </details>
       {item.issue_evidence&&<p><a className="underline" href={item.issue_evidence}>Issue evidence {item.issued_on}</a></p>}
       {reviews.map(review=><p key={review.id} className="rounded border p-2">
         {ENGINEERING_REVIEWS[review.kind]} / {team.find(person=>person.id===review.reviewer_id)?.person??"Assigned reviewer"} / {review.reviewed_on} / <a href={review.evidence_url} className="underline">Evidence</a>
@@ -76,6 +80,8 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
   if(site.error||assignments.error||deliverables.error||scopes.error)return <Card><Empty>Engineering workspace records are unavailable.</Empty></Card>;
   const reviews=deliverables.data.length?await db.from("engineering_review_evidence").select("*")
     .in("revision_id",deliverables.data.map(item=>item.id)):null;
+  const basis=deliverables.data.length?await db.from("engineering_work_basis").select("*").in("deliverable_id",deliverables.data.map(item=>item.id)).order("revision",{ascending:false}):null;
+  if(basis?.error)return <Card><Empty>Engineering resource basis unavailable.</Empty></Card>;
   const hasDelivery=engagement.data.service_codes.some(code=>["engineering","production"].includes(code));
   const disciplines=DISCIPLINES.map(name=>[name,name] as [string,string]);
   return <div className="space-y-5">
@@ -135,7 +141,7 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
       </Card>
       <Card title="Deliverable revisions and issue gates">
         {reviews?.error?<Empty>Review evidence unavailable.</Empty>:<div className="space-y-2">{deliverables.data.map(item=>
-          <RevisionCard key={item.id} item={item} reviews={(reviews?.data??[]).filter(row=>row.revision_id===item.id)} team={assignments.data}/>)}</div>}
+          <RevisionCard key={item.id} item={item} reviews={(reviews?.data??[]).filter(row=>row.revision_id===item.id)} team={assignments.data} basis={(basis?.data??[]).filter(row=>row.deliverable_id===item.id)} drawings={deliverables.data}/>)}</div>}
         <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Register a deliverable revision</summary>
           <ActionForm action={addEngineeringRecord.bind(null,params.id,"deliverable")} submitLabel="Register drawing or document revision">
             {!!scopes.data.length&&<label className="text-sm">Reviewed package scope<select className={control} name="scope_id"><option value="">Engagement-wide scope</option>{scopes.data.map(scope=><option key={scope.id} value={scope.id}>{scope.revision}</option>)}</select></label>}

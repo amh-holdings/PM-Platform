@@ -22,7 +22,7 @@ export async function addServicePermit(id:string,_previous:BdFormState,form:Form
   if(!url(source)||!isIsoDate(verified)||verified>todayIso()||!isIsoDate(start)||(target&&!isIsoDate(target))
     ||!durations.every(Number.isInteger))return {error:"Enter verified research, dates and valid review durations."};
   const {error}=await bdClient(createClient()).from("service_permits").insert({
-    engagement_id:id,identifier:text(form,"identifier"),title:text(form,"title"),jurisdiction:text(form,"jurisdiction"),
+    engagement_id:id,scope_id:text(form,"scope_id")||null,identifier:text(form,"identifier"),title:text(form,"title"),jurisdiction:text(form,"jurisdiction"),
     plan_revision_id:text(form,"plan_revision_id")||null,
     research_url:source,verified_on:verified,requirements:text(form,"requirements"),
     submission_owner:text(form,"submission_owner"),start_on:start,target_on:target||null,

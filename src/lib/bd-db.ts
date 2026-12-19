@@ -296,6 +296,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"kind"|"title"|"notes"|"source_url"|"status">;
       engineering_assignments: Table<import("@/lib/engagement-engineering").EngineeringAssignment,
         "engagement_id"|"discipline"|"reviewer_role"|"person"|"assignment_url">;
+      engineering_work_basis: Table<import("@/lib/engagement-engineering").EngineeringWorkBasis,"deliverable_id"|"revision"|"assignment_id"|"workdays"|"assumptions"|"review_url">;
       engineering_deliverable_revisions: Table<import("@/lib/engagement-engineering").DeliverableRevision,
         "engagement_id"|"document_code"|"title"|"revision"|"discipline"|"stage"|"author_id"|"source_url">;
       engineering_review_evidence: Table<import("@/lib/engagement-engineering").EngineeringReview,

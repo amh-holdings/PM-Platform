@@ -2,7 +2,7 @@ import {computeCpm,parsePredecessors} from "./schedule-cpm";
 import {makeCalendar,durationInWorkingDays,isWorkingDay,type WorkWeek} from "./schedule-calendar";
 export type ScheduleSource={key:string;label:string;kind:"scope"|"permit"|"drawing"|"crew"|"quote"|"procurement";duration:number|null;start_on:string|null;due_on:string|null;source_url:string;dependencies:string[];crew_pool:string|null;crew_count:number|null;fingerprint:string};
 export type ScheduleTask={code:string;label:string;phase:"precon"|"construction"|"closeout";source_key:string|null;source_url:string;duration:number;predecessors:string;estimate_code:string;crew_limit:number|null};
-export type ScheduleResultRow={code:string;label:string;phase:ScheduleTask["phase"];source_key:string|null;estimate_code:string;start:string;finish:string;duration:number;float:number;critical:boolean};
+export type ScheduleResultRow={code:string;label:string;phase:ScheduleTask["phase"];source_key:string|null;estimate_code:string;start:string;finish:string;duration:number;float:number;critical:boolean;due_on?:string|null;due_variance_days?:number|null};
 export type PreconSchedule={id:string;engagement_id:string;revision:string;start_on:string;work_week:WorkWeek;nonworking_dates:string[];recovery_dates:string[];tasks:ScheduleTask[];source_snapshot:ScheduleSource[];forecast:ScheduleResultRow[];weeks:{precon:number;construction:number;closeout:number};review_url:string;created_at:string;created_by:string};
 export function calculatePreconSchedule(tasks:ScheduleTask[],sources:ScheduleSource[],start:string,workWeek:WorkWeek,nonworking:string[],recovery:string[]){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!Number.isFinite(Date.parse(start))||![5,6].includes(workWeek)||tasks.length<1||tasks.length>200||nonworking.some(date=>recovery.includes(date)))throw Error("Review schedule dates, calendar and task count.");
@@ -27,7 +27,7 @@ export function calculatePreconSchedule(tasks:ScheduleTask[],sources:ScheduleSou
  });
  const cpm=computeCpm(normalized.map(t=>({wbs_code:t.code,task_name:t.label,start_date:t.earliest,end_date:null,duration_days:t.duration,predecessors:t.predecessors,pct_complete:0,status:null,is_milestone:t.duration===0})),{calendar,dataDate:start});
  if(cpm.cycle||cpm.unscheduled.length||cpm.byWbs.size!==tasks.length||cpm.constraintViolations.length)throw Error("Schedule has cyclic, unscheduled or conflicting activities.");
- const forecast=normalized.map(task=>{const result=cpm.byWbs.get(task.code)!;return {code:task.code,label:task.label,phase:task.phase,source_key:task.source_key,estimate_code:task.estimate_code,start:result.es,finish:result.ef,duration:task.duration,float:result.totalFloat,critical:result.critical};});
+ const forecast=normalized.map(task=>{const result=cpm.byWbs.get(task.code)!;return {code:task.code,label:task.label,phase:task.phase,source_key:task.source_key,estimate_code:task.estimate_code,start:result.es,finish:result.ef,duration:task.duration,float:result.totalFloat,critical:result.critical,due_on:task.source?.due_on??null,due_variance_days:task.source?.due_on?Math.round((Date.parse(result.ef)-Date.parse(task.source.due_on))/86400000):null};});
  // Every shared crew pool has an explicit available crew count supported by the review basis.
  for(const task of normalized.filter(t=>t.source?.crew_pool)){
   if(!Number.isInteger(task.crew_limit)||Number(task.crew_limit)<Number(task.source?.crew_count))throw Error("Record available parallel crews for each crew pool.");
