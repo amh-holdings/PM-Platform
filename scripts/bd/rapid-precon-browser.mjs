@@ -204,11 +204,20 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
 
 
   });
-  await check("Rapid scenario 2: frozen approval requires line-level and commercial source evidence",async()=>{
-    const frozen=await seed("bd_proposal_drafts",{opportunity_id:opportunity.id,revision_type:"indicative",equipment_basis:"epc_furnished",price:50000.25,created_by:activeReviewerId,
-      snapshot:{rollup:{missing:0,selfPending:0},prices:[{code:"TEST-MODULES",section:"C",price:{status:"priced",amount:50000.25,basis:"TEST confirmed quote"}}]},
-      breakdown:[{category:"civil",label:"TEST Civil",amount:50000.25}]});
+  await check("Rapid scenario 2: reviewed subcontractor carry, frozen line evidence and actual mock submission",async()=>{
+    await seed("bid_sheet_gc_rows",{sheet_id:sheet.id,company_id:companyId,kind:"staff",code:"A-1",item:"TEST GC management",weekly_rate:500,pct_precon:0,pct_construction:100,pct_closeout:0,sort:1});
+    await page.goto(route("/bd/opportunities/"+opportunity.id+"/bid-sheet?section=C"));
+    await page.getByRole("button",{name:/TEST-MODULES.*TEST modules/}).click();
+    const detail=page.getByRole("dialog");await detail.getByRole("button",{name:"Carry on this line",exact:true}).click();
+    await detail.getByRole("status").filter({hasText:/^Saved$/}).waitFor();
+    const carried=await db.from("bid_sheet_lines").select("carry_bidder_id,install").eq("id",line.id).single();assert.ifError(carried.error);assert.equal(carried.data.install,"sub");assert(carried.data.carry_bidder_id);
+    const bidder=await db.from("bid_sheet_bidders").select("source_rfp_bidder_id").eq("id",carried.data.carry_bidder_id).single();assert.ifError(bidder.error);assert.equal(bidder.data.source_rfp_bidder_id,qualifiedBidderId);
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/proposals"));
+    const freeze=form("Create frozen draft");await freeze.locator('[name="revision_type"]').selectOption("indicative");await freeze.locator('[name="equipment_basis"]').selectOption("epc_furnished");
+    await fill(freeze,{expected_decision_date:"2027-01-15",client_scope:"TEST reviewed subcontractor indicative scope",valid_until:"2027-12-31",client_schedule:"TEST reviewed planning basis",client_clarifications:"TEST reviewed quote coverage",exclusions:"TEST defined quote coverage gap"});
+    await freeze.getByRole("button",{name:"Create frozen draft"}).click();await page.getByRole("button",{name:"Request review"}).waitFor();
+    const frozen=await find("bd_proposal_drafts","opportunity_id",opportunity.id);
+    assert.equal(frozen.revision_type,"indicative");assert.equal(frozen.snapshot.prices.find(price=>price.code==="TEST-MODULES").price.amount,50000.25);
     await form("Request review").getByRole("button",{name:"Request review"}).click();
     const approve=form("Approve price");
     await approve.getByRole("button",{name:"Approve price"}).click();
@@ -226,6 +235,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     assert.ifError(error);assert.equal(data.status,"approved");
     await page.locator("summary").filter({hasText:"Frozen price evidence review"}).click();
     await page.screenshot({path:"horizon-browser-artifacts/rapid-frozen-price-review.png",fullPage:true});
+    const submission=form("Record actual submission");await fill(submission,{submitted_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),proposal_url:source});
+    await submission.locator('[name="confirm_submitted"]').check();await submission.getByRole("button",{name:"Record actual submission"}).click();await page.getByText(/indicative \/ submitted/).waitFor();
   });
   await check("Rapid scenario 3: reviewed crew, 20 crew-days, explicit direct carry and two crews",async()=>{
     await page.goto(route("/bd/opportunities/"+opportunity.id+"/crew-estimating"));
@@ -442,7 +453,6 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       await milestoneForm.getByRole("button",{name:"Save milestone"}).click();await summary.filter({hasText:/Verified/}).waitFor();
     }
     const estimateSheet=await find("bid_sheets","opportunity_id",opportunity.id);
-    await seed("bid_sheet_gc_rows",{sheet_id:estimateSheet.id,company_id:client.id,kind:"staff",code:"A-1",item:"TEST GC management",weekly_rate:500,pct_precon:0,pct_construction:100,pct_closeout:0,sort:1});
     await page.goto(route("/bd/engagements/"+engagement.id+"/precon-schedule"));
     const integrated=form("Calculate and freeze schedule");await fill(integrated,{revision:"TEST EPC current schedule",start_on:"2026-01-05",review_url:source});
     for(let i=0;i<4;i++){
