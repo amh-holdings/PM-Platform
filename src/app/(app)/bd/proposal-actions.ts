@@ -55,3 +55,13 @@ export async function transitionProposal(oppId:string,draftId:string,action:stri
   if(error)return {error:error.message};
   refresh(oppId);return {saved:Date.now()};
 }
+
+export async function reviewRapidFrozenPrice(oppId:string,draftId:string,lineIndex:number,_prev:BdFormState,fd:FormData):Promise<BdFormState>{
+  if(!can(toEffectiveRole(await readDbRole()),"transferBdToProject"))return {error:"Not authorized."};
+  const db=bdClient(createClient());
+  const {data,error}=await db.from("bd_proposal_drafts").select("id").eq("id",draftId).eq("opportunity_id",oppId).single();
+  if(error||!data)return {error:"Frozen proposal not found."};
+  const result=await db.from("bd_rapid_price_reviews").insert({draft_id:draftId,line_index:lineIndex,source_url:val(fd,"source_url"),review_note:val(fd,"review_note")});
+  if(result.error)return {error:result.error.message};
+  refresh(oppId);return {saved:Date.now()};
+}

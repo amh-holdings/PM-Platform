@@ -15,6 +15,11 @@ export type ServiceCode = keyof typeof SERVICE_LABELS;
 type Definition = { label: string; services: ServiceCode[]; suggested: ServiceCode[] };
 
 export const ENGAGEMENT_TYPES = {
+  rapid_precon: {
+    label: "Rapid Precon (configurable)",
+    services: ["commercial", "sourcing", "feasibility", "engineering", "permitting", "production", "oversight", "reporting"],
+    suggested: ["commercial", "feasibility"],
+  },
   epc: {
     label: "EPC construction",
     services: ["commercial", "sourcing", "construction", "engineering", "permitting", "reporting"],

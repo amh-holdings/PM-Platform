@@ -1,4 +1,5 @@
 "use server";
+import {loadSiteRates} from "@/lib/bd-rate-site-server";
 import {revalidatePath} from "next/cache";
 import {createClient} from "@/lib/supabase/server";
 import {bdClient} from "@/lib/bd-db";
@@ -15,7 +16,7 @@ export async function applyHistoricalPricing(oppId:string,wage:string,mwAc:numbe
  const supabase=createClient(),db=bdClient(supabase),bid=bidSheetClient(supabase),today=todayIso();
  const {data:opp}=await db.from("bd_opportunities").select("id,state,size_mw_dc,stage").eq("id",oppId).single();
  const state=normalizeState(opp?.state??null);if(!opp||!state||!isOpenStage(opp.stage))return {error:"Open opportunity and confirmed state required."};
- const [s,h]=await Promise.all([loadBidSheet(bid,oppId),db.from("bd_reference_rates").select("*").eq("state",state).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).limit(1000)]);
+ const [s,h]=await Promise.all([loadBidSheet(bid,oppId),loadSiteRates(db,opp.id,state,twelveMonthsBefore(today),today)]);
  if(!s.sheet||s.error||h.error)return {error:"Estimate or historical records unavailable."};
  if(s.sheet.default_carry==="ahc")return {error:"The estimate uses internal pricing as its default carry. Review the carry basis before importing references."};
  const entries=new Map(s.bids.map(b=>[`${b.line_id}:${b.bidder_id}`,b])),prices=priceLines(s.lines,s.bidders,(l,b)=>entries.get(l+":"+b),s.sheet.default_carry as Carry);
@@ -31,4 +32,11 @@ export async function applyHistoricalPricing(oppId:string,wage:string,mwAc:numbe
  if(write.error){await bid.from("bid_sheet_bidders").delete().in("id",made.data.map(x=>x.id));return {error:write.error.message};}
  for(const p of ["/bd/opportunities/"+oppId,"/bd/opportunities/"+oppId+"/bid-sheet","/bd/opportunities/"+oppId+"/benchmarks"])revalidatePath(p);
  return {saved:Date.now()};
+}
+
+export async function approveSiteRate(oppId:string,_prev:BdFormState,fd:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil"||fd.get("confirm")!=="on")return {error:"Confirm sourced site applicability."};
+ const text=(key:string)=>String(fd.get(key)??"").trim();
+ const {error}=await bdClient(createClient()).from("bd_rate_site_applicability").insert({opportunity_id:oppId,line_id:text("line"),rate_id:text("rate"),min_quantity:Number(text("min")),max_quantity:Number(text("max")),scope_note:text("scope"),exclusions:text("exclusions"),source_url:text("source"),expires_on:text("expiry")});
+ if(error)return {error:error.message};revalidatePath(`/bd/opportunities/${oppId}/benchmarks`);revalidatePath(`/bd/opportunities/${oppId}/bid-sheet`);return {saved:Date.now()};
 }

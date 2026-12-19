@@ -26,7 +26,7 @@ export function EngagementSettingsFields({ settings }: { settings?: ServiceEngag
       </div>}
       <fieldset key={type} className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
         <legend className="px-1 font-medium">Services in scope</legend>
-        <label className="flex gap-2"><input type="checkbox" checked disabled />{SERVICE_LABELS.commercial}</label>
+        <label className="flex gap-2"><input type="checkbox" checked disabled />{type === "rapid_precon" ? "Scope and delivery authority" : SERVICE_LABELS.commercial}</label>
         {definition.services.filter(service => service !== "commercial").map(service =>
           <label key={service} className="flex gap-2">
             <input name="service" type="checkbox" value={service} defaultChecked={selected.includes(service)} />

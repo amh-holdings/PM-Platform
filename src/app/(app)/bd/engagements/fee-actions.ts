@@ -48,16 +48,17 @@ export async function addFeeRevision(id: string, _previous: BdFormState, form: F
     const url = entry(form,"evidence_url"), base = feeInputCents(entry(form,"base_fee"));
     const term = mode === "fixed" ? 1 : Number(entry(form,"term_months"));
     if (!has(FEE_MODES,mode) || !has(FEE_PURPOSES,purpose) || !validUrl(url) ||
-        !base || !Number.isInteger(term) || term < 1 || term > 60) {
+        (base===null || (purpose==="free_screen"?base!==0:base<=0)) || !Number.isInteger(term) || term < 1 || term > 60) {
       return { error: "Provide the fee, commercial basis, term and source evidence." };
     }
     const { error } = await bdClient(createClient()).from("service_fee_revisions").insert({
-      engagement_id: id, catalog_version_id: entry(form,"catalog_version_id"), revision: entry(form,"revision"),
+      engagement_id: id, scope_id:entry(form,"scope_id")||null, catalog_version_id: entry(form,"catalog_version_id"), revision: entry(form,"revision"),
       mode: mode as keyof typeof FEE_MODES, purpose: purpose as keyof typeof FEE_PURPOSES,
       term_months: term, base_fee_cents: base, jurisdiction_cents: feeInputCents(entry(form,"jurisdiction"),true) ?? 0,
       complexity_cents: feeInputCents(entry(form,"complexity"),true) ?? 0,
       hours: hours(entry(form,"hours")), labor_rate_cents: feeInputCents(entry(form,"labor_rate")),
       partner_cents: feeInputCents(entry(form,"partner")), other_cost_cents: feeInputCents(entry(form,"other_cost")),
+      overhead_cents:feeInputCents(entry(form,"overhead")),
       basis: entry(form,"basis"), evidence_url: url,
     });
     if (error) return { error: error.message };
@@ -91,7 +92,7 @@ export async function addServiceCost(id: string, _previous: BdFormState, form: F
       return { error: "Enter a posted actual cost and its source evidence." };
     }
     const { error } = await bdClient(createClient()).from("service_actual_costs").insert({
-      engagement_id: id, kind: kind as keyof typeof COST_KINDS, posted_on: day, cents,
+      engagement_id: id, scope_id:entry(form,"scope_id")||null, kind: kind as keyof typeof COST_KINDS, posted_on: day, cents,
       description: entry(form,"description"), source_url: url, source_ref: entry(form,"source_ref"),
     });
     if (error) return { error: error.message };
@@ -105,7 +106,7 @@ export async function addCommentRound(id: string, round: number, _previous: BdFo
   const url = entry(form,"source_url"), fee = entry(form,"fee_revision_id");
   if (!validUrl(url)) return { error: "Link the review-round evidence." };
   const { error } = await bdClient(createClient()).from("service_comment_rounds").insert({
-    engagement_id: id, round_number: round, fee_revision_id: fee || null, source_url: url,
+    engagement_id: id, scope_id:entry(form,"scope_id")||null, round_number: round, fee_revision_id: fee || null, source_url: url,
   });
   if (error) return { error: error.message };
   refresh(id);

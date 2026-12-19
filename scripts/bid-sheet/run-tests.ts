@@ -198,6 +198,14 @@ describe("leveling (0105)", () => {
     expect(p.get("roads")!.basis).toBe("SCS excludes it, plugged");
   });
 
+  it("reviewed crew candidates never blend into live quotes and require an explicit line carry", () => {
+    const crew={id:"crew",section:"C",name:"Crew scenario - 1",carried:false};
+    const values=(lineId:string,bidderId:string)=>bidderId==="crew"&&lineId==="fence"?{amount:98000}:of(lineId,bidderId);
+    expect(priceLines(lines,[...bidders,crew],values,"avg").get("fence")!.amount).toBe(275000);
+    const selected=lines.map(l=>l.id==="fence"?{...l,install:"self",carry_bidder_id:"crew",material:"epc",epc_material_amount:1000}:l);
+    expect(priceLines(selected,[...bidders,crew],values,"avg").get("fence")!.amount).toBe(98000);
+  });
+
   it("a line can carry its own sub over the section's", () => {
     const withPick = lines.map((l) => (l.id === "fence" ? { ...l, carry_bidder_id: "herc" } : l));
     const p = priceLines(withPick, bidders.map((b) => ({ ...b, carried: b.id === "scs" })), of, "low");

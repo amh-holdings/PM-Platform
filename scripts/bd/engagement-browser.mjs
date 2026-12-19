@@ -249,7 +249,13 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
       await form.locator('[name="author_id"]').selectOption(team.data.find(row=>row.reviewer_role==="lead").id);
       await form.getByRole("button",{name:"Register drawing or document revision"}).click();
       const rev=page.locator("details").filter({has:page.locator("summary").filter({hasText:/^D-01/})});
-      await rev.locator("summary").click();
+      await rev.locator("summary").first().click();
+      await rev.locator("summary").filter({hasText:"Reviewed engineering resource and partner basis"}).click();
+      const basis=rev.locator("form").filter({has:page.getByRole("button",{name:"Retain reviewed engineering basis"})});
+      await basis.locator('[name="assignment"]').selectOption(team.data.find(row=>row.reviewer_role==="lead").id);
+      for(const [name,value] of Object.entries({revision:"1",hours:"24.5",workdays:"5",review_url:"https://example.invalid/basis",assumptions:"TEST reviewed production resource basis"}))await basis.locator(`[name="${name}"]`).fill(value);
+      await basis.getByRole("button",{name:"Retain reviewed engineering basis"}).click();
+      await rev.getByText(/Revision 1 · TEST Drawing Author · 24.5 hours/).waitFor();
       await rev.getByRole("button",{name:"Start deliverable work"}).click();
       await rev.getByRole("button",{name:"Open issue review"}).click();
       const issue=rev.locator("form").filter({has:page.getByRole("button",{name:"Record actual issuance"})});
@@ -274,7 +280,7 @@ export async function exerciseEngagementBrowser({ page, db, app, client, check, 
         if(await reviewError.isVisible())throw new Error("Review rejected: "+await reviewError.innerText());
       }
       await page.reload();
-      await rev.locator("summary").click();
+      await rev.locator("summary").first().click();
       await issue.getByLabel("Issue date").fill("2020-01-05");
       await issue.getByLabel("Issue evidence URL").fill("https://example.invalid/issued");
       await issue.getByLabel("The revision was issued").check();

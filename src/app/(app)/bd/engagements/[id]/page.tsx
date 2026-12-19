@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PackageScope from "./package-scope";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
 import { createClient } from "@/lib/supabase/server";
@@ -64,7 +65,7 @@ export default async function EngagementDashboard({ params }: { params: { id: st
   const progress = engagementProgress([...active], milestones.data ?? []);
   const links: Partial<Record<keyof typeof SERVICE_LABELS, { label: string; href: string }>> = {
     commercial: { label: "Manage professional service fees", href: "/bd/engagements/" + engagement.id + "/fees" },
-    feasibility: { label: "Open site feasibility register", href: "/bd/engagements/" + engagement.id + "/engineering" },
+    feasibility: { label: "Open site feasibility review", href: "/bd/engagements/" + engagement.id + "/feasibility" },
     engineering: { label: "Open engineering register", href: "/bd/engagements/" + engagement.id + "/engineering" },
     production: { label: "Open drawing production", href: "/bd/engagements/" + engagement.id + "/engineering" },
     sourcing: opportunity?.data ? { label: "Open opportunity sourcing", href: parent!.href + "/sourcing" } : undefined,
@@ -85,6 +86,10 @@ export default async function EngagementDashboard({ params }: { params: { id: st
           {engagement.scope_source && <a className="underline" href={engagement.scope_source}>Contracted scope source</a>}
         </div>
       </header>
+      <PackageScope engagement={engagement} />
+      {engagement.engagement_type==="rapid_precon"&&active.includes("sourcing")&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/preaward-sourcing"}>Pre-award procurement and EPC comparison</Link>}
+      {engagement.engagement_type==="rapid_precon"&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/precon-schedule"}>Integrated pre-award schedule</Link>}
+      {active.some(service=>service==="sourcing"||service==="reporting")&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/handoff"}>Pre-award finance and handoff</Link>}
       <Card title="Engagement progress">
         {milestones.error ? <Empty>Milestone status is unavailable.</Empty> : (
           <div className="space-y-3">
@@ -107,6 +112,8 @@ export default async function EngagementDashboard({ params }: { params: { id: st
           <Card title={SERVICE_LABELS[service]}>
             <div className="space-y-3">
               {links[service] && <Link className="text-sm underline" href={links[service]!.href}>{links[service]!.label}</Link>}
+              {service==="permitting"&&<Link className="block text-sm underline" href={"/bd/engagements/"+engagement.id+"/interconnection"}>Open interconnection workspace</Link>}
+              {service==="permitting"&&<Link className="block text-sm underline" href={"/bd/engagements/"+engagement.id+"/requirements"}>Reusable requirement templates</Link>}
               {(milestones.data ?? []).filter(row => row.service_code === service).map(row => <Milestone key={row.milestone_key} row={row} />)}
             </div>
           </Card>

@@ -56,7 +56,7 @@ export function clientPortfolioRows(sites: PortfolioDeliverySite[]) {
   }));
 }
 
-const csvCell=(s:string)=>{
+export const csvCell=(s:string)=>{
   const safe=/^[\t\r\n ]*[=+@-]|^[\t\r\n]/.test(s)?"'"+s:s;
   return '"'+safe.replaceAll('"','""')+'"';
 };

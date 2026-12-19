@@ -1,0 +1,66 @@
+import Link from "next/link";
+import { bdClient } from "@/lib/bd-db";
+import { createClient } from "@/lib/supabase/server";
+import type { ServiceEngagement } from "@/lib/service-engagements";
+import { ActionForm } from "../../_components/action-form";
+import { Card, Empty } from "../../_components/fields";
+import { reviewPackageScope,updateScopeWork } from "../package-actions";
+
+const control = "mt-1 block w-full rounded-md border bg-background p-2 text-sm";
+
+export default async function PackageScope({engagement}: {engagement: ServiceEngagement}) {
+  const db = bdClient(createClient());
+  const [packages, scopes, catalog] = await Promise.all([
+    db.from("service_package_versions").select("*").eq("operating_company",engagement.operating_company).order("created_at",{ascending:false}),
+    db.from("service_package_scopes").select("*").eq("engagement_id",engagement.id).order("created_at",{ascending:false}),
+    db.from("service_catalog_versions").select("*").eq("operating_company",engagement.operating_company),
+  ]);
+  if(packages.error || scopes.error || catalog.error) return <Card title="Package scope"><Empty>Package scope unavailable.</Empty></Card>;
+  const work=scopes.data.length?await db.from("service_scope_work").select("*").in("scope_id",scopes.data.map(scope=>scope.id)):null;
+  if(work?.error)return <Card title="Package scope"><Empty>Scope delivery records unavailable.</Empty></Card>;
+  const modules = new Map(catalog.data.map(m=>[m.id,m]));
+  const available = packages.data.filter(pkg=>pkg.module_ids.every(id=>engagement.service_codes.includes(modules.get(id)!.service_code)));
+  return <Card title="Package scope history">
+    <Link href="/bd/engagements/packages" className="text-sm underline">Manage package versions</Link>
+    {scopes.data.length===0 && <Empty>No reviewed package scopes.</Empty>}
+    {scopes.data.map(scope=>{
+      const pkg = packages.data.find(p=>p.id===scope.package_version_id);
+      return <article key={scope.id} className="space-y-2 rounded-md border p-3 text-sm">
+        <h3 className="font-semibold">{pkg?.name} · Scope {scope.revision}</h3>
+        <p>{scope.purpose} · Package revision {pkg?.revision} · {scope.created_at.slice(0,10)}</p>
+        <p className="whitespace-pre-wrap">{pkg?.scope_note}</p>
+        <ul className="list-inside list-disc">{[...(pkg?.module_ids??[]),...scope.selected_addons].map(id=><li key={id}>{modules.get(id)?.name} ({modules.get(id)?.revision})</li>)}</ul>
+        <a className="underline" href={scope.review_source}>Scope review evidence</a>
+        {(work?.data??[]).filter(row=>row.scope_id===scope.id).map(row=><details key={row.module_id} className="rounded border p-2">
+          <summary className="cursor-pointer"><strong>{row.label}</strong> · {row.status} · {row.due_on??"Due unknown"} · {row.responsible_party??"Unassigned"}</summary>
+          <p>Planning hours {row.planning_hours??"Unknown"} · Prerequisites {row.dependency_ids.map(id=>modules.get(id)?.name).join(", ")||"None"}</p>
+          {row.status==="verified"?<a className="underline" href={row.evidence_url!}>Verified evidence</a>:
+          <ActionForm action={updateScopeWork.bind(null,engagement.id,scope.id,row.module_id)} submitLabel="Save module work">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label>Status<select name="status" className={control} defaultValue={row.status}>{["planned","working","blocked","verified"].map(status=><option key={status}>{status}</option>)}</select></label>
+              <label>Responsible party<input name="responsible_party" className={control} defaultValue={row.responsible_party??""}/></label>
+              <label>Due date<input name="due_on" type="date" className={control} defaultValue={row.due_on??""}/></label>
+              <label>Evidence URL<input name="evidence_url" type="url" className={control} defaultValue={row.evidence_url??""}/></label>
+            </div>
+            <label>Work note<textarea name="note" className={control} defaultValue={row.note??""}/></label>
+          </ActionForm>}
+        </details>)}
+      </article>;
+    })}
+    {!available.length ? <Empty>No compatible package versions. Enable the required service categories or configure a matching package.</Empty> :
+      available.map(pkg=><details key={pkg.id} className="rounded-md border p-3 text-sm">
+        <summary className="cursor-pointer">Review {pkg.name} · {pkg.revision}</summary>
+        <ActionForm action={reviewPackageScope.bind(null,engagement.id)} submitLabel="Freeze reviewed scope">
+          <input type="hidden" name="package" value={pkg.id}/>
+          <p className="mt-2 whitespace-pre-wrap">{pkg.scope_note}</p>
+          <p>Required modules: {pkg.module_ids.map(id=>modules.get(id)?.name).join(", ")}</p>
+          {pkg.optional_module_ids.filter(id=>engagement.service_codes.includes(modules.get(id)!.service_code)).map(id=><label key={id} className="block"><input type="checkbox" name="addon" value={id}/> {modules.get(id)?.name}</label>)}
+          <label className="block">Delivery start (optional)<input name="delivery_start" type="date" className={control}/></label>
+          <label className="block">Scope revision<input name="revision" required maxLength={50} className={control}/></label>
+          <label className="block">Purpose<select name="purpose" className={control}><option value="initial">Initial</option><option value="upgrade">Upgrade</option><option value="amendment">Amendment</option><option value="independent">Independent scope</option></select></label>
+          <label className="block">Review evidence URL<input name="review_source" type="url" required className={control}/></label>
+          <p className="text-muted-foreground">Existing fee, contract, deposit and production approvals still apply.</p>
+        </ActionForm>
+      </details>)}
+  </Card>;
+}

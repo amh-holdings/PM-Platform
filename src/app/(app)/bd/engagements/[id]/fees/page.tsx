@@ -11,12 +11,12 @@ import { addCommentRound, addFeeRevision, addServiceCost, changeFeeStatus } from
 const control = "block w-full rounded-md border bg-background p-2 text-sm";
 const dollars = (cents: number | null) => cents === null ? "Unverified" : formatCurrency(Number(cents) / 100);
 
-function FeeReview({ row, events, isAmh }: { row: FeeRevision; events: ServiceFeeEvent[]; isAmh: boolean }) {
-  const open = row.status === "draft" || row.status === "approved";
+function FeeReview({ row, events, isAmh, scopeLabel }: { row: FeeRevision; events: ServiceFeeEvent[]; isAmh: boolean; scopeLabel?:string }) {
+  const open = row.purpose !== "free_screen" && (row.status === "draft" || row.status === "approved");
   return <details className="rounded-md border p-3 text-sm">
-    <summary className="cursor-pointer font-semibold">{row.revision} / {FEE_PURPOSES[row.purpose]} / {row.status} / {dollars(row.fee_cents)}</summary>
+    <summary className="cursor-pointer font-semibold">{row.revision}{scopeLabel?" / "+scopeLabel:""} / {FEE_PURPOSES[row.purpose]} / {row.status} / {dollars(row.fee_cents)}</summary>
     <div className="mt-3 space-y-3">
-      <p>{FEE_MODES[row.mode]} / {row.term_months} {row.term_months === 1 ? "period" : "months"} / Budget {dollars(row.budget_cents)}</p>
+      <p>{FEE_MODES[row.mode]} / {row.term_months} {row.term_months === 1 ? "period" : "months"} / Budget {dollars(row.budget_cents===null?null:Number(row.budget_cents)+Number(row.overhead_cents??0))} · Overhead {dollars(row.overhead_cents??null)}</p>
       <p>Jurisdiction adjustment {dollars(row.jurisdiction_cents)} / Complexity adjustment {dollars(row.complexity_cents)}</p>
       <p className="whitespace-pre-wrap">{row.basis}</p>
       <a href={row.evidence_url} className="underline">Pricing evidence</a>
@@ -55,25 +55,27 @@ export default async function FeePage({ params }: { params: { id: string } }) {
   const e = await db.from("service_engagements").select("*").eq("id",params.id).maybeSingle();
   if (!e.data || e.error) notFound();
   const engagement = e.data;
-  const [catalog, revisions, costs, rounds] = await Promise.all([
+  const [catalog, revisions, costs, rounds, scopes, allocations] = await Promise.all([
     db.from("service_catalog_versions").select("id,name,revision,planning_hours").eq("operating_company",engagement.operating_company)
       .in("service_code",engagement.service_codes).order("name").limit(250),
     db.from("service_fee_revisions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
     db.from("service_actual_costs").select("*").eq("engagement_id",params.id).order("posted_on",{ascending:false}),
     db.from("service_comment_rounds").select("*").eq("engagement_id",params.id).order("round_number"),
+    db.from("service_package_scopes").select("id,revision").eq("engagement_id",params.id).order("created_at",{ascending:false}),
+    db.from("service_retainer_usage").select("id").eq("engagement_id",params.id).limit(1),
   ]);
-  if (catalog.error || revisions.error || costs.error || rounds.error) return <Card><Empty>Fee records are unavailable.</Empty></Card>;
+  if (catalog.error || revisions.error || costs.error || rounds.error || scopes.error || allocations.error) return <Card><Empty>Fee records are unavailable.</Empty></Card>;
   const events = revisions.data.length ? await db.from("service_fee_events").select("*")
     .in("revision_id",revisions.data.map(row=>row.id)).order("created_at",{ascending:false}) : null;
   const totals = serviceProfitability(revisions.data,costs.data);
   const active = revisions.data.some(row=>row.status==="active" && ["base","amendment"].includes(row.purpose));
-  const unusedRoundFees = revisions.data.filter(row=>row.status==="active" && row.purpose==="additional_comments" &&
-    !rounds.data.some(round=>round.fee_revision_id===row.id));
-  const nextRound = rounds.data.length + 1;
+  const canLogCost=active||revisions.data.some(row=>row.purpose==="free_screen"&&row.status==="draft")||allocations.data.length>0;
+  const activeScopes=Array.from(new Set(revisions.data.filter(row=>row.status==="active"&&["base","amendment"].includes(row.purpose)).map(row=>row.scope_id)));
+  const scopeNames=new Map(scopes.data.map(scope=>[scope.id,scope.revision]));
   const moneyFields = [
     ["base_fee","Fixed fee or monthly retainer ($)"],["jurisdiction","Jurisdiction adjustment ($)"],
     ["complexity","Complexity adjustment ($)"],["labor_rate","Internal labor rate ($/hour)"],
-    ["partner","Partner and subcontractor budget ($)"],["other_cost","Other delivery budget ($)"],
+    ["partner","Partner and subcontractor budget ($)"],["other_cost","Other delivery budget ($)"],["overhead","Overhead budget assumption ($)"],
   ];
   return <div className="space-y-5">
     <header><div className="flex gap-4 text-sm"><Link href={"/bd/engagements/"+params.id} className="underline">Engagement dashboard</Link>
@@ -86,11 +88,11 @@ export default async function FeePage({ params }: { params: { id: string } }) {
           ["Budget remaining",totals.budgetRemaining],["Fee less recorded actuals",totals.actualProfit]].map(([label,value])=>
           <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="font-semibold tabular-nums">{dollars(value as number)}</dd></div>)}
       </dl>
-      {!active&&<p className="mt-3 text-sm text-muted-foreground">Delivery logging opens after the commercial evidence is recorded.</p>}
+      {!canLogCost&&<p className="mt-3 text-sm text-muted-foreground">Delivery logging opens after the commercial evidence is recorded.</p>}
     </Card>
     <Card title="Fee revisions">
       {revisions.data.length ? <div className="space-y-3">{revisions.data.map(row=><FeeReview key={row.id} row={row}
-        events={(events?.data??[]).filter(event=>event.revision_id===row.id)} isAmh={engagement.operating_company==="AMH"}/>)}</div>
+        scopeLabel={row.scope_id?scopeNames.get(row.scope_id):undefined} events={(events?.data??[]).filter(event=>event.revision_id===row.id)} isAmh={engagement.operating_company==="AMH"}/>)}</div>
         : <Empty>No fee revisions.</Empty>}
     </Card>
     <Card title="Prepare fee revision">
@@ -101,6 +103,7 @@ export default async function FeePage({ params }: { params: { id: string } }) {
               <option value="">Choose reviewed scope</option>
               {catalog.data.map(item=><option key={item.id} value={item.id}>{item.name} / {item.revision}{item.planning_hours!==null?" / "+item.planning_hours+" planning hours":""}</option>)}
             </select></Field>
+            {scopes.data.length>0&&<Field label="Reviewed package scope" htmlFor="fee_scope"><select id="fee_scope" name="scope_id" className={control}><option value="">Engagement / portfolio-wide terms</option>{scopes.data.map(scope=><option key={scope.id} value={scope.id}>{scope.revision}</option>)}</select></Field>}
             <Field label="Fee revision" htmlFor="revision" required><input name="revision" id="revision" className={control} required maxLength={50}/></Field>
             <Field label="Purpose" htmlFor="purpose" required><select name="purpose" id="purpose" className={control}>
               {Object.entries(FEE_PURPOSES).map(([key,value])=><option key={key} value={key}>{value}</option>)}
@@ -125,8 +128,9 @@ export default async function FeePage({ params }: { params: { id: string } }) {
           <a className="underline" href={row.source_url}>{row.posted_on} / {COST_KINDS[row.kind]} / {row.description}</a><strong>{dollars(row.cents)}</strong>
         </li>)}
       </ul>}
-      {active && <ActionForm action={addServiceCost.bind(null,params.id)} submitLabel="Record actual cost">
+      {canLogCost && <ActionForm action={addServiceCost.bind(null,params.id)} submitLabel="Record actual cost">
         <div className="grid gap-3 sm:grid-cols-3">
+          {scopes.data.length>0&&<label>Scope<select name="scope_id" className={control}><option value="">Engagement / retainer</option>{scopes.data.map(scope=><option key={scope.id} value={scope.id}>{scope.revision}</option>)}</select></label>}
           <label>Cost category<select name="kind" className={control}>{Object.entries(COST_KINDS).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select></label>
           <label>Posted date<input name="posted_on" type="date" className={control} required/></label>
           <label>Cost ($)<input name="amount" inputMode="decimal" className={control} required/></label>
@@ -141,12 +145,19 @@ export default async function FeePage({ params }: { params: { id: string } }) {
       {!!rounds.data.length&&<ul className="my-2 space-y-1 text-sm">{rounds.data.map(round=><li key={round.id}>
         <a className="underline" href={round.source_url}>Round {round.round_number} / {round.fee_revision_id?"Additional fee":"Included"}</a>
       </li>)}</ul>}
-      {active && (nextRound===1 || unusedRoundFees.length>0) && <ActionForm action={addCommentRound.bind(null,params.id,nextRound)} submitLabel="Record comment round">
-        <label>Review-round evidence URL<input type="url" name="source_url" className={control} required/></label>
-        {nextRound>1&&<label>Active additional round fee<select name="fee_revision_id" className={control} required>
-          <option value="">Choose additional fee</option>{unusedRoundFees.map(row=><option key={row.id} value={row.id}>{row.revision} / {dollars(row.fee_cents)}</option>)}
-        </select></label>}
-      </ActionForm>}
+      {activeScopes.map(scope=>{
+        const scopeRounds=rounds.data.filter(row=>row.scope_id===scope),nextRound=scopeRounds.length+1;
+        const unusedRoundFees=revisions.data.filter(row=>row.status==="active"&&row.purpose==="additional_comments"&&row.scope_id===scope&&!rounds.data.some(round=>round.fee_revision_id===row.id));
+        if(nextRound>1&&!unusedRoundFees.length)return null;
+        return <ActionForm key={scope??"legacy"} action={addCommentRound.bind(null,params.id,nextRound)} submitLabel="Record comment round">
+          <input name="scope_id" type="hidden" value={scope??""}/>
+          {scope&&<p>{scopeNames.get(scope)} · Round {nextRound}</p>}
+          <label>Review-round evidence URL<input type="url" name="source_url" className={control} required/></label>
+          {nextRound>1&&<label>Active additional round fee<select name="fee_revision_id" className={control} required>
+            <option value="">Choose additional fee</option>{unusedRoundFees.map(row=><option key={row.id} value={row.id}>{row.revision} / {dollars(row.fee_cents)}</option>)}
+          </select></label>}
+        </ActionForm>;
+      })}
     </Card>
   </div>;
 }

@@ -38,6 +38,7 @@ export default async function PortfolioDeliveryPage({params,searchParams}:{param
       <div className="flex flex-wrap items-center gap-3 text-sm">
         {(Object.keys(OPERATING_COMPANIES) as ("AHC"|"AMH")[]).map(key=><Link key={key} className={"rounded border px-3 py-2 "+(key===company?"bg-muted font-semibold":"")}
           aria-current={key===company?"page":undefined} href={base+"?company="+key}>{OPERATING_COMPANIES[key]}</Link>)}
+        <Link href={"/bd/portfolios/"+params.id+"/capacity?company="+company} className="rounded border px-3 py-2">Retainer capacity</Link>
         <a className="rounded bg-primary px-3 py-2 text-primary-foreground" href={base+"/client?company="+company}>Download client progress CSV</a>
       </div>
     </header>

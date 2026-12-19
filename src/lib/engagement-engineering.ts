@@ -8,7 +8,7 @@ export const DISCIPLINES = ["civil","electrical","structural","geotechnical","en
 export const ASSIGNMENT_ROLES = {
   lead:"Discipline lead", partner:"Engineering partner", eor:"Engineer of record", field:"Field reviewer", qa:"Final QA reviewer",
 };
-export const DELIVERY_STAGES = { layout:"Layout", sixty:"60% review", final:"Final engineered set", production:"Production support" };
+export const DELIVERY_STAGES = { concept:"Concept", layout:"Layout", ten:"10% design", thirty:"30% design", sixty:"60% review", ninety:"90% design", final:"Final engineered set", ifc:"IFC", as_built:"As-built", production:"Production support" };
 export const ENGINEERING_REVIEWS = {
   criteria:"EOR design criteria approval", eor_sixty:"EOR 60% review", constructability:"Independent constructability review", qa:"Final engineering QA",
 };
@@ -24,7 +24,7 @@ export type EngineeringAssignment = {
   license_expires_on:string|null;license_verified_on:string|null;license_source:string|null;created_at:string;created_by:string;
 };
 export type DeliverableRevision = {
-  id:string;engagement_id:string;document_code:string;title:string;revision:string;discipline:EngineeringDiscipline;
+  id:string;engagement_id:string;scope_id:string|null;document_code:string;title:string;revision:string;discipline:EngineeringDiscipline;
   stage:keyof typeof DELIVERY_STAGES;author_id:string;source_url:string;due_on:string|null;
   status:"draft"|"working"|"review"|"issued"|"superseded";issued_on:string|null;issue_evidence:string|null;created_at:string;created_by:string;
 };
@@ -32,3 +32,5 @@ export type EngineeringReview = {
   id:string;revision_id:string;kind:keyof typeof ENGINEERING_REVIEWS;reviewer_id:string;evidence_url:string;
   reviewed_on:string;note:string;created_at:string;created_by:string;
 };
+
+export type EngineeringWorkBasis={id:string;deliverable_id:string;revision:number;assignment_id:string;planning_hours:number|null;workdays:number;earliest_on:string|null;predecessor_ids:string[];partner_quote_cents:number|null;partner_quote_url:string|null;assumptions:string;review_url:string;created_at:string;created_by:string};

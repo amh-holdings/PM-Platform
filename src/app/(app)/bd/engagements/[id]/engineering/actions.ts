@@ -52,7 +52,7 @@ export async function addEngineeringRecord(id:string,action:"site"|"assignment"|
     const stage=value(form,"stage"),due=opt(form,"due_on");
     if(!DISCIPLINES.includes(discipline)||!has(DELIVERY_STAGES,stage)||(due&&!isIsoDate(due)))return {error:"Choose a valid delivery stage and discipline."};
     const {error}=await db.from("engineering_deliverable_revisions").insert({
-      engagement_id:id,discipline,stage:stage as DeliverableRevision["stage"],
+      engagement_id:id,scope_id:opt(form,"scope_id"),discipline,stage:stage as DeliverableRevision["stage"],
       document_code:value(form,"document_code"),title:value(form,"title"),revision:value(form,"revision"),
       author_id:value(form,"author_id"),source_url:source,due_on:due,
     });
@@ -87,4 +87,15 @@ export async function advanceEngineeringRevision(id:string,revision:string,statu
   const {error}=await db.rpc("transition_engineering_revision",{p_revision:revision,p_status:status,p_issued_on:issue,p_evidence:source});
   if(error)return {error:error.message};
   return refresh(id);
+}
+
+export async function saveEngineeringWorkBasis(id:string,deliverableId:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+ if(await readDbRole()!=="phil")return {error:"Not authorized."};
+ const db=bdClient(createClient());const row=await db.from("engineering_deliverable_revisions").select("id").eq("engagement_id",id).eq("id",deliverableId).maybeSingle();
+ if(!row.data)return {error:"Drawing revision unavailable."};
+ try{
+ const quote=feeInputCents(value(form,"quote"));const hours=value(form,"hours");
+ const {error}=await db.from("engineering_work_basis").insert({deliverable_id:deliverableId,revision:Number(value(form,"revision")),assignment_id:value(form,"assignment"),planning_hours:hours?Number(hours):null,workdays:Number(value(form,"workdays")),earliest_on:opt(form,"earliest"),predecessor_ids:form.getAll("predecessor").map(String),partner_quote_cents:quote,partner_quote_url:opt(form,"quote_source"),assumptions:value(form,"assumptions"),review_url:value(form,"review_url")});
+ if(error)return {error:error.message};revalidatePath(`/bd/engagements/${id}/precon-schedule`);return refresh(id);
+ }catch(error){return {error:error instanceof Error?error.message:"Invalid resource basis."};}
 }

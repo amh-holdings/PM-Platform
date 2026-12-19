@@ -19,7 +19,7 @@ export default async function EngagementsPage({ searchParams }: { searchParams: 
   const used = new Set((engagements.data ?? []).map(row => row.opportunity_id ? "opportunity/" + row.opportunity_id : "project/" + row.project_id));
   return (
     <div className="space-y-6">
-      <header><Link href="/bd/engagements/catalog" className="text-sm underline">Service catalog</Link><h1 className="text-2xl font-semibold">Engagements</h1><p className="mt-1 text-sm text-muted-foreground">Internal delivery workspaces for existing opportunities and projects.</p></header>
+      <header><Link href="/bd/engagements/catalog" className="text-sm underline">Service catalog</Link><Link href="/bd/engagements/packages" className="ml-4 text-sm underline">Service packages</Link><h1 className="text-2xl font-semibold">Engagements</h1><p className="mt-1 text-sm text-muted-foreground">Internal delivery workspaces for existing opportunities and projects.</p></header>
       {engagements.error ? <Card><Empty>Engagement workspaces are unavailable.</Empty></Card> : <>
         <Card title="Delivery workspaces">
           {!!engagements.data.length ? <ul className="divide-y">

@@ -1,3 +1,5 @@
+import {loadSiteRates} from "@/lib/bd-rate-site-server";
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronRight } from "lucide-react";
@@ -28,7 +30,7 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
   const canRunRfp=canWith(effective,grants,"runRfp");
   const benchmarkState=normalizeState(opp.state);
   const today=todayIso();
-  const history=canRunRfp&&benchmarkState&&s.sheet?await bdClient(supabase).from("bd_reference_rates").select("state,line_code,scale_basis,scale_quantity,amount,bid_date,in_stats,wage_basis").eq("state",benchmarkState).eq("in_stats",true).gte("bid_date",twelveMonthsBefore(today)).lte("bid_date",today).order("bid_date",{ascending:false}).limit(1000):null;
+  const history=canRunRfp&&benchmarkState&&s.sheet?await loadSiteRates(bdClient(supabase),opp.id,benchmarkState,twelveMonthsBefore(today),today):null;
 
   return (
     <div className="space-y-5">
@@ -40,9 +42,12 @@ export default async function BidSheetPage({ params, searchParams }: { params: {
         </div>
         <div className="flex flex-wrap gap-2">
           {canWith(effective,grants,"runRfp")&&<Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/benchmarks`}>Preliminary pricing</Link></Button>}
+          <Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/crew-estimating`}>Crew estimating</Link></Button>
+          <Button asChild variant="outline" size="sm"><Link href={`/bd/opportunities/${opp.id}/quote-qualification`}>Quote qualification</Link></Button>
           <Button asChild size="sm"><Link href={`/bd/opportunities/${opp.id}/proposals`}>Review proposal</Link></Button>
         </div>
       </header>
+    <FeasibilityContext opportunityId={opp.id}/>
 
       {notReady ? (
         <Card>

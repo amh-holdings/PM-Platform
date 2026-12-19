@@ -15,7 +15,7 @@ export const PERMIT_NEXT: Record<keyof typeof PERMIT_STATES,(keyof typeof PERMIT
   revision_required:["ready"],approved:["closed"],closed:[],
 };
 export type ServicePermit = {
-  id:string;engagement_id:string;plan_revision_id:string|null;identifier:string;title:string;jurisdiction:string;
+  id:string;engagement_id:string;plan_revision_id:string|null;scope_id?:string|null;identifier:string;title:string;jurisdiction:string;
   research_url:string;verified_on:string;requirements:string;submission_owner:string;status:keyof typeof PERMIT_STATES;
   start_on:string;target_on:string|null;review_days:number;turnaround_days:number;owner_extra_cycles:number;
   created_by:string;created_at:string;
