@@ -15,7 +15,8 @@ async function readPdf(file: File): Promise<ContractDocument> {
   const buffer = await file.arrayBuffer();
   const digest = await crypto.subtle.digest("SHA-256", buffer);
   const sha256 = Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
-  const pdfjs = await import("pdfjs-dist");
+  const pdfModulePath = "/pdf.min.mjs";
+  const pdfjs: typeof import("pdfjs-dist") = await import(/* webpackIgnore: true */ pdfModulePath);
   pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
   const document = await pdfjs.getDocument({ data: new Uint8Array(buffer) }).promise;
   try {

@@ -620,7 +620,11 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await intake.getByRole("button",{name:"Retain reviewed contract intake"}).click();await ensure("summary","TEST source · $300.00");
     const review=await find("rapid_contract_reviews","engagement_id",connected.id);assert.equal(Number(review.price_cents),30000);assert.equal(review.sov.length,2);assert.equal(review.applied_terms,true);assert.equal(review.applied_sov,true);
     await page.goto(route(base));await page.getByText(/2 SOV lines/).waitFor();
-    await page.goto(route(`/bd/opportunities/${linked.id}/bid-sheet`));await page.getByRole("button",{name:"Start the bid sheet"}).click();await page.getByRole("button",{name:/General conditions/}).first().waitFor();
+    await page.getByText("Initialize the working estimate",{exact:true}).click();
+    const start=form("Initialize AHC working estimate");await start.locator('[name="confirm"]').check();await start.getByRole("button",{name:"Initialize AHC working estimate"}).click();
+    await page.getByText(/need pricing or review/).waitFor();
+    const sheet=await find("bid_sheets","opportunity_id",linked.id);assert(sheet.id);
+    await page.goto(route(`/bd/opportunities/${linked.id}/bid-sheet?section=A`));await page.getByRole("heading",{name:"General conditions",exact:true}).waitFor();
     await page.goto(route(base+"/precon-schedule"));const plan=form("Calculate and freeze schedule");
     await fill(plan,{revision:"TEST initial",start_on:"2027-01-04",review_url:source});
     const task1=plan.getByRole("group",{name:"Task 1",exact:true});await fill(task1,{label:"TEST design",duration:"3",estimate_code:"1.01",source_url:source});
