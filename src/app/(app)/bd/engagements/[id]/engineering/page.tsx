@@ -1,4 +1,5 @@
 import {FeasibilityContext} from "../../../_components/feasibility-context";
+import {RegisterTable} from "../register-table";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -83,6 +84,8 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
   const basis=deliverables.data.length?await db.from("engineering_work_basis").select("*").in("deliverable_id",deliverables.data.map(item=>item.id)).order("revision",{ascending:false}):null;
   if(basis?.error)return <Card><Empty>Engineering resource basis unavailable.</Empty></Card>;
   const hasDelivery=engagement.data.service_codes.some(code=>["engineering","production"].includes(code));
+  const currentDrawings=deliverables.data.filter(item=>item.status!=="superseded");
+  const proposed=hasDelivery?await db.from("service_catalog_versions").select("name,deliverables,evidence_url,revision").eq("operating_company",engagement.data.operating_company).in("service_code",engagement.data.service_codes.filter(code=>["engineering","production"].includes(code))):null;
   const disciplines=DISCIPLINES.map(name=>[name,name] as [string,string]);
   return <div className="space-y-5">
     <header><Link href={"/bd/engagements/"+params.id} className="text-sm underline">Engagement dashboard</Link>
@@ -90,6 +93,7 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
       <p className="text-sm text-muted-foreground">Source records, assigned review authority and controlled drawing revisions.</p>
     </header>
     <FeasibilityContext engagementId={params.id}/>
+    {hasDelivery&&<section className="space-y-3"><div className="grid gap-3 sm:grid-cols-3">{[["Current revisions",currentDrawings.length],["In review",currentDrawings.filter(row=>row.status==="review").length],["Issued",currentDrawings.filter(row=>row.status==="issued").length]].map(([label,n])=><div key={label} className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="text-2xl font-semibold">{n}</p></div>)}</div><RegisterTable columns={["Drawing / deliverable","Discipline","Stage","Author","Due","Revision","Status"]} rows={currentDrawings.map(row=>({id:row.id,href:row.source_url,status:row.status,cells:[row.document_code+" · "+row.title,row.discipline,DELIVERY_STAGES[row.stage],assignments.data.find(a=>a.id===row.author_id)?.person??"Unassigned",row.due_on??"Pending",row.revision,row.status]}))} empty="No controlled drawings. Review the proposed catalog deliverables and assign a responsible author."/>{proposed?.data?.length?<details className="rounded-xl border bg-card p-4" open={!currentDrawings.length}><summary className="cursor-pointer font-semibold">Proposed deliverables from selected service catalog</summary>{proposed.data.map(module=><div key={module.name+module.revision} className="border-t mt-2 pt-2 text-sm"><strong>{module.name}</strong><p className="whitespace-pre-wrap">{module.deliverables}</p><a className="underline" href={module.evidence_url}>Catalog basis</a></div>)}</details>:null}</section>}
     <Card title="Site intake and feasibility register">
       <div className="space-y-2">{site.data.map(row=><details key={row.id} className="rounded border p-3 text-sm">
         <summary className="cursor-pointer font-semibold">{SITE_KINDS[row.kind]} / {row.title} / {row.revision} / {row.status}</summary>
