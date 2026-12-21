@@ -77,11 +77,19 @@ export default async function FeePage({ params }: { params: { id: string } }) {
     ["complexity","Complexity adjustment ($)"],["labor_rate","Internal labor rate ($/hour)"],
     ["partner","Partner and subcontractor budget ($)"],["other_cost","Other delivery budget ($)"],["overhead","Overhead budget assumption ($)"],
   ];
+  const working=revisions.data.find(r=>r.status==="draft"||r.status==="approved");
+  const estimatedLabor=working?.hours!=null&&working.labor_rate_cents!=null?Math.round(Number(working.hours)*Number(working.labor_rate_cents)):null;
+  const estimatedCost=working?.budget_cents!=null&&working.overhead_cents!=null?Number(working.budget_cents)+Number(working.overhead_cents):null;
+  const grossProfit=working&&estimatedCost!=null?Number(working.fee_cents)-estimatedCost:null;
   return <div className="space-y-5">
     <header><div className="flex gap-4 text-sm"><Link href={"/bd/engagements/"+params.id} className="underline">Engagement dashboard</Link>
       <Link href="/bd/engagements/catalog" className="underline">Service catalog</Link></div>
       <h1 className="mt-2 text-2xl font-semibold">Professional service fees</h1>
     </header>
+    <section className="rounded-xl border bg-card overflow-hidden"><div className="border-b px-4 py-3 flex flex-wrap justify-between gap-2"><h2 className="font-semibold">Professional services pricing</h2><p className="text-xs text-muted-foreground">{working?working.revision+" · "+working.status:"No working fee revision"}</p></div>
+      <dl className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4">{[["Proposed client fee",dollars(working?.fee_cents??null)],["Estimated total cost",dollars(estimatedCost)],["Gross profit",dollars(grossProfit)],["Profit margin",working&&working.fee_cents>0&&grossProfit!=null?(grossProfit/working.fee_cents*100).toFixed(1)+"%":"Unverified"],["Internal hours",working?.hours!=null?String(working.hours):"Unverified"],["Internal labor",dollars(estimatedLabor)],["Partner / subcontractor",dollars(working?.partner_cents??null)],["Overhead",dollars(working?.overhead_cents??null)]].map(([label,value])=><div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{value}</dd></div>)}</dl>
+      {working&&<div className="border-t p-4 text-sm"><p>{working.basis}</p><a className="underline" href={working.evidence_url}>Pricing basis and evidence</a></div>}
+    </section>
     <Card title="Fees, delivery cost and profitability">
       <dl className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         {[["Active fees",totals.fee],["Delivery budget",totals.budget],["Actual costs",totals.actual],

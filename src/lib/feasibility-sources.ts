@@ -54,6 +54,20 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
     const tags=data.elements.map(e=>e.tags??{}).filter(t=>t.power==="substation").slice(0,10);
     return data.elements.length+" mapped utility features returned. Substations: "+(tags.map(t=>[t.name,t.voltage,t.operator].filter(Boolean).join(" / ")||"Unnamed").join("; ")||"None returned")+". Hosting capacity remains unknown."}},
  ];
+ // Retrieve the base flood elevation each run. Nearby elevations still require site-specific confirmation.
+ const bfeEnvelope=[Math.max(-180,lon-.01),Math.max(-90,lat-.01),Math.min(180,lon+.01),Math.min(90,lat+.01)].join(",");
+ const bfeUrl=(layer:number)=>endpoint("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/"+layer+"/query",{
+  geometry:bfeEnvelope,geometryType:"esriGeometryEnvelope",inSR:"4326",spatialRel:"esriSpatialRelIntersects",outFields:"*",returnGeometry:"false",resultRecordCount:"100",f:"geojson"});
+ items.push({title:"FEMA nearby base flood elevations",url:bfeUrl(16),alternateUrl:bfeUrl(14),read:payload=>{
+  const data=object(payload);if(!Array.isArray(data.features))throw Error("Flood elevations unavailable.");
+  const values=data.features.flatMap(feature=>{
+   const props=object(object(feature).properties??{}),value=props.ELEV??props.WSEL??props.BFE;
+   if(value==null||value===""||!Number.isFinite(Number(value))||Number(value)<-100)return [];
+   return [String(value)+" ft ("+String(props.V_DATUM??"datum unverified")+")"];
+  });
+  if(!values.length)throw Error("No mapped elevation values returned.");
+  return "Nearby mapped elevations: "+Array.from(new Set(values)).slice(0,12).join(", ")+". Confirm parcel-specific BFE, datum and local compensatory storage requirements.";
+ }});
  const utility=items.find(item=>item.title==="OpenStreetMap nearby utility assets");
  if(utility)utility.alternateUrl=utility.url.replace("https://overpass-api.de","https://overpass.kumi.systems");
  if(site.cookCounty){

@@ -1,4 +1,5 @@
 import {FeasibilityContext} from "../../../_components/feasibility-context";
+import {RegisterTable} from "../register-table";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -142,6 +143,9 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
       <p className="text-sm text-muted-foreground">Track research, checklist evidence, agency decisions and schedule impact.</p>
     </header>
     <FeasibilityContext engagementId={params.id}/>
+    <div className="grid gap-3 sm:grid-cols-3">{[["Tracked permits",permits.data.length],["Approved / closed",permits.data.filter(row=>["approved","closed"].includes(row.status)).length],["Required items open",(checklist?.data??[]).filter(item=>item.required&&!item.evidence_url).length]].map(([label,value])=><div key={label} className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="text-2xl font-semibold">{value}</p></div>)}</div>
+    <RegisterTable columns={["Permit","Authority / jurisdiction","Responsible party","Planned start","Forecast approval","Review days","Status"]} rows={permits.data.map(row=>({id:row.id,href:row.research_url,status:PERMIT_STATES[row.status],cells:[row.identifier+" · "+row.title,row.jurisdiction,row.submission_owner,row.start_on,network.find(n=>n.id===row.id)?.ownerFinish??"Pending",String(row.review_days),PERMIT_STATES[row.status]]}))} empty="No researched permits. Confirm the project location and authority before registering requirements."/>
+    <Link className="text-sm underline" href={"/bd/engagements/"+params.id+"/requirements"}>Apply reviewed authority checklists</Link>
     {scheduleError&&<p role="alert" className="text-sm text-destructive">Permit schedule calculations are unavailable. Review dependencies and dates.</p>}
     {permits.data.map(permit=><PermitRecord key={permit.id} permit={permit} all={permits.data}
       links={(links?.data??[]).filter(row=>row.permit_id===permit.id)}

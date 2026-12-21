@@ -56,7 +56,7 @@ export async function saveEngagementSettings(id: string, _previous: BdFormState,
   const result = await db.from("service_engagements").update(config.data).eq("id", id).select("id").single();
   if (result.error) return { error: result.error.message };
   revalidatePath("/bd/engagements");
-  revalidatePath("/bd/engagements/" + id);
+  revalidatePath("/bd/engagements/" + id,"layout");
   return { saved: Date.now() };
 }
 
@@ -86,6 +86,6 @@ export async function updateEngagementMilestone(
     evidence_url: evidence || null, note: note || null,
   }).eq("engagement_id", id).eq("milestone_key", milestone).select("milestone_key").single();
   if (error) return { error: error.message };
-  revalidatePath("/bd/engagements/" + id);
+  revalidatePath("/bd/engagements/" + id,"layout");
   return { saved: Date.now() };
 }

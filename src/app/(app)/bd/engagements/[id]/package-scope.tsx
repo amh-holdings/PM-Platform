@@ -8,7 +8,7 @@ import { reviewPackageScope,updateScopeWork } from "../package-actions";
 
 const control = "mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 
-export default async function PackageScope({engagement}: {engagement: ServiceEngagement}) {
+export default async function PackageScope({engagement,mode="all"}: {engagement: ServiceEngagement;mode?:"all"|"history"|"proposed"}) {
   const db = bdClient(createClient());
   const [packages, scopes, catalog] = await Promise.all([
     db.from("service_package_versions").select("*").eq("operating_company",engagement.operating_company).order("created_at",{ascending:false}),
@@ -20,10 +20,10 @@ export default async function PackageScope({engagement}: {engagement: ServiceEng
   if(work?.error)return <Card title="Package scope"><Empty>Scope delivery records unavailable.</Empty></Card>;
   const modules = new Map(catalog.data.map(m=>[m.id,m]));
   const available = packages.data.filter(pkg=>pkg.module_ids.every(id=>engagement.service_codes.includes(modules.get(id)!.service_code)));
-  return <Card title="Package scope history">
+  return <Card title={mode==="proposed"?"Develop proposed package scope":"Package scope history"}>
     <Link href="/bd/engagements/packages" className="text-sm underline">Manage package versions</Link>
-    {scopes.data.length===0 && <Empty>No reviewed package scopes.</Empty>}
-    {scopes.data.map(scope=>{
+    {mode!=="proposed"&&scopes.data.length===0 && <Empty>No reviewed package scopes.</Empty>}
+    {mode!=="proposed"&&scopes.data.map(scope=>{
       const pkg = packages.data.find(p=>p.id===scope.package_version_id);
       return <article key={scope.id} className="space-y-2 rounded-md border p-3 text-sm">
         <h3 className="font-semibold">{pkg?.name} · Scope {scope.revision}</h3>
@@ -47,7 +47,7 @@ export default async function PackageScope({engagement}: {engagement: ServiceEng
         </details>)}
       </article>;
     })}
-    {!available.length ? <Empty>No compatible package versions. Enable the required service categories or configure a matching package.</Empty> :
+    {mode!=="history"&&(!available.length ? <Empty>No compatible package versions. Enable the required service categories or configure a matching package.</Empty> :
       available.map(pkg=><details key={pkg.id} className="rounded-md border p-3 text-sm">
         <summary className="cursor-pointer">Review {pkg.name} · {pkg.revision}</summary>
         <ActionForm action={reviewPackageScope.bind(null,engagement.id)} submitLabel="Freeze reviewed scope">
@@ -61,6 +61,6 @@ export default async function PackageScope({engagement}: {engagement: ServiceEng
           <label className="block">Review evidence URL<input name="review_source" type="url" required className={control}/></label>
           <p className="text-muted-foreground">Existing fee, contract, deposit and production approvals still apply.</p>
         </ActionForm>
-      </details>)}
+      </details>))}
   </Card>;
 }
