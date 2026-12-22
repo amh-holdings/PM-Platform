@@ -17,7 +17,7 @@ export function prepareRapidFeasibility(basisRecord: SiteRecord, records: SiteRe
   const tech=(basis.technology?.value??"").toLowerCase();
   const solar=Number(basis.solar_dc_mw?.value??0)>0||Number(basis.solar_ac_mw?.value??0)>0||/\b(solar|pv)\b/.test(tech);
   const storage=Number(basis.storage_mwh?.value??0)>0||/\b(bess|battery|storage)\b/.test(tech);
-  const technology:FeasibilityReview["technology"]=solar&&storage?"other":storage?"bess_screening":solar&&/roof/.test(tech)?"rooftop":solar?"ground_mount":"other";
+  const technology:FeasibilityReview["technology"]=solar&&storage?"other":storage?"bess_screening":solar&&/roof/.test(tech)?"rooftop":solar&&/ground/.test(tech)?"ground_mount":"other";
   const capacity=[basis.solar_dc_mw&&`${basis.solar_dc_mw.value} MWdc`,basis.solar_ac_mw&&`${basis.solar_ac_mw.value} MWac`,basis.storage_mwh&&`${basis.storage_mwh.value} MWh`].filter(Boolean).join(" / ");
   const lookup=(pattern:RegExp)=>relevant.find(row=>pattern.test(row.title));
   const observations=(pattern:RegExp,fallback:string)=>{

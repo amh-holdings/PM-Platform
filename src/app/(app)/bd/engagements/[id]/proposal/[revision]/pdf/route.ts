@@ -37,12 +37,18 @@ export async function GET(_request: Request, {params}: {params:{id:string;revisi
     const font=heading?bold:regular;
     for (const paragraph of value.split(/\r?\n/)) {
       let line="";
-      for (const character of paragraph) {
-        // Standard PDF fonts cannot represent every Unicode character. Reject unsupported content instead of changing approved wording.
-        if(font.widthOfTextAtSize(line+character,size)>516){ensure();page.drawText(line,{x:48,y,font,size,color:navy});y-=size+5;line="";}
-        line+=character;
+      const drawLine=()=>{ensure();page.drawText(line,{x:48,y,font,size,color:navy});y-=size+5;line="";};
+      for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+        const candidate=line?`${line} ${word}`:word;
+        if(font.widthOfTextAtSize(candidate,size)<=516){line=candidate;continue;}
+        if(line)drawLine();
+        // Fit unusually long identifiers while retaining their original characters.
+        for(const character of word){
+          if(font.widthOfTextAtSize(line+character,size)>516)drawLine();
+          line+=character;
+        }
       }
-      ensure();page.drawText(line,{x:48,y,font,size,color:navy});y-=size+5;
+      drawLine();
     }
     y-=8;
   }

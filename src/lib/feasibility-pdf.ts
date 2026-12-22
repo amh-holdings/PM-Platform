@@ -1,7 +1,7 @@
 import {PDFDocument,StandardFonts,rgb,PDFString,type PDFImage} from "pdf-lib";
 import {SCORECARD_FACTORS,type FeasibilityReview,type LayoutEvidence} from "./feasibility-review";
 
-type Assets={logoWhite?:Uint8Array;logoBlack?:Uint8Array;layout?:Uint8Array;layoutEvidence?:LayoutEvidence;draft?:boolean};
+type Assets={logoWhite?:Uint8Array;logoBlack?:Uint8Array;layout?:Uint8Array;layoutEvidence?:LayoutEvidence;draft?:boolean;technologyLabel?:string};
 export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):Promise<Uint8Array>{
  const document=await PDFDocument.create();
  const regular=await document.embedFont(StandardFonts.Helvetica),bold=await document.embedFont(StandardFonts.HelveticaBold);
@@ -106,7 +106,7 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
   return [SCORECARD_FACTORS[factor],item?.rating??"Unknown",item?.reason??"Evidence remains open."];
  }),[112,65,bodyWidth-177],true);
  first.title("Key numbers");
- first.table(["Item","Planning basis"],[["Project technology",review.technology.replaceAll("_"," ")],["Concept capacity",review.size_basis],
+ first.table(["Item","Planning basis"],[["Project technology",assets.technologyLabel||review.technology.replaceAll("_"," ")],["Concept capacity",review.size_basis],
   ["Utility capacity",review.utility_capacity]],[120,bodyWidth-120]);
  if(review.next_steps){first.title("Next steps");first.paragraph(review.next_steps);}
 
