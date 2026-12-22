@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatCurrency } from "@/lib/format";
 import { OPERATING_COMPANIES, engagementProgress } from "@/lib/service-engagements";
 import { Card, Empty } from "../../_components/fields";
+import {PROJECT_BASIS_TITLE,readProjectBasis} from "@/lib/rapid-project-basis";
 import LegacyDashboard, { Milestone } from "./legacy-dashboard";
 
 export default async function EngagementDashboard({params}: {params: {id: string}}) {
@@ -24,9 +25,11 @@ export default async function EngagementDashboard({params}: {params: {id: string
     db.from("service_permits").select("id,status").eq("engagement_id", id),
     db.from("precon_procurement_drafts").select("id,status").eq("engagement_id", id),
     db.from("precon_schedule_versions").select("*").eq("engagement_id", id).order("created_at", {ascending:false}).limit(1),
-    db.from("engineering_site_records").select("id,status").eq("engagement_id", id).eq("kind", "intake"),
+    db.from("engineering_site_records").select("*").eq("engagement_id", id).eq("kind", "intake").order("created_at",{ascending:false}),
   ]);
-  const opportunity = opp?.data, name = opportunity?.name ?? project?.data?.name ?? "Project intake";
+  const basisRecord=intake.data?.find(row=>row.title===PROJECT_BASIS_TITLE&&row.status==="verified");
+  const basis=basisRecord?readProjectBasis(basisRecord):null;
+  const opportunity = opp?.data, name = basis?.project_name?.value ?? opportunity?.name ?? project?.data?.name ?? "Project intake";
   const progress = engagementProgress(engagement.service_codes, milestones.data ?? []);
   const fee = fees.data?.find(row => row.purpose === "base" || row.purpose === "amendment");
   const budget = fee?.budget_cents == null || fee.overhead_cents == null ? null : Number(fee.budget_cents) + Number(fee.overhead_cents);
@@ -43,13 +46,14 @@ export default async function EngagementDashboard({params}: {params: {id: string
   ].filter(item => item.show);
   const pending = (milestones.data ?? []).filter(row => active(row.service_code) && row.status !== "verified");
   return <main className="space-y-5">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">{name}</h1><p className="mt-1 text-sm text-muted-foreground">{[opportunity?.county, opportunity?.state].filter(Boolean).join(", ") || "Location pending"} · {OPERATING_COMPANIES[engagement.operating_company]} · {engagement.delivery_lead ?? "Delivery lead unassigned"}</p></div><Link href={base+"/intake"} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Review project intake →</Link></header>
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">{name}</h1><p className="mt-1 text-sm text-muted-foreground">{basis?.address?.value ?? ([opportunity?.county, opportunity?.state].filter(Boolean).join(", ") || "Location pending")} · {OPERATING_COMPANIES[engagement.operating_company]} · {engagement.delivery_lead ?? "Delivery lead unassigned"}</p></div><Link href={base+"/intake"} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Review project intake →</Link></header>
     <div className="overflow-hidden rounded-xl border bg-card"><div className="border-b px-4 py-3 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial & project summary</div><div className="grid grid-cols-2 divide-x md:grid-cols-4">{[
-      ["Solar DC", opportunity?.size_mw_dc != null ? `${opportunity.size_mw_dc} MWdc` : "Pending"],
-      ["Storage", opportunity?.size_mwh != null ? `${opportunity.size_mwh} MWh` : "Pending"],
+      ["Solar DC", basis?.solar_dc_mw?`${basis.solar_dc_mw.value} MWdc`:opportunity?.size_mw_dc != null ? `${opportunity.size_mw_dc} MWdc` : "Pending"],
+      ["Storage", basis?.storage_mwh?`${basis.storage_mwh.value} MWh`:opportunity?.size_mwh != null ? `${opportunity.size_mwh} MWh` : "Pending"],
       ["Fee revision", fee ? money(fee.fee_cents) : "Pending"],
       ["Estimated fee profit", budget != null && fee ? money(Number(fee.fee_cents)-budget) : "Pending"],
     ].map(([label,value]) => <div key={label} className="p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}</div><div className="flex flex-wrap justify-between gap-2 border-t px-4 py-2 text-xs text-muted-foreground"><span>{fee ? `Fee ${fee.revision} · ${fee.status}` : "Professional fee basis pending"}</span><span>{opportunity?.bid_due_date ? `Bid due ${opportunity.bid_due_date}` : "Bid deadline pending"}</span></div></div>
+    {basisRecord&&<div className="rounded-lg border px-4 py-3 text-sm"><span className="font-medium">Reviewed RFP basis {basisRecord.revision}</span><Link className="ml-3 underline" href={base+"/intake"}>Review source references</Link>{((basis?.solar_dc_mw&&opportunity?.size_mw_dc!=null&&Number(basis.solar_dc_mw.value)!==Number(opportunity.size_mw_dc))||(basis?.storage_mwh&&opportunity?.size_mwh!=null&&Number(basis.storage_mwh.value)!==Number(opportunity.size_mwh)))&&<p className="mt-2 text-amber-700 dark:text-amber-300">Reviewed capacity and opportunity capacity differ. Reconcile the project basis before pricing or proposal approval.</p>}</div>}
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{readiness.map(item => <Link key={item.label} href={item.href} className="rounded-xl border bg-card p-4 transition-colors hover:border-primary"><span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{item.label}</span><div className="mt-2 text-lg font-semibold capitalize">{item.value}</div><div className="mt-1 flex justify-between gap-2 text-xs text-muted-foreground"><span>{item.detail}</span><span>→</span></div></Link>)}</div>
     <div className="grid gap-4 xl:grid-cols-2"><Card title="Decision center"><div className="mb-3 text-sm text-muted-foreground">{progress.completed} of {progress.total} service milestones verified · {progress.blocked} blocked</div><progress className="h-2 w-full accent-primary" aria-label="Verified milestones" value={progress.completed} max={Math.max(1,progress.total)}/><div className="mt-3 space-y-2">{milestones.error ? <Empty>Milestones unavailable.</Empty> : pending.length ? pending.slice(0,5).map(row => <Milestone key={row.milestone_key} row={row}/>) : <Empty>No open service milestones recorded.</Empty>}</div><Link href={base+"/delivery"} className="mt-3 block text-sm underline">All delivery milestones</Link></Card>
     <Card title="Critical schedule"><p className="text-sm text-muted-foreground">{schedule ? `Reviewed schedule ${schedule.revision}` : "No reviewed integrated schedule"}</p>{schedule && <div className="mt-2 divide-y">{schedule.forecast.filter(row => row.critical).sort((a,b)=>a.finish.localeCompare(b.finish)).slice(0,5).map(row => <div key={row.code} className="flex justify-between gap-2 py-2 text-sm"><span>{row.label}</span><span className="tabular-nums text-muted-foreground">{row.finish}</span></div>)}</div>}<Link href={base+"/precon-schedule"} className="mt-3 block text-sm underline">Open integrated schedule →</Link></Card></div>

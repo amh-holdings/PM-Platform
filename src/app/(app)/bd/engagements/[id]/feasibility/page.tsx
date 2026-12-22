@@ -6,6 +6,7 @@ import {createClient} from "@/lib/supabase/server";
 import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty,Field} from "../../../_components/fields";
 import {recordFeasibility,retrieveSiteSources,uploadFeasibilityLayout,generateDrawingOverlay} from "./actions";
+import {PROJECT_BASIS_TITLE,readProjectBasis} from "@/lib/rapid-project-basis";
 import {SCORECARD_FACTORS} from "@/lib/feasibility-review";
 
 export const maxDuration=30;
@@ -28,18 +29,24 @@ export default async function FeasibilityPage({params}:{params:{id:string}}){
   const sourceIds=geoSources?.data?.map(source=>source.id)??[];
   const geoLayers=sourceIds.length?await takeoff.from("takeoff_layers").select("id,name,geometry_type,source_id").in("source_id",sourceIds):null;
   const layerOptions=geoLayers?.data??[];
+  const basisRecord=records.data.filter(row=>row.title===PROJECT_BASIS_TITLE&&row.status==="verified").sort((a,b)=>b.created_at.localeCompare(a.created_at))[0];
+  const basis=basisRecord?readProjectBasis(basisRecord):null;
+  const reviewedLayout=layouts.data.find(layout=>layout.id===reviews.data[0]?.layout_evidence_id);
+  const previewLayout=reviewedLayout??layouts.data[0];
+  const layoutPreview=previewLayout&&previewLayout.storage_path.startsWith(params.id+"/")?await client.storage.from("rapid-feasibility-layouts").createSignedUrl(previewLayout.storage_path,900):null;
+  const targetCapacity=[basis?.solar_dc_mw&&basis.solar_dc_mw.value+" MWdc",basis?.solar_ac_mw&&basis.solar_ac_mw.value+" MWac",basis?.storage_mwh&&basis.storage_mwh.value+" MWh"].filter(Boolean).join(" / ");
   return <main className="space-y-5">
     <Link href={"/bd/engagements/"+params.id} className="text-sm underline">Engagement dashboard</Link>
-    <h1 className="text-2xl font-semibold">Site feasibility review</h1>
+    <h1 className="text-2xl font-semibold">Site feasibility review</h1>{basisRecord&&<p className="text-xs text-muted-foreground">Initial site values sourced from <Link href={`/bd/engagements/${params.id}/intake`} className="underline">reviewed RFP basis {basisRecord.revision}</Link>. Confirm these values before recording a new assessment.</p>}
     <p className="text-sm text-muted-foreground">Manual planning assessment. Verify source records before review. Utility capacity, permits and surveys require authoritative confirmation.</p>
     {reviews.data[0] ? <Card title="Current feasibility decision"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs text-muted-foreground">Reviewed revision {reviews.data[0].revision}</p><p className="mt-1 text-2xl font-semibold capitalize">{reviews.data[0].decision}</p><p className="mt-2 text-sm">{reviews.data[0].rationale}</p></div><a className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground" href={"/bd/engagements/"+params.id+"/feasibility/"+reviews.data[0].id+"/pdf"}>Download feasibility report</a></div><div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{reviews.data[0].scorecard.map(item=><div key={item.factor} className={`rounded-lg border p-3 ${item.rating==="green"?"border-emerald-500/50":item.rating==="yellow"?"border-amber-500/50":item.rating==="red"?"border-red-500/50":""}`}><div className="flex justify-between gap-1 text-xs font-semibold"><span>{SCORECARD_FACTORS[item.factor]}</span><span className="capitalize">{item.rating}</span></div><p className="mt-2 text-xs text-muted-foreground">{item.reason}</p></div>)}</div><div className="mt-4 grid gap-3 sm:grid-cols-2"><div><h3 className="text-sm font-semibold">Site and capacity</h3><p className="text-sm">{reviews.data[0].address} · {reviews.data[0].size_basis}</p></div><div><h3 className="text-sm font-semibold">Required next steps</h3><p className="text-sm whitespace-pre-wrap">{reviews.data[0].next_steps??"Review outstanding source evidence."}</p></div></div></Card> : <Card title="Feasibility pending"><p className="text-sm text-muted-foreground">Review the site intake, retrieve source observations and retain an assessment before a feasibility decision is available.</p></Card>}
     <Card title="Public source screening">
       <p className="text-sm text-muted-foreground">Search the nearby public mapping envelope. Imported results remain open until manually reviewed; parcel boundaries and utility capacity require separate authoritative evidence.</p>
       <ActionForm action={retrieveSiteSources.bind(null,params.id)} submitLabel="Retrieve public source observations">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Latitude" htmlFor="research_latitude" required><input id="research_latitude" name="research_latitude" type="number" step=".000001" min="-90" max="90" className={control} required/></Field>
-          <Field label="Longitude" htmlFor="research_longitude" required><input id="research_longitude" name="research_longitude" type="number" step=".000001" min="-180" max="180" className={control} required/></Field>
-          <Field label="Cook County parcel IDs (optional)" htmlFor="research_parcels"><input id="research_parcels" name="research_parcels" className={control}/></Field>
+          <Field label="Latitude" htmlFor="research_latitude" required><input id="research_latitude" name="research_latitude" defaultValue={basis?.latitude?.value} type="number" step=".000001" min="-90" max="90" className={control} required/></Field>
+          <Field label="Longitude" htmlFor="research_longitude" required><input id="research_longitude" name="research_longitude" defaultValue={basis?.longitude?.value} type="number" step=".000001" min="-180" max="180" className={control} required/></Field>
+          <Field label="Cook County parcel IDs (optional)" htmlFor="research_parcels"><input id="research_parcels" name="research_parcels" defaultValue={basis?.parcel_ids?.value} className={control}/></Field>
           <label className="flex gap-2 text-sm"><input name="cook_county" type="checkbox"/> Search Cook County parcel records</label>
         </div>
       </ActionForm>
@@ -49,6 +56,7 @@ export default async function FeasibilityPage({params}:{params:{id:string}}){
       </details>)}</div>
     </Card>
     <Card title="Aerial and layout evidence">
+      {layoutPreview?.data?.signedUrl&&<figure className="rounded-lg border bg-muted/30 overflow-hidden">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={layoutPreview.data.signedUrl} alt={previewLayout?.title??"Concept layout evidence"} className="max-h-[420px] w-full object-contain"/><figcaption className="p-3 text-xs text-muted-foreground">{previewLayout?.title} · {previewLayout?.source_date} · {reviewedLayout?"Linked to reviewed assessment":"Prepared layout evidence"}</figcaption></figure>}
       <p className="text-sm text-muted-foreground">Upload a reviewed, annotated aerial or concept layout with the source and date. Files stay in the restricted feasibility bucket.</p>
       {layouts.data.map(layout=><p key={layout.id} className="text-sm"><a className="underline" href={layout.source_url}>{layout.title}</a> · {layout.source_date}{layout.boundary_layer_id&&<> · {Number(layout.mapped_acres).toFixed(2)} mapped acres · {Number(layout.mapped_perimeter_ft).toFixed(0)} LF rings · aerial {layout.aerial_status?.replaceAll("_"," ")}</>}</p>)}
       <details className="rounded border p-3"><summary className="cursor-pointer font-semibold">Generate from linked takeoff drawings</summary>
@@ -91,12 +99,12 @@ export default async function FeasibilityPage({params}:{params:{id:string}}){
           <Field label="Public data as of" htmlFor="data_as_of"><input id="data_as_of" name="data_as_of" type="date" className={control}/></Field>
           <Field label="Layout evidence" htmlFor="layout"><select id="layout" name="layout" className={control}><option value="">Layout missing</option>{layouts.data.map(layout=><option key={layout.id} value={layout.id}>{layout.title}</option>)}</select></Field>
           <Field label="Revision" htmlFor="revision" required><input id="revision" name="revision" required maxLength={50} className={control}/></Field>
-          <Field label="Address" htmlFor="address" required><input id="address" name="address" required maxLength={250} className={control}/></Field>
-          <Field label="Latitude" htmlFor="latitude"><input id="latitude" name="latitude" type="number" min="-90" max="90" step="0.000001" className={control}/></Field>
-          <Field label="Longitude" htmlFor="longitude"><input id="longitude" name="longitude" type="number" min="-180" max="180" step="0.000001" className={control}/></Field>
-          <Field label="Parcel IDs or unknown" htmlFor="parcel_ids"><input id="parcel_ids" name="parcel_ids" maxLength={300} className={control}/></Field>
+          <Field label="Address" htmlFor="address" required><input id="address" name="address" defaultValue={basis?.address?.value} required maxLength={250} className={control}/></Field>
+          <Field label="Latitude" htmlFor="latitude"><input id="latitude" name="latitude" defaultValue={basis?.latitude?.value} type="number" min="-90" max="90" step="0.000001" className={control}/></Field>
+          <Field label="Longitude" htmlFor="longitude"><input id="longitude" name="longitude" defaultValue={basis?.longitude?.value} type="number" min="-180" max="180" step="0.000001" className={control}/></Field>
+          <Field label="Parcel IDs or unknown" htmlFor="parcel_ids"><input id="parcel_ids" name="parcel_ids" defaultValue={basis?.parcel_ids?.value} maxLength={300} className={control}/></Field>
           <Field label="Technology" htmlFor="technology" required><select id="technology" name="technology" className={control}>{Object.entries(technologyLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></Field>
-          <Field label="Size and basis" htmlFor="size_basis" required><input id="size_basis" name="size_basis" required maxLength={150} className={control}/></Field>
+          <Field label="Size and basis" htmlFor="size_basis" required><input id="size_basis" name="size_basis" defaultValue={targetCapacity||undefined} required maxLength={150} className={control}/></Field>
           <Field label="Utility capacity" htmlFor="utility_capacity"><select id="utility_capacity" name="utility_capacity" className={control}><option value="unknown">Unknown</option><option value="documented">Documented by utility evidence</option></select></Field>
           <Field label="Planning decision" htmlFor="decision"><select id="decision" name="decision" className={control}><option value="hold">Hold / more evidence needed</option><option value="advance">Advance investigation</option><option value="decline">Decline</option></select></Field>
           <Field label="Review evidence URL" htmlFor="review_url" required><input id="review_url" name="review_url" type="url" className={control} required/></Field>
@@ -109,7 +117,7 @@ export default async function FeasibilityPage({params}:{params:{id:string}}){
           </div>)}
         </fieldset>
         <fieldset className="space-y-1"><legend className="text-sm font-semibold">Select up to eight existing site evidence records</legend>
-          {records.data.map(record=><label className="block text-sm" key={record.id}><input type="checkbox" name="source" value={record.id}/> {record.title} · {record.revision} · {record.status}</label>)}
+          {records.data.map(record=><label className="block text-sm" key={record.id}><input type="checkbox" name="source" value={record.id} defaultChecked={record.id===basisRecord?.id}/> {record.title} · {record.revision} · {record.status}</label>)}
         </fieldset>
       </ActionForm>}
     </Card>

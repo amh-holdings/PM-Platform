@@ -97,7 +97,7 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
  first.title("Site - Quick Feasibility Study",18);
  first.paragraph(review.address,bodyWidth-110);
  first.paragraph("Prepared for "+(review.recipient||"Unspecified")+" | Public data as of "+(review.public_data_as_of||"Unspecified"),bodyWidth-110,9);
- first.paragraph("Prepared by Phil Horwitch, AMH Holdings | phorwitch@amh.holdings",bodyWidth-110,9);
+ if(logoBlack||logoWhite)first.paragraph("Prepared by Phil Horwitch, AMH Holdings | phorwitch@amh.holdings",bodyWidth-110,9);
  first.banner("Planning decision: "+review.decision.toUpperCase());
  first.paragraph(review.rationale);
  first.title("Scorecard");
@@ -128,6 +128,6 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
  third.title("Sources");
  review.source_snapshot.forEach((source,index)=>third.link((index+1)+". "+source.title+" / "+source.revision+" / "+source.status+" / "+(source.reviewed_on??"Unreviewed"),source.source_url));
  third.link("Review evidence | Revision "+review.revision+" | "+review.reviewed_at.slice(0,10),review.review_url);
- third.banner("AMH Holdings | Plan your next step with Phil Horwitch | phorwitch@amh.holdings");
+ if(logoBlack||logoWhite)third.banner("AMH Holdings | Plan your next step with Phil Horwitch | phorwitch@amh.holdings");
  return document.save();
 }

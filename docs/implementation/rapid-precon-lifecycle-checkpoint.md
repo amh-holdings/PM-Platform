@@ -14,7 +14,7 @@
 | 2 Disconnected procurement, schedule, finance and handoff | Shared sidebar and identity across active workspaces | More focused internal commercial tabs and integrated data review |
 | 3 Scroll-only navigation | Distinct lifecycle routes | Verify each active route and tablet experience |
 | 4 Scope and service fees | Separate proposed scope, contract evidence, revision-based hours, costs, profit and margin | Complete contract and scope summary, unverified and scenario states |
-| 5 RFP-first lifecycle | Intake before feasibility, scope, pricing, proposal and award | Reviewed project-basis persistence and downstream automation |
+| 5 RFP-first lifecycle | Intake before feasibility, scope, pricing, proposal and award | Reviewable immutable site basis implemented for engineering/feasibility packages; downstream automation remains partial. |
 | 6 Automated feasibility | Existing public adapters reused; BFE lines plus cross-section fallback; AMH branding/contact and source traceability | Fully automated approved-intake-to-report workflow, complete site/geospatial analysis and visual reference match |
 | 7 Feasibility/engineering | Dashboard cards, current scorecard, engineering status summaries and register table | Detailed interaction and responsive QA |
 | 8 Permit/utility | Existing verified register and utility workflow retained, linked in workspace | Authority-specific automated identification and checklist preparation, hosting and schedule QA |
@@ -23,9 +23,9 @@
 
 ## Functional matrix
 
-- RFP documents: existing protected takeoff upload and viewer embedded in intake; deterministic review excerpts grouped by field with page/sheet and exact original text. Candidate data does not alter approved opportunity or site values. Confirmed-basis automation remains open.
+- RFP documents: existing protected takeoff upload and viewer embedded in intake; deterministic review excerpts grouped by field with page/sheet and exact original text. Source review can populate a selectable project-basis field from a retained excerpt. A reviewer edits values, requires source references, and confirms an immutable site intake revision. Current reviewed basis supplies dashboard identity and capacity, highlights differences from opportunity data, and prefills feasibility site coordinates, parcels and capacity. Existing approved opportunity and estimate inputs retain their review controls. Wider downstream synchronization remains open.
 - Scope, pricing, approvals: reuse existing milestone, scope, fee, quote and owner-proposal controls; prior approved data and immutable revisions retained. No schema change in this checkpoint.
-- Feasibility: nine public-data adapters (BFE retry/fallback included), existing layout and report generation, explicit unknowns. The project-agnostic PDF includes AMH branding and contact. Full runbook-driven GIS and site research automation remain open.
+- Feasibility: nine public-data adapters (BFE retry/fallback included), existing layout and report generation, explicit unknowns. The project-agnostic PDF includes AMH branding and contact. Full runbook-driven GIS and site research automation remain open. Latest authorized layout evidence is displayed via a short-lived private-bucket URL.
 - Schedule: reviewed forecast Gantt with critical activities, same source-dependent CPM and approval controls.
 - Procurement, permit, interconnection, finance, proposal and handoff: existing routes and backend approval controls preserved. Further interaction and integration work remains.
 - QA: TypeScript passed; first full Next.js build passed with non-production placeholders. BD 59, RFP 51 and bid sheet 36 tests passed. Preconstruction unit suite, isolated PGlite database, exact owner allocation, finance, role and security fixtures passed. Existing takeoff test cannot run without the external `TAKEOFF_CORPUS` client-document fixture. 55 of 56 package test commands passed.
