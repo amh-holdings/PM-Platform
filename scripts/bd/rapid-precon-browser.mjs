@@ -707,6 +707,13 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       }else{
         await page.goto(route(root+"/contract"));await page.getByText("No active professional service fee",{exact:false}).waitFor();
       }
+      await page.goto(route(root));
+      await page.getByRole("navigation",{name:"Dashboard view"}).getByRole("link",{name:"Technical"}).click();
+      await page.getByRole("heading",{name:"Reviewed RFP data"}).waitFor();
+      await page.getByText("Feasibility findings",{exact:true}).waitFor();
+      assert.equal(await page.getByRole("link",{name:"Technical",exact:true}).getAttribute("aria-current"),"page");
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected technical dashboard overflow "+fixture.slug);
+      await page.screenshot({path:`horizon-browser-artifacts/rapid-${fixture.slug}-technical-dashboard.png`});
       for(const [suffix,heading] of [["",fixture.name],["/intake","RFP intake"],["/feasibility","Site feasibility review"],["/scope","Scope development"],["/fees","Professional service fees"],["/engineering","Feasibility and engineering"],["/precon-schedule","Integrated pre-award schedule"],["/proposal","Proposal"],["/contract","Contracted scope"],["/delivery","Delivery and reporting"],["/history","History"],...(fixture.services.includes("permitting")?[["/permits","Permit register"],["/interconnection","Interconnection management"]]:[]),...(fixture.services.includes("sourcing")?[["/preaward-sourcing","Pre-award procurement and EPC comparison"],["/handoff","Pre-award finance and handoff"]]:[])]){
         await page.goto(route(root+suffix));
         await page.getByRole("heading",{name:heading,exact:true}).waitFor();
