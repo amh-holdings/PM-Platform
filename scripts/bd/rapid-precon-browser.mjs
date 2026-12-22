@@ -688,6 +688,12 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         await award.getByRole("button",{name:"Record signed fee and deposit"}).click();
         await ensure("summary","TEST proposed fee / TEST scope / Base fee / active");
         const active=await find("service_fee_revisions","engagement_id",rapid.id);assert.equal(active.status,"active");
+        await page.goto(route(root+"/contract"));
+        await page.locator("summary").filter({hasText:/^TEST proposed fee/}).click();
+        await page.getByRole("link",{name:"Signed agreement evidence"}).waitFor();
+        assert.equal(await page.getByRole("link",{name:"Signed agreement evidence"}).getAttribute("href"),source);
+      }else{
+        await page.goto(route(root+"/contract"));await page.getByText("No active professional service fee",{exact:false}).waitFor();
       }
       for(const [suffix,heading] of [["",fixture.name],["/intake","RFP intake"],["/feasibility","Site feasibility review"],["/scope","Scope development"],["/fees","Professional service fees"],["/engineering","Feasibility and engineering"],["/precon-schedule","Integrated pre-award schedule"],["/proposal","Proposal"],["/contract","Contracted scope"],["/delivery","Delivery and reporting"],["/history","History"],...(fixture.services.includes("permitting")?[["/permits","Permit register"],["/interconnection","Interconnection management"]]:[]),...(fixture.services.includes("sourcing")?[["/preaward-sourcing","Pre-award procurement and EPC comparison"],["/handoff","Pre-award finance and handoff"]]:[])]){
         await page.goto(route(root+suffix));
