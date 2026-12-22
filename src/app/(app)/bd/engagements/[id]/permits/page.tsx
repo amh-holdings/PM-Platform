@@ -1,3 +1,7 @@
+import {ApplicableRequirements} from "../requirements/applicable-requirements";
+import type {RequirementTemplate} from "@/lib/service-interconnection";
+import {todayIso} from "@/lib/bd";
+import {PROJECT_BASIS_TITLE,readProjectBasis} from "@/lib/rapid-project-basis";
 import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -18,9 +22,9 @@ function Field({ label,name,type="text",required=false,initial }: {label:string;
 function SourceFields(){
   return <><Field label="Actual date" name="event_on" type="date" required/><Field label="Source evidence URL" name="source_url" type="url" required/></>;
 }
-function PermitRecord({permit,all,links,checks,events,forecast,planEvidence}:{
+function PermitRecord({permit,all,links,checks,events,forecast,planEvidence,templates,applied,templatesUnavailable}:{
   permit:ServicePermit;all:ServicePermit[];links:PermitDependency[];checks:PermitChecklist[];
-  events:PermitEvent[];planEvidence:string[];forecast:ReturnType<typeof permitRegisterSchedule>[number]|undefined;
+  events:PermitEvent[];planEvidence:string[];forecast:ReturnType<typeof permitRegisterSchedule>[number]|undefined;templates:RequirementTemplate[];applied:string[];templatesUnavailable:boolean;
 }){
   const action=(operation:Parameters<typeof updatePermitRegister>[2])=>updatePermitRegister.bind(null,permit.engagement_id,permit.id,operation);
   const missing=protocolKeys.filter(kind=>!events.some(event=>event.kind===kind)&&!planEvidence.includes(kind));
@@ -39,7 +43,7 @@ function PermitRecord({permit,all,links,checks,events,forecast,planEvidence}:{
       <p className="whitespace-pre-wrap">{permit.requirements}</p>
       {!!missing.length&&<p className="text-destructive">Protocol evidence outstanding for {missing.map(kind=>PERMIT_EVENTS[kind as keyof typeof PERMIT_EVENTS]).join(", ")}.</p>}
       <div className="space-y-2 rounded border p-3">
-        <h3 className="font-semibold">Submission checklist</h3>
+        <h3 className="font-semibold">Submission checklist</h3>{permit.status==="research"&&<ApplicableRequirements engagementId={permit.engagement_id} permitId={permit.id} authority={permit.jurisdiction} kind="jurisdiction" templates={templates} applied={applied} unavailable={templatesUnavailable}/>}
         <p>{fixed.filter(item=>item.evidence_url).length} of {fixed.length} required items verified</p>
         {checks.map(item=><details key={item.id}>
           <summary className="cursor-pointer">{item.title} / {item.required?"Required":"Optional"} / {item.evidence_url?"Verified":"Pending"}</summary>
@@ -109,7 +113,7 @@ function PermitRecord({permit,all,links,checks,events,forecast,planEvidence}:{
 export default async function ServicePermitPage({params}:{params:{id:string}}){
   const db=bdClient(createClient());
   const [engagement,permits]=await Promise.all([
-    db.from("service_engagements").select("opportunity_id,project_id,service_codes").eq("id",params.id).maybeSingle(),
+    db.from("service_engagements").select("opportunity_id,project_id,service_codes,operating_company,engagement_type").eq("id",params.id).maybeSingle(),
     db.from("service_permits").select("*").eq("engagement_id",params.id).order("identifier"),
   ]);
   if(!engagement.data?.service_codes.includes("permitting"))notFound();
@@ -117,14 +121,18 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
   const origin=engagement.data.opportunity_id ?? (engagement.data.project_id
     ? (await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).limit(1).maybeSingle()).data?.id : null);
   const ids=permits.data.map(row=>row.id);
-  const [links,checklist,events,plans,scopes]=await Promise.all([
+  const [links,checklist,events,plans,scopes,templates,applications,basisResult]=await Promise.all([
     ids.length?db.from("service_permit_dependencies").select("*").in("permit_id",ids):null,
     ids.length?db.from("service_permit_checklist").select("*").in("permit_id",ids):null,
     ids.length?db.from("service_permit_events").select("*").in("permit_id",ids).order("event_on",{ascending:false}):null,
     origin?db.from("bd_permit_plan_revisions").select("id,jurisdiction,reviewed_on,protocol").eq("opportunity_id",origin).order("reviewed_on",{ascending:false}):null,
     db.from("service_package_scopes").select("id,revision").eq("engagement_id",params.id),
+    db.from("service_requirement_templates").select("*").eq("operating_company",engagement.data.operating_company).eq("kind","jurisdiction").gte("expires_on",todayIso()),
+    ids.length?db.from("service_requirement_template_applications").select("template_id,permit_id").in("permit_id",ids):null,
+    engagement.data.engagement_type==="rapid_precon"?db.from("engineering_site_records").select("*").eq("engagement_id",params.id).eq("title",PROJECT_BASIS_TITLE).eq("kind","intake").eq("status","verified").order("created_at",{ascending:false}).limit(1).maybeSingle():null,
   ]);
   if(links?.error||checklist?.error||events?.error||scopes.error)return <Card><Empty>Permit evidence unavailable.</Empty></Card>;
+  const basis=basisResult?.data?readProjectBasis(basisResult.data):null;
   let network:ReturnType<typeof permitRegisterSchedule>=[];
   let scheduleError=false;
   try{network=permitRegisterSchedule(permits.data,links?.data??[]);}catch{scheduleError=true;}
@@ -148,12 +156,12 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
       links={(links?.data??[]).filter(row=>row.permit_id===permit.id)}
       checks={(checklist?.data??[]).filter(row=>row.permit_id===permit.id)}
       events={(events?.data??[]).filter(row=>row.permit_id===permit.id)}
-      forecast={network.find(row=>row.id===permit.id)} planEvidence={plannedEvidence.get(permit.plan_revision_id??"")??[]}/>)}
+      templates={templates.data??[]} templatesUnavailable={!!(templates.error||applications?.error)} applied={(applications?.data??[]).filter(item=>item.permit_id===permit.id).map(item=>item.template_id)} forecast={network.find(row=>row.id===permit.id)} planEvidence={plannedEvidence.get(permit.plan_revision_id??"")??[]}/>)}
     <Card title="Add permit">
       <ActionForm action={addServicePermit.bind(null,params.id)} submitLabel="Save researched permit">
         <div className={grid}>
           <Field label="Permit identifier" name="identifier" required/><Field label="Permit name" name="title" required/>
-          <Field label="Jurisdiction" name="jurisdiction" required/><Field label="Verified jurisdiction source URL" name="research_url" type="url" required/>
+          <Field label="Jurisdiction" name="jurisdiction" initial={basis?.jurisdiction?.value} required/><Field label="Verified jurisdiction source URL" name="research_url" type="url" required/>
           <Field label="Research verification date" name="verified_on" type="date" required/><Field label="Submission owner" name="submission_owner" required/>
           <Field label="Planning start date" name="start_on" type="date" required/><Field label="Required owner date" name="target_on" type="date"/>
           <Field label="Pricing review days" name="review_days" type="number" required/><Field label="Revision turnaround days" name="turnaround_days" type="number" initial="0"/>

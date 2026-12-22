@@ -318,13 +318,12 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       applicability:"TEST application type",title:"TEST required impact study",party:"TEST Utility"});
     await template.getByRole("button",{name:"Save requirement version"}).click();
     await ensure("summary","TEST Utility · utility · TEST1");
-    await page.locator("summary").filter({hasText:"TEST Utility · utility · TEST1"}).click();
-    const apply=form("Apply reviewed requirements");
-    await apply.locator('[name="permit"]').selectOption(application.id);
-    await apply.locator('[name="confirm"]').check();
-    await apply.getByRole("button",{name:"Apply reviewed requirements"}).click();
-    await page.getByRole("button",{name:"Apply reviewed requirements"}).waitFor();
     await page.goto(route("/bd/engagements/"+engagement.id+"/interconnection"));
+    await ensure("h3","Matching reviewed requirements");
+    await page.locator("summary").filter({hasText:"TEST Utility · TEST1"}).click();
+    const apply=form("Populate reviewed checklist");
+    await apply.locator('[name="confirm"]').check();
+    await apply.getByRole("button",{name:"Populate reviewed checklist"}).click();
     await ensure("strong","TEST required impact study");
     const applicationRevision=await seed("service_permit_events",{permit_id:application.id,kind:"application",event_on:"2020-01-01",reference:"TEST application revision",notes:"TEST revised parameters",source_url:source,created_by:activeReviewerId});
     await page.reload();await page.locator("summary").filter({hasText:"Application parameter revisions"}).click();
