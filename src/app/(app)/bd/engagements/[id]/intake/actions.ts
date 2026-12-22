@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { bdClient } from "@/lib/bd-db";
+import {loadEngagementOpportunity} from "@/lib/rapid-engagement-opportunity";
 import { takeoffClient } from "@/lib/takeoff-db";
 import { TAKEOFF_BUCKET } from "@/lib/takeoff";
 import { bidFileText } from "@/lib/bid-file-text";
@@ -11,8 +12,9 @@ import { readDbRole } from "@/lib/roles-server";
 export async function inspectRfpSource(engagementId: string, sourceId: string): Promise<{candidates: RfpCandidate[]; error?:string}> {
   if (await readDbRole() !== "phil") return {candidates:[],error:"Source review requires internal review authority."};
   const client = createClient(), db = bdClient(client);
-  const engagement = await db.from("service_engagements").select("opportunity_id,engagement_type").eq("id",engagementId).maybeSingle();
-  const opportunity = engagement.data?.opportunity_id;
+  const engagement = await db.from("service_engagements").select("opportunity_id,project_id,engagement_type").eq("id",engagementId).maybeSingle();
+  const linked=engagement.data?await loadEngagementOpportunity(db,engagement.data):null;
+  const opportunity=linked?.data?.id;
   if (!opportunity || engagement.data?.engagement_type !== "rapid_precon") return {candidates:[],error:"No linked RFP opportunity."};
   const result = await takeoffClient(client).from("takeoff_sources").select("file_name,storage_path,size_bytes,kind").eq("id",sourceId).eq("opportunity_id",opportunity).maybeSingle();
   const source = result.data;

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
+import {loadEngagementOpportunity} from "@/lib/rapid-engagement-opportunity";
 import { createClient } from "@/lib/supabase/server";
 import {utilityReadiness} from "@/lib/service-interconnection";
 import { formatCurrency } from "@/lib/format";
@@ -17,8 +18,8 @@ export default async function EngagementDashboard({params}: {params: {id: string
   if (engagement.engagement_type !== "rapid_precon") return <LegacyDashboard params={params}/>;
   const base = `/bd/engagements/${id}`;
   const [opp, project, milestones, fees, feasibility, engineering, permits, procurement, schedules, intake] = await Promise.all([
-    engagement.opportunity_id ? db.from("bd_opportunities").select("*").eq("id", engagement.opportunity_id).maybeSingle() : null,
-    engagement.project_id ? client.from("projects").select("id,name").eq("id", engagement.project_id).maybeSingle() : null,
+    loadEngagementOpportunity(db,engagement),
+    engagement.project_id ? client.from("projects").select("id,name,dc_capacity_mw,zip_code").eq("id", engagement.project_id).maybeSingle() : null,
     db.from("service_engagement_milestones").select("*").eq("engagement_id", id).order("sequence"),
     db.from("service_fee_revisions").select("*").eq("engagement_id", id).neq("status", "superseded").order("created_at", {ascending: false}),
     db.from("feasibility_review_versions").select("*").eq("engagement_id", id).order("reviewed_at", {ascending: false}).limit(1),
@@ -57,9 +58,9 @@ export default async function EngagementDashboard({params}: {params: {id: string
   ].filter(item => item.show);
   const pending = (milestones.data ?? []).filter(row => active(row.service_code) && row.status !== "verified");
   return <main className="space-y-5">
-    <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">{name}</h1><p className="mt-1 text-sm text-muted-foreground">{basis?.address?.value ?? ([opportunity?.county, opportunity?.state].filter(Boolean).join(", ") || "Location pending")} · {OPERATING_COMPANIES[engagement.operating_company]} · {engagement.delivery_lead ?? "Delivery lead unassigned"}</p></div><Link href={base+"/intake"} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Review project intake →</Link></header>
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">{name}</h1><p className="mt-1 text-sm text-muted-foreground">{basis?.address?.value ?? ([opportunity?.county, opportunity?.state].filter(Boolean).join(", ") || (project?.data?.zip_code?`ZIP ${project.data.zip_code}`:"Location pending"))} · {OPERATING_COMPANIES[engagement.operating_company]} · {engagement.delivery_lead ?? "Delivery lead unassigned"}</p></div><Link href={base+"/intake"} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Review project intake →</Link></header>
     <div className="overflow-hidden rounded-xl border bg-card"><div className="border-b px-4 py-3 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial & project summary</div><div className="grid grid-cols-2 divide-x md:grid-cols-4">{[
-      ["Solar DC", basis?.solar_dc_mw?`${basis.solar_dc_mw.value} MWdc`:opportunity?.size_mw_dc != null ? `${opportunity.size_mw_dc} MWdc` : "Pending"],
+      ["Solar DC", basis?.solar_dc_mw?`${basis.solar_dc_mw.value} MWdc`:(opportunity?.size_mw_dc??project?.data?.dc_capacity_mw) != null ? `${opportunity?.size_mw_dc??project?.data?.dc_capacity_mw} MWdc` : "Pending"],
       ["Storage", basis?.storage_mwh?`${basis.storage_mwh.value} MWh`:opportunity?.size_mwh != null ? `${opportunity.size_mwh} MWh` : "Pending"],
       ["Fee revision", fee ? money(fee.fee_cents) : "Pending"],
       ["Estimated fee profit", budget != null && fee ? money(Number(fee.fee_cents)-budget) : "Pending"],

@@ -12,6 +12,7 @@ export default function WorkspaceNavigation({ id, name, stage, services, childre
 }) {
   const path = usePathname(), base = `/bd/engagements/${id}`;
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen,setMobileOpen]=useState(false);
   const has = (...codes: ServiceCode[]) => codes.some(code => services.includes(code));
   const groups = [
     { label: "Project", items: [
@@ -40,12 +41,12 @@ export default function WorkspaceNavigation({ id, name, stage, services, childre
   return <div className={cn("grid min-w-0 items-start gap-5", collapsed ? "lg:grid-cols-[60px_minmax(0,1fr)]" : "lg:grid-cols-[220px_minmax(0,1fr)]")}>
     <aside aria-label="Rapid Preconstruction navigation" className="rounded-xl border bg-card lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
       <div className="border-b p-3">
-        <div className="flex items-center justify-between gap-1"><Link href="/bd/engagements" aria-label="Engagements" className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="h-4 w-4"/><span className={collapsed ? "lg:sr-only" : undefined}>Engagements</span></Link><button type="button" onClick={() => setCollapsed(v => !v)} className="hidden rounded p-1 hover:bg-muted lg:block" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}>{collapsed ? <PanelLeftOpen className="h-4 w-4"/> : <PanelLeftClose className="h-4 w-4"/>}</button></div>
+        <div className="flex items-center justify-between gap-1"><Link href="/bd/engagements" aria-label="Engagements" className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="h-4 w-4"/><span className={collapsed ? "lg:sr-only" : undefined}>Engagements</span></Link><button type="button" onClick={() => setCollapsed(v => !v)} className="hidden rounded p-1 hover:bg-muted lg:block" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}>{collapsed ? <PanelLeftOpen className="h-4 w-4"/> : <PanelLeftClose className="h-4 w-4"/>}</button><button type="button" className="rounded border px-2 py-1 text-xs lg:hidden" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(v=>!v)}>{mobileOpen?"Hide workspaces":"Show workspaces"}</button></div>
         <div className={cn("mt-3", collapsed && "lg:sr-only")}><Link href={base} className="text-sm font-semibold">{name}</Link><div className="mt-2 text-xs font-medium text-blue-700 dark:text-blue-300">{stage}</div></div>
       </div>
-      <nav className="space-y-2 p-2">{groups.map(group => <div key={group.label}><p className={cn("px-2 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground", collapsed && "lg:sr-only")}>{group.label}</p><div className="grid grid-cols-2 gap-0.5 sm:grid-cols-3 lg:grid-cols-1">{group.items.filter(item => item.show).map(({label,route,Icon}) => {
+      <nav className={cn("space-y-2 p-2 lg:block",mobileOpen?"block":"hidden")}>{groups.map(group => <div key={group.label}><p className={cn("px-2 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground", collapsed && "lg:sr-only")}>{group.label}</p><div className="grid grid-cols-2 gap-0.5 sm:grid-cols-3 lg:grid-cols-1">{group.items.filter(item => item.show).map(({label,route,Icon}) => {
         const href = base + route, active = path === href || (!!route && path.startsWith(href + "/"));
-        return <Link key={route} href={href} title={label} aria-label={label} aria-current={active ? "page" : undefined} className={cn("flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium", active ? "bg-blue-50 text-blue-900 dark:bg-blue-950 dark:text-blue-100" : "text-muted-foreground hover:bg-muted hover:text-foreground", collapsed && "lg:justify-center")}><Icon className="h-4 w-4 shrink-0"/><span className={cn("break-words",collapsed && "lg:sr-only")}>{label}</span></Link>;
+        return <Link key={route} href={href} onClick={()=>setMobileOpen(false)} title={label} aria-label={label} aria-current={active ? "page" : undefined} className={cn("flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium", active ? "bg-blue-50 text-blue-900 dark:bg-blue-950 dark:text-blue-100" : "text-muted-foreground hover:bg-muted hover:text-foreground", collapsed && "lg:justify-center")}><Icon className="h-4 w-4 shrink-0"/><span className={cn("break-words",collapsed && "lg:sr-only")}>{label}</span></Link>;
       })}</div></div>)}</nav>
     </aside>
     <div className="min-w-0"><div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span className="font-semibold uppercase tracking-widest">Rapid Preconstruction</span><span>{name} · {stage}</span></div>{children}</div>

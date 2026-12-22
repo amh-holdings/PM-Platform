@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { bdClient } from "@/lib/bd-db";
+import {loadEngagementOpportunity} from "@/lib/rapid-engagement-opportunity";
 import { STAGE_LABEL, type BdStage } from "@/lib/bd";
 import WorkspaceNavigation from "./workspace-navigation";
 
@@ -11,7 +12,7 @@ export default async function EngagementLayout({ params, children }: { params: {
   const engagement = result.data;
   if (engagement.engagement_type !== "rapid_precon") return children;
   const [opportunity, project] = await Promise.all([
-    engagement.opportunity_id ? db.from("bd_opportunities").select("name,stage").eq("id", engagement.opportunity_id).maybeSingle() : null,
+    loadEngagementOpportunity(db,engagement),
     engagement.project_id ? client.from("projects").select("name").eq("id", engagement.project_id).maybeSingle() : null,
   ]);
   const name = opportunity?.data?.name ?? project?.data?.name ?? "Rapid Preconstruction";
