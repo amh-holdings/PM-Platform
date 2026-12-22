@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {readFile,writeFile} from "node:fs/promises";
+import * as XLSX from "xlsx";
 
 export async function exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId}){
   const source="https://example.invalid/rapid-precon-fixture";
@@ -618,14 +619,76 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     for(const fixture of fixtures){
       const opp=await seed("bd_opportunities",{name:fixture.name,company_id:client.id,stage:"lead",state:"DE",size_mw_dc:fixture.solar,size_mwh:fixture.storage,next_follow_up_date:"2027-01-15"});
       const rapid=await seed("service_engagements",{opportunity_id:opp.id,engagement_type:"rapid_precon",operating_company:"AMH",service_codes:fixture.services,created_by:activeReviewerId});
-      const fact=value=>({value:String(value),reference:"TEST RFP Page 1"});
-      const facts={project_name:fact(fixture.name),address:fact("TEST synthetic project location"),technology:fact(fixture.solar&&fixture.storage?"Solar and battery":fixture.solar?"Solar":"Battery"),...(fixture.solar?{solar_dc_mw:fact(fixture.solar)}:{}),...(fixture.storage?{storage_mwh:fact(fixture.storage)}:{})};
-      await seed("engineering_site_records",{engagement_id:rapid.id,kind:"intake",title:"Rapid RFP project basis",revision:"TEST 1",notes:JSON.stringify({schema:1,facts}),status:"verified",reviewed_on:"2020-01-01",source_url:source,created_by:activeReviewerId});
       const root="/bd/engagements/"+rapid.id;
+      const technology=fixture.solar&&fixture.storage?"Solar and battery":fixture.solar?"Solar":"Battery";
+      const facts={project_name:fixture.name,address:"TEST synthetic project location",technology,...(fixture.solar?{solar_dc_mw:String(fixture.solar)}:{}),...(fixture.storage?{storage_mwh:String(fixture.storage)}:{})};
+      const sourceName=`TEST-${fixture.slug}-RFP.xlsx`;
+      const book=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+        [`Project name: ${fixture.name}`],[`Site address: ${facts.address}`],[`Technology: ${technology}`],
+        ...(fixture.solar?[[`Solar target: ${fixture.solar} MWdc`]]:[]),...(fixture.storage?[[`Battery target: ${fixture.storage} MWh`]]:[]),
+        ["Scope of work: preliminary desktop feasibility and reviewed planning assessment"],
+      ]),"RFP basis");
+      await page.goto(route(root+"/intake"));
+      await page.locator("summary").filter({hasText:"Upload RFP drawings and quantity documents"}).click();
+      const uploadForm=form("Upload");
+      await uploadForm.locator('[name="file"]').setInputFiles({name:sourceName,mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:XLSX.write(book,{type:"buffer",bookType:"xlsx"})});
+      await uploadForm.getByRole("button",{name:"Upload",exact:true}).click();
+      await page.getByText("1 of 1 files processed",{exact:false}).waitFor();
+      const doc=await find("takeoff_sources","opportunity_id",opp.id);
+      await page.getByLabel("Choose RFP source").selectOption(doc.id);
+      await page.getByRole("button",{name:"Prepare review",exact:true}).click();
+      const nameExcerpt=page.getByRole("row").filter({hasText:`Project name: ${fixture.name}`});
+      await nameExcerpt.getByRole("button",{name:"Use excerpt"}).click();
+      const intakeForm=form("Confirm reviewed basis");
+      assert.match(await intakeForm.locator('[name="project_name_source"]').inputValue(),/RFP basis/);
+      const values={revision:"TEST 1",source_url:source};
+      for(const [key,value] of Object.entries(facts)){values[key]=value;values[key+"_source"]=`${sourceName} / Sheet: RFP basis`;}
+      await fill(intakeForm,values);await intakeForm.locator('[name="confirm"]').check();
+      await intakeForm.getByRole("button",{name:"Confirm reviewed basis"}).click();
+      await page.getByText("Current reviewed basis: TEST 1",{exact:false}).waitFor();
+      const basis=await find("engineering_site_records","engagement_id",rapid.id);
+      assert.equal(JSON.parse(basis.notes).facts.technology.value,technology);
+
       const draftPdf=await page.request.get(route(root+"/feasibility/preliminary-pdf"));
       assert.equal(draftPdf.status(),200);assert.match(draftPdf.headers()["cache-control"]??"",/no-store/);
       const draftBytes=await draftPdf.body();assert(draftBytes.subarray(0,4).equals(Buffer.from("%PDF")));
       await writeFile(`horizon-browser-artifacts/rapid-${fixture.slug}-preliminary-feasibility.pdf`,draftBytes);
+      await page.goto(route(root+"/feasibility"));
+      const review=form("Record reviewed revision");
+      await fill(review,{revision:"TEST hold",review_url:source,parcel_ids:"Unknown"});
+      await review.getByRole("button",{name:"Record reviewed revision"}).click();
+      await ensure("h2","TEST synthetic project location · TEST hold");
+      const {data:reviewed,error:reviewError}=await db.from("feasibility_review_versions").select("decision").eq("engagement_id",rapid.id).single();assert.ifError(reviewError);assert.equal(reviewed.decision,"hold");
+      await page.goto(route(root+"/scope"));
+      await page.locator("summary").filter({hasText:"Review TEST configurable package · 1"}).click();
+      const scoped=form("Freeze reviewed scope");await fill(scoped,{revision:"TEST scope",review_source:source});
+      await scoped.getByRole("button",{name:"Freeze reviewed scope"}).click();
+      await ensure("h3","TEST configurable package · Scope TEST scope");
+      const scopeRow=await find("service_package_scopes","engagement_id",rapid.id);
+      const catalog=await find("service_catalog_versions","name","TEST Rapid module");
+      await page.goto(route(root+"/fees"));const feeForm=form("Save draft fee");
+      await feeForm.locator('[name="catalog_version_id"]').selectOption(catalog.id);
+      await feeForm.locator('[name="scope_id"]').selectOption(scopeRow.id);
+      await fill(feeForm,{revision:"TEST proposed fee",base_fee:"1000.00",hours:"5",labor_rate:"50",partner:"50",other_cost:"0",overhead:"25",evidence_url:source,basis:"TEST synthetic scope pricing"});
+      await feeForm.getByRole("button",{name:"Save draft fee"}).click();
+      const revision=page.locator("details").filter({has:page.locator("summary").filter({hasText:/^TEST proposed fee/})});
+      await revision.locator("summary").first().click();const feeApproval=form("Approve fee internally");
+      await fill(feeApproval,{note:"TEST internal review"});await feeApproval.getByRole("button",{name:"Approve fee internally"}).click();
+      const activation=form("Record signed fee and deposit");await activation.waitFor({state:"visible"});
+      assert.equal(await activation.evaluate(form=>form.checkValidity()),false);
+      const approved=await find("service_fee_revisions","engagement_id",rapid.id);assert.equal(approved.status,"approved");assert.equal(Number(approved.fee_cents),100000);assert.equal(Number(approved.budget_cents)+Number(approved.overhead_cents),32500);
+      if(fixture.slug==="professional"){
+        await page.goto(route(root+"/proposal"));
+        const serviceDraft=await page.request.get(route(root+`/proposal/${approved.id}/pdf`));assert.equal(serviceDraft.status(),200);
+        await writeFile("horizon-browser-artifacts/rapid-professional-fixed-proposal.pdf",await serviceDraft.body());
+        await page.goto(route(root+"/fees"));await page.locator("summary").filter({hasText:/^TEST proposed fee/}).click();
+        const award=form("Record signed fee and deposit");
+        await fill(award,{note:"TEST signed professional engagement",signed_proposal_url:source,deposit_url:source,amanda_approval_url:source});
+        await award.getByRole("button",{name:"Record signed fee and deposit"}).click();
+        await ensure("summary","TEST proposed fee / TEST scope / Base fee / active");
+        const active=await find("service_fee_revisions","engagement_id",rapid.id);assert.equal(active.status,"active");
+      }
       for(const [suffix,heading] of [["",fixture.name],["/intake","RFP intake"],["/feasibility","Site feasibility review"],["/scope","Scope development"],["/fees","Professional service fees"],["/engineering","Feasibility and engineering"],["/precon-schedule","Integrated pre-award schedule"],["/proposal","Proposal"],["/contract","Contracted scope"],["/delivery","Delivery and reporting"],["/history","History"],...(fixture.services.includes("permitting")?[["/permits","Permit register"],["/interconnection","Interconnection management"]]:[]),...(fixture.services.includes("sourcing")?[["/preaward-sourcing","Pre-award procurement and EPC comparison"],["/handoff","Pre-award finance and handoff"]]:[])]){
         await page.goto(route(root+suffix));
         await page.getByRole("heading",{name:heading,exact:true}).waitFor();
