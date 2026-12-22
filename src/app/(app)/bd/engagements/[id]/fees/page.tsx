@@ -90,6 +90,16 @@ export default async function FeePage({ params }: { params: { id: string } }) {
       </dl>
       {!canLogCost&&<p className="mt-3 text-sm text-muted-foreground">Delivery logging opens after the commercial evidence is recorded.</p>}
     </Card>
+    <Card title="Current professional service pricing basis">
+      {revisions.data.filter(row=>row.status!=="superseded"&&row.purpose!=="free_screen").length ? revisions.data.filter(row=>row.status!=="superseded"&&row.purpose!=="free_screen").map(row=>{
+        const labor=row.hours===null||row.labor_rate_cents===null?null:Math.round(Number(row.hours)*Number(row.labor_rate_cents));
+        const cost=row.budget_cents===null||row.overhead_cents===null?null:Number(row.budget_cents)+Number(row.overhead_cents);
+        const profit=cost===null?null:Number(row.fee_cents)-cost;
+        return <div key={row.id} className="rounded-lg border p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{row.revision} · {FEE_PURPOSES[row.purpose]}</h3><span className="rounded bg-muted px-2 py-1 text-xs capitalize">{row.status}</span></div><dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[
+          ["Estimated hours",row.hours==null?"Unverified":String(row.hours)], ["Internal labor",dollars(labor)], ["Partner / subcontractor",dollars(row.partner_cents)], ["Overhead",dollars(row.overhead_cents)], ["Client fee",dollars(row.fee_cents)], ["Delivery cost",dollars(cost)], ["Gross profit",dollars(profit)], ["Profit margin",profit===null||!row.fee_cents?"Unverified":(profit/Number(row.fee_cents)*100).toFixed(1)+"%"],
+        ].map(([label,value])=><div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-semibold tabular-nums">{value}</dd></div>)}</dl><details className="mt-3 text-sm"><summary className="cursor-pointer font-medium">Pricing basis and evidence</summary><p className="mt-2 whitespace-pre-wrap">{row.basis}</p><a className="underline" href={row.evidence_url}>Source evidence</a></details></div>;
+      }):<Empty>Prepare a reviewed fee revision to establish a delivery cost and margin.</Empty>}
+    </Card>
     <Card title="Fee revisions">
       {revisions.data.length ? <div className="space-y-3">{revisions.data.map(row=><FeeReview key={row.id} row={row}
         scopeLabel={row.scope_id?scopeNames.get(row.scope_id):undefined} events={(events?.data??[]).filter(event=>event.revision_id===row.id)} isAmh={engagement.operating_company==="AMH"}/>)}</div>

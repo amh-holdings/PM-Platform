@@ -1,0 +1,38 @@
+# Rapid Preconstruction development checkpoint, December 22, 2026
+
+## Baseline and authorization
+
+- Decision Log 108 authorizes phases 1–4. Phase 5 remains a separate Phil review and release decision.
+- GitHub main and Vercel production both observed at `96eacb89c67d176d3dad1ece090cfab3ba5484c7`, production READY. No production writes, migrations, merges or releases performed.
+- Read Operator Profile, Decision 108 (including feedback 1–10), Quick Feasibility Study and RFP Bid Leveling runbooks. Observed authenticated Sussex 6 and Tyre Bridge command center and estimating screens without changing records. Retrieved the actual six-file feasibility kit, read three Python scripts and the reference PDF text, and confirmed both AMH logo hashes match existing assets.
+
+## Feedback-to-change matrix
+
+| Feedback | Checkpoint result | Remaining acceptance work |
+| --- | --- | --- |
+| 1 Landing/history | Dedicated History route, current command center | Browser comparison and regression evidence |
+| 2 Disconnected procurement, schedule, finance and handoff | Shared sidebar and identity across active workspaces | More focused internal commercial tabs and integrated data review |
+| 3 Scroll-only navigation | Distinct lifecycle routes | Verify each active route and tablet experience |
+| 4 Scope and service fees | Separate proposed scope, contract evidence, revision-based hours, costs, profit and margin | Complete contract and scope summary, unverified and scenario states |
+| 5 RFP-first lifecycle | Intake before feasibility, scope, pricing, proposal and award | Reviewed project-basis persistence and downstream automation |
+| 6 Automated feasibility | Existing public adapters reused; BFE lines plus cross-section fallback; AMH branding/contact and source traceability | Fully automated approved-intake-to-report workflow, complete site/geospatial analysis and visual reference match |
+| 7 Feasibility/engineering | Dashboard cards, current scorecard, engineering status summaries and register table | Detailed interaction and responsive QA |
+| 8 Permit/utility | Existing verified register and utility workflow retained, linked in workspace | Authority-specific automated identification and checklist preparation, hosting and schedule QA |
+| 9 Drawing production | Discipline, drawing ID/title, stage, revision, status, due date and source surfaced | Automatic proposed deliverable register and review acceptance |
+| 10 Tyre Bridge reference | Live visual review; collapsible navigation and shared identity implemented | Actual full browser comparison, direct visual review and responsive acceptance |
+
+## Functional matrix
+
+- RFP documents: existing protected takeoff upload and viewer embedded in intake; deterministic review excerpts grouped by field with page/sheet and exact original text. Candidate data does not alter approved opportunity or site values. Confirmed-basis automation remains open.
+- Scope, pricing, approvals: reuse existing milestone, scope, fee, quote and owner-proposal controls; prior approved data and immutable revisions retained. No schema change in this checkpoint.
+- Feasibility: nine public-data adapters (BFE retry/fallback included), existing layout and report generation, explicit unknowns. The project-agnostic PDF includes AMH branding and contact. Full runbook-driven GIS and site research automation remain open.
+- Schedule: reviewed forecast Gantt with critical activities, same source-dependent CPM and approval controls.
+- Procurement, permit, interconnection, finance, proposal and handoff: existing routes and backend approval controls preserved. Further interaction and integration work remains.
+- QA: TypeScript passed; first full Next.js build passed with non-production placeholders. BD 59, RFP 51 and bid sheet 36 tests passed. Preconstruction unit suite, isolated PGlite database, exact owner allocation, finance, role and security fixtures passed. Existing takeoff test cannot run without the external `TAKEOFF_CORPUS` client-document fixture. 55 of 56 package test commands passed.
+- Synthetic BESS three-page report generated with deliberately unknown site/aerial, no actual project details, all three pages rendered and inspected. Full five-project mock lifecycle, generated client proposal, comprehensive browser evidence and final feature matrix remain open.
+
+## Isolation and review gate
+
+The existing GitHub isolated-browser workflow is configured for this branch and runs local Supabase on the CI runner. It is not a persistent hosted test database. Supabase inventory shows the production PM-Platform database and two unrelated application projects. No existing isolated hosted PM-Platform database identified; do not point mock writes at production. No additional paid infrastructure authorized. A hosted preview must have a safe isolated data source before Phil can exercise mock mutations. A branch deployment alone does not meet phase 5 acceptance.
+
+**Status: development checkpoint only. Phases 1–4 remain open; production release is not recommended.**

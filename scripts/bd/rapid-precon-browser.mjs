@@ -36,7 +36,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await pkg.locator(`[name="module"][value="${catalog.id}"]`).check();
     await pkg.getByRole("button",{name:"Save draft package"}).click();
     await page.getByRole("heading",{name:"TEST configurable package · 1"}).waitFor();
-    await page.goto(route("/bd/engagements/"+engagement.id));
+    await page.goto(route("/bd/engagements/"+engagement.id+"/scope"));
     await ensure("summary","Review TEST configurable package · 1");
     await page.locator("summary").filter({hasText:"Review TEST configurable package · 1"}).click();
     const scope=form("Freeze reviewed scope");
@@ -86,15 +86,15 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const path="horizon-browser-artifacts/rapid-feasibility.pdf";
     await file.saveAs(path);
     assert((await readFile(path)).subarray(0,4).equals(Buffer.from("%PDF")));
-    await page.goto(route("/bd/engagements/"+engagement.id));
-    await page.locator("summary").filter({hasText:"Workspace settings"}).click();
+    await page.goto(route("/bd/engagements/"+engagement.id+"/settings"));
     const settings=form("Save service selections");
     await settings.locator('[name="service"][value="sourcing"]').check();
     await settings.locator('[name="service"][value="permitting"]').check();
     await settings.getByRole("button",{name:"Save service selections"}).click();
-    await page.getByRole("link",{name:"Open interconnection workspace"}).waitFor();
+    await page.getByRole("complementary",{name:"Rapid Preconstruction navigation"}).getByRole("link",{name:"Interconnection",exact:true}).waitFor();
     const {data:retained,error}=await db.from("engineering_site_records").select("id").eq("engagement_id",engagement.id);
     assert.ifError(error);assert(retained.some(row=>row.id===intake.id));
+    await page.goto(route("/bd/engagements/"+engagement.id));
     await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:"horizon-browser-artifacts/rapid-command-center.png",fullPage:true});
     for(const path of ["/bd/opportunities/"+opportunity.id+"/takeoff","/bd/opportunities/"+opportunity.id+"/bid-sheet","/bd/engagements/"+engagement.id+"/engineering","/bd/engagements/"+engagement.id+"/permits","/bd/engagements/"+engagement.id+"/interconnection"]){
@@ -444,7 +444,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await assessment.locator('[name="rating_interconnection"]').selectOption("green");
     for(const id of [intake.data.id,utilityEvidence.id])await assessment.locator(`[name="source"][value="${id}"]`).check();
     await assessment.getByRole("button",{name:"Record reviewed revision"}).click();await ensure("h2","TEST Synthetic address · 2");
-    await page.goto(route("/bd/engagements/"+engagement.id));
+    await page.goto(route("/bd/engagements/"+engagement.id+"/delivery"));
     const {data:milestones,error:milestoneError}=await db.from("service_engagement_milestones").select("milestone_key,label,status").eq("engagement_id",engagement.id);assert.ifError(milestoneError);
     for(const milestone of milestones.filter(m=>m.status!=="verified")){
       const summary=page.locator("summary").filter({has:page.getByText(milestone.label,{exact:true})});await summary.click();

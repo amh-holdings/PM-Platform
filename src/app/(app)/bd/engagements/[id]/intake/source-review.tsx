@@ -1,0 +1,14 @@
+"use client";
+
+import { useState } from "react";
+import { inspectRfpSource } from "./actions";
+import type { RfpCandidate } from "@/lib/rfp-intake-candidates";
+
+export default function SourceReview({engagementId,sources}: {engagementId:string;sources:{id:string;file_name:string}[]}) {
+  const [selected,setSelected]=useState("");
+  const [result,setResult]=useState<{candidates:RfpCandidate[];error?:string}|null>(null);
+  const [pending,setPending]=useState(false);
+  const [filter,setFilter]=useState("");
+  if (!sources.length) return <p className="text-sm text-muted-foreground">Upload an RFP PDF or spreadsheet to prepare source excerpts for review.</p>;
+  return <div className="space-y-3"><div className="flex flex-wrap items-center gap-2"><select aria-label="Choose RFP source" value={selected} onChange={e=>{setSelected(e.target.value);setResult(null);}} className="min-w-0 max-w-full rounded border bg-background p-2 text-sm" disabled={pending}><option value="">Choose a retained source</option>{sources.map(source=><option key={source.id} value={source.id}>{source.file_name}</option>)}</select><button type="button" className="rounded bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={!selected||pending} onClick={async()=>{setPending(true);try{setResult(await inspectRfpSource(engagementId,selected));}catch{setResult({candidates:[],error:"Unable to review source. Try again or open the original document."});}finally{setPending(false);}}}>{pending?"Reading source…":"Prepare review"}</button></div><p className="text-xs text-muted-foreground">Candidate excerpts are grouped by topic and retain the document page or sheet. Check the original source before recording a reviewed project basis.</p>{result?.error&&<p role="alert" className="text-sm text-destructive">{result.error}</p>}{result&&!result.error&&<><label className="block text-xs font-medium">Filter review topics<input value={filter} onChange={e=>setFilter(e.target.value)} className="mt-1 block w-full rounded border bg-background p-2 text-sm" placeholder="Search field or excerpt"/></label><div className="max-h-[520px] overflow-auto rounded border"><table className="w-full text-left text-sm"><thead className="sticky top-0 bg-muted text-xs"><tr><th className="p-2">Topic</th><th className="p-2">Source location</th><th className="p-2">Candidate excerpt</th></tr></thead><tbody>{result.candidates.filter(item=>`${item.field} ${item.excerpt}`.toLowerCase().includes(filter.toLowerCase())).map((item,index)=><tr key={index} className="border-t"><td className="p-2 font-medium">{item.field}</td><td className="p-2 text-xs">{item.reference}</td><td className="p-2">{item.excerpt}</td></tr>)}</tbody></table>{!result.candidates.length&&<p className="p-3 text-sm text-muted-foreground">No matching excerpts. Review the original document manually.</p>}</div></>}</div>;
+}

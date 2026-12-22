@@ -1,130 +1,57 @@
 import Link from "next/link";
-import PackageScope from "./package-scope";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
 import { createClient } from "@/lib/supabase/server";
-import {
-  ENGAGEMENT_TYPES, OPERATING_COMPANIES, SERVICE_LABELS, MILESTONE_STATES, engagementProgress,
-  type ServiceMilestone,
-} from "@/lib/service-engagements";
-import { ActionForm } from "../../_components/action-form";
+import { formatCurrency } from "@/lib/format";
+import { OPERATING_COMPANIES, engagementProgress } from "@/lib/service-engagements";
 import { Card, Empty } from "../../_components/fields";
-import { EngagementSettingsFields } from "../settings-fields";
-import { saveEngagementSettings, updateEngagementMilestone } from "../actions";
+import LegacyDashboard, { Milestone } from "./legacy-dashboard";
 
-const input = "mt-1 block w-full rounded-md border bg-background p-2 text-sm";
-
-function Milestone({ row }: { row: ServiceMilestone }) {
-  return (
-    <details className="rounded-md border p-3 text-sm">
-      <summary className="cursor-pointer">
-        <strong>{row.label}</strong>
-        <span className="ml-2 text-muted-foreground">{MILESTONE_STATES[row.status]}{row.due_on && " / " + row.due_on}</span>
-      </summary>
-      {row.status === "verified" ? (
-        <div className="space-y-1 pt-3">
-          <p>{row.assigned_to} / {row.verified_at?.slice(0, 10)}</p>
-          {row.evidence_url && <a className="text-primary underline" href={row.evidence_url}>Review evidence</a>}
-          {row.note && <p>{row.note}</p>}
-        </div>
-      ) : (
-        <div className="pt-3">
-          <ActionForm action={updateEngagementMilestone.bind(null, row.engagement_id, row.milestone_key)} submitLabel="Save milestone">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label>Status<select name="status" className={input} defaultValue={row.status}>
-                {Object.entries(MILESTONE_STATES).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-              </select></label>
-              <label>Responsible party<input name="assigned_to" className={input} defaultValue={row.assigned_to ?? ""} maxLength={150} /></label>
-              <label>Due date<input name="due_on" type="date" className={input} defaultValue={row.due_on ?? ""} /></label>
-              <label>Evidence URL<input name="evidence_url" type="url" className={input} defaultValue={row.evidence_url ?? ""} maxLength={1000} /></label>
-            </div>
-            <label>Milestone note<textarea name="note" className={input} defaultValue={row.note ?? ""} maxLength={2000} /></label>
-          </ActionForm>
-        </div>
-      )}
-    </details>
-  );
-}
-
-export default async function EngagementDashboard({ params }: { params: { id: string } }) {
-  const client = createClient(), db = bdClient(client);
-  const result = await db.from("service_engagements").select("*").eq("id", params.id).maybeSingle();
-  if (result.error || !result.data) notFound();
-  const engagement = result.data;
-  const [milestones, opportunity, project] = await Promise.all([
-    db.from("service_engagement_milestones").select("*").eq("engagement_id", engagement.id).order("sequence"),
-    engagement.opportunity_id ? db.from("bd_opportunities").select("id,name,project_id").eq("id", engagement.opportunity_id).maybeSingle() : null,
+export default async function EngagementDashboard({params}: {params: {id: string}}) {
+  const client = createClient(), db = bdClient(client), id = params.id;
+  const engagementResult = await db.from("service_engagements").select("*").eq("id", id).maybeSingle();
+  if (!engagementResult.data) notFound();
+  const engagement = engagementResult.data;
+  if (engagement.engagement_type !== "rapid_precon") return <LegacyDashboard params={params}/>;
+  const base = `/bd/engagements/${id}`;
+  const [opp, project, milestones, fees, feasibility, engineering, permits, procurement, schedules, intake] = await Promise.all([
+    engagement.opportunity_id ? db.from("bd_opportunities").select("*").eq("id", engagement.opportunity_id).maybeSingle() : null,
     engagement.project_id ? client.from("projects").select("id,name").eq("id", engagement.project_id).maybeSingle() : null,
+    db.from("service_engagement_milestones").select("*").eq("engagement_id", id).order("sequence"),
+    db.from("service_fee_revisions").select("*").eq("engagement_id", id).neq("status", "superseded").order("created_at", {ascending: false}),
+    db.from("feasibility_review_versions").select("*").eq("engagement_id", id).order("reviewed_at", {ascending: false}).limit(1),
+    db.from("engineering_deliverable_revisions").select("id,status").eq("engagement_id", id).neq("status", "superseded"),
+    db.from("service_permits").select("id,status").eq("engagement_id", id),
+    db.from("precon_procurement_drafts").select("id,status").eq("engagement_id", id),
+    db.from("precon_schedule_versions").select("*").eq("engagement_id", id).order("created_at", {ascending:false}).limit(1),
+    db.from("engineering_site_records").select("id,status").eq("engagement_id", id).eq("kind", "intake"),
   ]);
-  const definition = ENGAGEMENT_TYPES[engagement.engagement_type];
-  const active = definition.services.filter(service => engagement.service_codes.includes(service));
-  const parent = opportunity?.data
-    ? { name: opportunity.data.name, href: "/bd/opportunities/" + opportunity.data.id }
-    : project?.data ? { name: project.data.name, href: "/projects/" + project.data.id } : null;
-  const associatedProject = project?.data?.id ?? opportunity?.data?.project_id;
-  const progress = engagementProgress([...active], milestones.data ?? []);
-  const links: Partial<Record<keyof typeof SERVICE_LABELS, { label: string; href: string }>> = {
-    commercial: { label: "Manage professional service fees", href: "/bd/engagements/" + engagement.id + "/fees" },
-    feasibility: { label: "Open site feasibility review", href: "/bd/engagements/" + engagement.id + "/feasibility" },
-    engineering: { label: "Open engineering register", href: "/bd/engagements/" + engagement.id + "/engineering" },
-    production: { label: "Open drawing production", href: "/bd/engagements/" + engagement.id + "/engineering" },
-    sourcing: opportunity?.data ? { label: "Open opportunity sourcing", href: parent!.href + "/sourcing" } : undefined,
-    permitting: { label: "Open permit register", href: "/bd/engagements/" + engagement.id + "/permits" },
-    oversight: { label: "Open owner oversight", href: "/bd/engagements/" + engagement.id + "/oversight" },
-    construction: associatedProject ? { label: "Open project dashboard", href: "/projects/" + associatedProject } : undefined,
-    reporting: associatedProject ? { label: "Open construction reports", href: "/projects/" + associatedProject + "/reports" } : undefined,
-  };
-  return (
-    <main className="space-y-5">
-      <header className="space-y-2">
-        <Link className="text-sm underline" href="/bd/engagements">Back to engagements</Link>
-        <h1 className="text-3xl font-semibold">{parent?.name ?? definition.label}</h1>
-        <p>{definition.label} / {OPERATING_COMPANIES[engagement.operating_company]}</p>
-        <p className="text-sm text-muted-foreground">Delivery lead {engagement.delivery_lead ?? "Unassigned"}</p>
-        <div className="flex flex-wrap gap-4 text-sm">
-          {parent && <Link className="underline" href={parent.href}>Open linked record</Link>}
-          {engagement.scope_source && <a className="underline" href={engagement.scope_source}>Contracted scope source</a>}
-        </div>
-      </header>
-      <PackageScope engagement={engagement} />
-      {engagement.engagement_type==="rapid_precon"&&active.includes("sourcing")&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/preaward-sourcing"}>Pre-award procurement and EPC comparison</Link>}
-      {engagement.engagement_type==="rapid_precon"&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/precon-schedule"}>Integrated pre-award schedule</Link>}
-      {active.some(service=>service==="sourcing"||service==="reporting")&&<Link className="inline-block rounded border px-4 py-2 text-sm" href={"/bd/engagements/"+engagement.id+"/handoff"}>Pre-award finance and handoff</Link>}
-      <Card title="Engagement progress">
-        {milestones.error ? <Empty>Milestone status is unavailable.</Empty> : (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-4 text-sm">
-              <strong>{progress.completed} of {progress.total} milestones verified</strong>
-              {!!progress.blocked && <span className="text-destructive">{progress.blocked} blocked</span>}
-            </div>
-            <progress className="h-2 w-full accent-primary" aria-label="Verified milestones"
-              value={progress.completed} max={Math.max(1, progress.total)} />
-          </div>
-        )}
-      </Card>
-      <nav aria-label="Engagement services" className="flex flex-wrap gap-2">
-        {active.map(service => <a key={service} href={"#service-" + service} className="rounded-md border px-3 py-2 text-sm hover:bg-muted">
-          {SERVICE_LABELS[service]}
-        </a>)}
-      </nav>
-      {active.map(service => (
-        <section key={service} id={"service-" + service} className="scroll-mt-20">
-          <Card title={SERVICE_LABELS[service]}>
-            <div className="space-y-3">
-              {links[service] && <Link className="text-sm underline" href={links[service]!.href}>{links[service]!.label}</Link>}
-              {service==="permitting"&&<Link className="block text-sm underline" href={"/bd/engagements/"+engagement.id+"/interconnection"}>Open interconnection workspace</Link>}
-              {service==="permitting"&&<Link className="block text-sm underline" href={"/bd/engagements/"+engagement.id+"/requirements"}>Reusable requirement templates</Link>}
-              {(milestones.data ?? []).filter(row => row.service_code === service).map(row => <Milestone key={row.milestone_key} row={row} />)}
-            </div>
-          </Card>
-        </section>
-      ))}
-      <details className="rounded-lg border bg-card p-4 text-sm">
-        <summary className="cursor-pointer font-semibold">Workspace settings</summary>
-        <div className="pt-3"><ActionForm action={saveEngagementSettings.bind(null, engagement.id)} submitLabel="Save service selections">
-          <EngagementSettingsFields settings={engagement} />
-        </ActionForm></div>
-      </details>
-    </main>
-  );
+  const opportunity = opp?.data, name = opportunity?.name ?? project?.data?.name ?? "Project intake";
+  const progress = engagementProgress(engagement.service_codes, milestones.data ?? []);
+  const fee = fees.data?.find(row => row.purpose === "base" || row.purpose === "amendment");
+  const budget = fee?.budget_cents == null || fee.overhead_cents == null ? null : Number(fee.budget_cents) + Number(fee.overhead_cents);
+  const money = (cents: number | null | undefined) => cents == null ? "Pending" : formatCurrency(Number(cents)/100);
+  const screen = feasibility.data?.[0], schedule = schedules.data?.[0];
+  const active = (code: typeof engagement.service_codes[number]) => engagement.service_codes.includes(code);
+  const readiness = [
+    { label: "RFP intake", value: intake.error ? "Unavailable" : intake.data.some(row => ["verified","resolved"].includes(row.status)) ? "Reviewed intake" : "Review required", detail: "Documented project basis", href: base+"/intake", show: true },
+    { label: "Feasibility", value: screen?.decision ?? "Pending review", detail: screen ? screen.revision : "Site assessment needed", href: base+"/feasibility", show: active("feasibility") },
+    { label: "Engineering", value: engineering.error ? "Unavailable" : `${engineering.data.filter(row => row.status === "issued").length} / ${engineering.data.length} issued`, detail: "Registered drawing revisions", href: base+"/engineering", show: active("engineering")||active("production") },
+    { label: "Permitting", value: permits.error ? "Unavailable" : `${permits.data.filter(row => ["approved","closed"].includes(row.status)).length} / ${permits.data.length} approved`, detail: "Recorded permit requirements", href: base+"/permits", show: active("permitting") },
+    { label: "Interconnection", value: "Review utility status", detail: "Utility requirements and authorization", href: base+"/interconnection", show: active("permitting") },
+    { label: "Procurement", value: procurement.error ? "Unavailable" : `${procurement.data.filter(row => row.status === "reviewed").length} / ${procurement.data.length} reviewed`, detail: "Procurement drafts", href: base+"/preaward-sourcing", show: active("sourcing") },
+  ].filter(item => item.show);
+  const pending = (milestones.data ?? []).filter(row => active(row.service_code) && row.status !== "verified");
+  return <main className="space-y-5">
+    <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Command center</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">{name}</h1><p className="mt-1 text-sm text-muted-foreground">{[opportunity?.county, opportunity?.state].filter(Boolean).join(", ") || "Location pending"} · {OPERATING_COMPANIES[engagement.operating_company]} · {engagement.delivery_lead ?? "Delivery lead unassigned"}</p></div><Link href={base+"/intake"} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Review project intake →</Link></header>
+    <div className="overflow-hidden rounded-xl border bg-card"><div className="border-b px-4 py-3 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Commercial & project summary</div><div className="grid grid-cols-2 divide-x md:grid-cols-4">{[
+      ["Solar DC", opportunity?.size_mw_dc != null ? `${opportunity.size_mw_dc} MWdc` : "Pending"],
+      ["Storage", opportunity?.size_mwh != null ? `${opportunity.size_mwh} MWh` : "Pending"],
+      ["Fee revision", fee ? money(fee.fee_cents) : "Pending"],
+      ["Estimated fee profit", budget != null && fee ? money(Number(fee.fee_cents)-budget) : "Pending"],
+    ].map(([label,value]) => <div key={label} className="p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{value}</p></div>)}</div><div className="flex flex-wrap justify-between gap-2 border-t px-4 py-2 text-xs text-muted-foreground"><span>{fee ? `Fee ${fee.revision} · ${fee.status}` : "Professional fee basis pending"}</span><span>{opportunity?.bid_due_date ? `Bid due ${opportunity.bid_due_date}` : "Bid deadline pending"}</span></div></div>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{readiness.map(item => <Link key={item.label} href={item.href} className="rounded-xl border bg-card p-4 transition-colors hover:border-primary"><span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{item.label}</span><div className="mt-2 text-lg font-semibold capitalize">{item.value}</div><div className="mt-1 flex justify-between gap-2 text-xs text-muted-foreground"><span>{item.detail}</span><span>→</span></div></Link>)}</div>
+    <div className="grid gap-4 xl:grid-cols-2"><Card title="Decision center"><div className="mb-3 text-sm text-muted-foreground">{progress.completed} of {progress.total} service milestones verified · {progress.blocked} blocked</div><progress className="h-2 w-full accent-primary" aria-label="Verified milestones" value={progress.completed} max={Math.max(1,progress.total)}/><div className="mt-3 space-y-2">{milestones.error ? <Empty>Milestones unavailable.</Empty> : pending.length ? pending.slice(0,5).map(row => <Milestone key={row.milestone_key} row={row}/>) : <Empty>No open service milestones recorded.</Empty>}</div><Link href={base+"/delivery"} className="mt-3 block text-sm underline">All delivery milestones</Link></Card>
+    <Card title="Critical schedule"><p className="text-sm text-muted-foreground">{schedule ? `Reviewed schedule ${schedule.revision}` : "No reviewed integrated schedule"}</p>{schedule && <div className="mt-2 divide-y">{schedule.forecast.filter(row => row.critical).sort((a,b)=>a.finish.localeCompare(b.finish)).slice(0,5).map(row => <div key={row.code} className="flex justify-between gap-2 py-2 text-sm"><span>{row.label}</span><span className="tabular-nums text-muted-foreground">{row.finish}</span></div>)}</div>}<Link href={base+"/precon-schedule"} className="mt-3 block text-sm underline">Open integrated schedule →</Link></Card></div>
+  </main>;
 }

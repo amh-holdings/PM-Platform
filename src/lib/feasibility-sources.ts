@@ -34,6 +34,9 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
    spatialRel:"esriSpatialRelIntersects",outFields:fields,returnGeometry:"false",resultRecordCount:"100",f:"geojson"});
  const items:Adapter[]=[
   {title:"FEMA flood hazard screening",url:arc("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query","FLD_ZONE,ZONE_SUBTY"),read:p=>features(p,"FLD_ZONE")},
+  {title:"FEMA base flood elevation screening",url:endpoint("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/16/query",{
+    geometry:[Math.max(-180,lon-.01),Math.max(-90,lat-.01),Math.min(180,lon+.01),Math.min(90,lat+.01)].join(","),geometryType:"esriGeometryEnvelope",inSR:"4326",outSR:"4326",spatialRel:"esriSpatialRelIntersects",outFields:"ELEV,V_DATUM",returnGeometry:"false",f:"geojson"}),
+   read:p=>{const data=object(p);if(!Array.isArray(data.features))throw new Error("BFE records unavailable.");const entries=data.features.flatMap(feature=>{const props=object(object(feature).properties);return typeof props.ELEV==="number"&&Number.isFinite(props.ELEV)?[`${props.ELEV} ft (${String(props.V_DATUM??"datum unverified")})`]:[];});if(!entries.length)throw new Error("No BFE line in the screening extent.");return "Nearby mapped base flood elevations: "+Array.from(new Set(entries)).join(", ")+". Confirm applicable site elevation and datum before design.";}},
   {title:"USFWS mapped wetlands",url:arc("https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0/query","ATTRIBUTE,WETLAND_TYPE"),read:p=>features(p,"WETLAND_TYPE")},
   {title:"Census TIGER road screening",url:arc("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/8/query","NAME"),read:p=>features(p,"NAME")},
   {title:"USGS elevation sample",url:endpoint("https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",{
@@ -54,6 +57,8 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
     const tags=data.elements.map(e=>e.tags??{}).filter(t=>t.power==="substation").slice(0,10);
     return data.elements.length+" mapped utility features returned. Substations: "+(tags.map(t=>[t.name,t.voltage,t.operator].filter(Boolean).join(" / ")||"Unnamed").join("; ")||"None returned")+". Hosting capacity remains unknown."}},
  ];
+ const bfe=items.find(item=>item.title==="FEMA base flood elevation screening");
+ if(bfe)bfe.alternateUrl=bfe.url.replace("/16/query","/14/query");
  const utility=items.find(item=>item.title==="OpenStreetMap nearby utility assets");
  if(utility)utility.alternateUrl=utility.url.replace("https://overpass-api.de","https://overpass.kumi.systems");
  if(site.cookCounty){

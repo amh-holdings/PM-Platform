@@ -1,0 +1,56 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { bdClient } from "@/lib/bd-db";
+import { SERVICE_LABELS } from "@/lib/service-engagements";
+import { ActionForm } from "../../../_components/action-form";
+import { Card, Empty } from "../../../_components/fields";
+import { EngagementSettingsFields } from "../../settings-fields";
+import { saveEngagementSettings } from "../../actions";
+import PackageScope from "../package-scope";
+import { Milestone } from "../legacy-dashboard";
+import { SourceLibrary } from "../../../opportunities/[id]/takeoff/source-library";
+import { takeoffClient } from "@/lib/takeoff-db";
+import SourceReview from "../intake/source-review";
+import { TakeoffUploader } from "../../../opportunities/[id]/takeoff/takeoff-uploader";
+
+export default async function WorkspacePage({params}: {params: {id: string; workspace: string}}) {
+  const {id, workspace} = params;
+  if (!["intake", "scope", "history", "proposal", "contract", "delivery", "settings"].includes(workspace)) notFound();
+  const client = createClient(), db = bdClient(client), base = `/bd/engagements/${id}`;
+  const result = await db.from("service_engagements").select("*").eq("id", id).maybeSingle();
+  if (!result.data || result.data.engagement_type !== "rapid_precon") notFound();
+  const engagement = result.data;
+  const opportunity = engagement.opportunity_id ? await db.from("bd_opportunities").select("*").eq("id", engagement.opportunity_id).maybeSingle() : null;
+  const siteRecords=engagement.service_codes.some(code=>["engineering","feasibility","production"].includes(code));
+  const opp = opportunity?.data, oppUrl = opp ? `/bd/opportunities/${opp.id}` : null;
+  const title = {intake:"RFP intake",scope:"Scope development",history:"History",proposal:"Proposal",contract:"Contracted scope",delivery:"Delivery and reporting",settings:"Workspace settings"}[workspace];
+  return <main className="space-y-5"><header><h1 className="text-3xl font-semibold tracking-tight">{title}</h1>{opp && <p className="mt-1 text-sm text-muted-foreground">{opp.name}</p>}</header>
+    {workspace === "intake" && <><Card title="Project information"><dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">{[["Project",opp?.name],["County / state",[opp?.county,opp?.state].filter(Boolean).join(", ")],["Solar DC (MW)",opp?.size_mw_dc],["Storage (MWh)",opp?.size_mwh],["Bid due",opp?.bid_due_date],["Decision expected",opp?.expected_decision_date]].map(([label,value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-semibold">{value ?? "Pending"}</dd></div>)}</dl>{oppUrl && <Link className="mt-3 block text-sm underline" href={oppUrl}>Review opportunity information</Link>}</Card>{opp&&<><SourceLibrary opportunityId={opp.id}/><details className="rounded-xl border bg-card p-4"><summary className="cursor-pointer font-semibold">Upload RFP drawings and quantity documents</summary><div className="mt-3"><TakeoffUploader opportunityId={opp.id}/></div></details></>}{opp&&<ReviewSources id={id} opportunityId={opp.id}/>}<Intake opportunityId={engagement.opportunity_id}/><Card title="Site intake evidence"><p className="text-sm text-muted-foreground">Retain the original source, revision and reviewed site findings before preparing feasibility or scope.</p>{siteRecords?<Link className="mt-3 block text-sm underline" href={base+"/engineering"}>Review site records and evidence</Link>:<Link className="mt-3 block text-sm underline" href={base+"/settings"}>Review applicable service selections</Link>}</Card></>}
+    {workspace === "scope" && <><Card title="Proposed services"><div className="grid gap-2 sm:grid-cols-2">{engagement.service_codes.map(code=><div key={code} className="rounded-md border p-3 text-sm font-medium">{SERVICE_LABELS[code]}</div>)}</div><p className="mt-3 text-sm text-muted-foreground">Package review establishes a planning basis. Commercial and delivery authority require separate evidence.</p></Card><PackageScope engagement={engagement} mode="current"/></>}
+    {workspace === "history" && <PackageScope engagement={engagement} mode="history"/>}
+    {workspace === "proposal" && <Card title="Proposal package"><p className="text-sm text-muted-foreground">Prepare and review the applicable fees, scope, schedule and proposal through the retained commercial approval workflows.</p><div className="mt-4 grid gap-2 sm:grid-cols-2">{[["Professional fees",base+"/fees"],["Proposed scope",base+"/scope"],["Integrated schedule",base+"/precon-schedule"],...(oppUrl?[["Owner proposal and estimate approval",oppUrl+"/proposals"]]:[])].map(([label,url])=><Link className="rounded-md border p-3 text-sm font-medium hover:bg-muted" key={label} href={url}>{label} →</Link>)}</div></Card>}
+    {workspace === "contract" && <><Card title="Agreement and authority"><p className="text-sm text-muted-foreground">Contract evidence and confirmed fee activity determine delivery authority. Review the commercial milestones and signed evidence before proceeding.</p>{engagement.scope_source?<a className="mt-3 block text-sm underline" href={engagement.scope_source}>Retained scope source / agreement evidence</a>:<Empty>Agreement evidence has not been entered.</Empty>}<Link className="mt-3 block text-sm underline" href={base+"/fees"}>Review signed fee and deposit evidence</Link></Card><Milestones id={id} service="commercial"/></>}
+    {workspace === "delivery" && <><Card title="Delivery workspaces"><div className="flex flex-wrap gap-3 text-sm">{engagement.service_codes.includes("oversight")&&<Link className="underline" href={base+"/oversight"}>Owner oversight</Link>}{engagement.service_codes.includes("reporting")&&<Link className="underline" href={base+"/handoff"}>Handoff review</Link>}{engagement.project_id&&<Link className="underline" href={`/projects/${engagement.project_id}/reports`}>Project reports</Link>}</div></Card><Milestones id={id}/></>}
+    {workspace === "settings" && <Card title="Service selections"><ActionForm action={saveEngagementSettings.bind(null,id)} submitLabel="Save service selections"><EngagementSettingsFields settings={engagement}/></ActionForm></Card>}
+  </main>;
+}
+
+async function Intake({opportunityId}: {opportunityId:string|null}) {
+  const db = bdClient(createClient());
+  const records = opportunityId ? await db.from("bd_precon_records").select("*").eq("opportunity_id", opportunityId).eq("kind", "document").order("updated_at",{ascending:false}) : null;
+  return <Card title="RFP documents and revisions">{records?.error?<Empty>Document records unavailable.</Empty>:records?.data.length?<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-xs text-muted-foreground"><tr>{["Document","Revision","Status","Source"].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{records.data.map(row=><tr key={row.id} className="border-b"><td className="p-2 font-medium">{row.title}</td><td className="p-2">{row.revision??"Pending"}</td><td className="p-2 capitalize">{row.status}</td><td className="p-2">{row.source_url?<a href={row.source_url} className="underline">Source</a>:"Missing"}</td></tr>)}</tbody></table></div>:<Empty>No RFP documents registered. Add the current package or site evidence to establish a project basis.</Empty>}{opportunityId&&<Link href={`/bd/opportunities/${opportunityId}/registers?kind=document`} className="mt-3 block text-sm font-medium underline">Open document and RFI workspace →</Link>}</Card>;
+}
+
+async function Milestones({id,service}:{id:string;service?:string}) {
+  const db=bdClient(createClient());
+  const result=await db.from("service_engagement_milestones").select("*").eq("engagement_id",id).order("sequence");
+  const engagement=await db.from("service_engagements").select("service_codes").eq("id",id).maybeSingle();
+  const rows=(result.data??[]).filter(row=>engagement.data?.service_codes.includes(row.service_code)&&(!service||row.service_code===service));
+  return <Card title="Delivery milestones">{result.error?<Empty>Milestone records unavailable.</Empty>:!rows.length?<Empty>No applicable milestones recorded.</Empty>:<div className="space-y-2">{rows.map(row=><Milestone key={row.milestone_key} row={row}/>)}</div>}</Card>;
+}
+
+async function ReviewSources({id,opportunityId}:{id:string;opportunityId:string}) {
+ const result=await takeoffClient(createClient()).from("takeoff_sources").select("id,file_name").eq("opportunity_id",opportunityId).in("kind",["pdf","spreadsheet"]).order("created_at",{ascending:false});
+ return <Card title="Review extracted information">{result.error?<Empty>Source review unavailable.</Empty>:<SourceReview engagementId={id} sources={result.data}/>}</Card>;
+}

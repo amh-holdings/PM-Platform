@@ -47,7 +47,7 @@ export async function reviewPackageScope(id: string, _previous: BdFormState, for
     revision: entry(form,"revision"), purpose: purpose as PackageScope["purpose"], review_source: entry(form,"review_source"),delivery_start:entry(form,"delivery_start")||null,
   });
   if (error) return {error: error.message};
-  revalidatePath("/bd/engagements/" + id);
+  revalidatePath("/bd/engagements/" + id, "layout");
   return {saved: Date.now()};
 }
 
@@ -62,6 +62,6 @@ export async function updateScopeWork(id:string,scope:string,module:string,_prev
   due_on:entry(form,"due_on")||null,evidence_url:entry(form,"evidence_url")||null,note:entry(form,"note")||null})
   .eq("scope_id",scope).eq("module_id",module).select("module_id").single();
  if(error)return {error:error.message};
- revalidatePath("/bd/engagements/"+id);
+ revalidatePath("/bd/engagements/"+id, "layout");
  return {saved:Date.now()};
 }
