@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {bdClient} from "@/lib/bd-db";
@@ -16,6 +17,7 @@ export default async function PreconSchedulePage({params}:{params:{id:string}}){
  if(!engagement.data)notFound();if(sources.error||versions.error)return <Card><Empty>Schedule sources unavailable.</Empty></Card>;
  return <main className="space-y-5"><Link className="text-sm underline" href={`/bd/engagements/${params.id}`}>Engagement dashboard</Link><h1 className="text-2xl font-semibold">Integrated pre-award schedule</h1>
   <p className="text-sm text-muted-foreground">Review dependencies, personnel and crew limits, authority forecasts and long-lead assumptions. Freeze a planning scenario before applying phase durations to estimate general conditions.</p>
+  <FeasibilityContext engagementId={params.id}/>
   <Card title="Reviewed schedule revisions">{!versions.data.length?<Empty>No reviewed schedule revision.</Empty>:versions.data.map(version=>{const stale=version.source_snapshot.some(s=>!sources.data.some(current=>current.key===s.key&&current.fingerprint===s.fingerprint));return <article key={version.id} className="rounded border p-3 space-y-3"><h2 className="font-semibold">{version.revision} · {stale?"Sources changed — review required":"Reviewed"}</h2><p className="text-sm">Preconstruction {version.weeks.precon} weeks · Construction {version.weeks.construction} weeks · Closeout {version.weeks.closeout} weeks</p>
   <Gantt rows={version.forecast}/>
   <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">{["Task","Phase","Start","Finish","Days","Float","Critical","Required finish","Late days","Estimate code"].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{version.forecast.map(row=><tr key={row.code} className="border-b"><td className="p-2">{row.code} · {row.label}</td><td>{row.phase}</td><td>{row.start}</td><td>{row.finish}</td><td>{row.duration}</td><td>{row.float}</td><td>{row.critical?"Yes":"No"}</td><td>{row.due_on??"Unknown"}</td><td className={Number(row.due_variance_days)>0?"font-semibold text-destructive":""}>{row.due_variance_days==null?"—":Math.max(0,row.due_variance_days)}</td><td>{row.estimate_code||"Unmapped"}</td></tr>)}</tbody></table></div>

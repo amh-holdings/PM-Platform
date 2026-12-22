@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {bdClient} from "@/lib/bd-db";
@@ -40,6 +41,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
   <h1 className="text-2xl font-semibold">Pre-award finance and handoff</h1>
   <p className="text-sm text-muted-foreground">Owner construction planning budget and payout assumptions are separate from AMH service fees.</p>
   <div className="flex flex-wrap gap-4 text-sm">{opportunity&&<><Link className="underline" href={"/bd/opportunities/"+opportunity+"/bid-sheet"}>Estimate</Link><Link className="underline" href={"/bd/opportunities/"+opportunity+"/sourcing"}>Procurement and sourcing</Link><Link className="underline" href={"/bd/opportunities/"+opportunity+"/proposals"}>Proposal review</Link></>}</div>
+  <FeasibilityContext engagementId={params.id}/>
   <Card title="Reviewed financial scenarios">
    {!finance.data.length?<Empty>No pre-award financial scenarios.</Empty>:finance.data.map(version=>{
     const events=(cashEvents?.data??[]).filter(event=>event.financial_version_id===version.id);

@@ -595,6 +595,32 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const wrongPortfolio=await db.from("bd_opportunities").update({portfolio_id:portfolio.id}).eq("id",otherOpportunity.id);assert(wrongPortfolio.error,"Cross-client portfolio assignment must fail at the database boundary");
   });
 
+  await check("Five isolated Rapid project types and lifecycle screens",async()=>{
+    await page.setViewportSize({width:1440,height:1000});
+    const serviceSet=["commercial","feasibility","engineering","production","permitting","sourcing","reporting","oversight"];
+    const fixtures=[
+      {slug:"solar",name:"TEST Rapid Solar-only",solar:5,storage:null,services:serviceSet},
+      {slug:"storage",name:"TEST Rapid Battery",solar:null,storage:20,services:serviceSet},
+      {slug:"hybrid",name:"TEST Rapid Hybrid",solar:8,storage:16,services:serviceSet},
+      {slug:"professional",name:"TEST Rapid Professional Services",solar:4,storage:null,services:["commercial","feasibility","engineering","production","reporting"]},
+      {slug:"epc",name:"TEST Rapid EPC Preconstruction",solar:20,storage:40,services:serviceSet},
+    ];
+    for(const fixture of fixtures){
+      const opp=await seed("bd_opportunities",{name:fixture.name,company_id:client.id,stage:"lead",state:"DE",size_mw_dc:fixture.solar,size_mwh:fixture.storage,next_follow_up_date:"2027-01-15"});
+      const rapid=await seed("service_engagements",{opportunity_id:opp.id,engagement_type:"rapid_precon",operating_company:"AMH",service_codes:fixture.services,created_by:activeReviewerId});
+      const fact=value=>({value:String(value),reference:"TEST RFP Page 1"});
+      const facts={project_name:fact(fixture.name),address:fact("TEST synthetic project location"),technology:fact(fixture.solar&&fixture.storage?"Solar and battery":fixture.solar?"Solar":"Battery"),...(fixture.solar?{solar_dc_mw:fact(fixture.solar)}:{}),...(fixture.storage?{storage_mwh:fact(fixture.storage)}:{})};
+      await seed("engineering_site_records",{engagement_id:rapid.id,kind:"intake",title:"Rapid RFP project basis",revision:"TEST 1",notes:JSON.stringify({schema:1,facts}),status:"verified",reviewed_on:"2020-01-01",source_url:source,created_by:activeReviewerId});
+      const root="/bd/engagements/"+rapid.id;
+      for(const [suffix,heading] of [["",fixture.name],["/intake","RFP intake"],["/feasibility","Site feasibility review"],["/scope","Scope development"],["/fees","Professional service fees"],["/engineering","Feasibility and engineering"],["/precon-schedule","Integrated pre-award schedule"],["/proposal","Proposal"],["/contract","Contracted scope"],["/delivery","Delivery and reporting"],["/history","History"],...(fixture.services.includes("permitting")?[["/permits","Permit register"],["/interconnection","Interconnection management"]]:[]),...(fixture.services.includes("sourcing")?[["/preaward-sourcing","Pre-award procurement and EPC comparison"],["/handoff","Pre-award finance and handoff"]]:[])]){
+        await page.goto(route(root+suffix));
+        await page.getByRole("heading",{name:heading,exact:true}).waitFor();
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected page overflow "+fixture.slug+suffix);
+        await page.screenshot({path:`horizon-browser-artifacts/rapid-${fixture.slug}-${suffix.slice(1)||"dashboard"}.png`});
+      }
+    }
+  });
+
   const visual=[
     ["mobile-dark",390,844,"dark","/bd/engagements/"+engagement.id+"/feasibility","Site feasibility review"],
     ["tablet-light",768,1024,"light","/bd/engagements/"+engagement.id+"/interconnection","Interconnection management"],

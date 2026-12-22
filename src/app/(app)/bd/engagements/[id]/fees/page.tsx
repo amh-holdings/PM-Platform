@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -82,6 +83,7 @@ export default async function FeePage({ params }: { params: { id: string } }) {
       <Link href="/bd/engagements/catalog" className="underline">Service catalog</Link></div>
       <h1 className="mt-2 text-2xl font-semibold">Professional service fees</h1>
     </header>
+    <FeasibilityContext engagementId={params.id}/>
     <Card title="Fees, delivery cost and profitability">
       <dl className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         {[["Active fees",totals.fee],["Delivery budget",totals.budget],["Actual costs",totals.actual],
