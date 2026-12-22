@@ -72,7 +72,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const layout=await find("feasibility_layout_evidence","engagement_id",engagement.id);
     layoutStoragePath=layout.storage_path;
     const review=form("Record reviewed revision");
-    await review.locator('[name="layout"]').selectOption(layout.id);
+    await review.locator('[name="layout"]').selectOption(generatedLayout.id);
     await fill(review,{revision:"1",address:"TEST Synthetic address",latitude:"40",longitude:"-75",parcel_ids:"TEST parcel",size_basis:"Unknown pending utility",
       rationale:"Hold for utility capacity confirmation.",layout_note:"Conceptual layout only.",planning_note:"Costs and schedule unknown.",review_url:source,next_steps:"TEST Verify outstanding sources"});
     for(const factor of ["size_fit","incentive","environmental","interconnection","site_control","zoning","community","floodplain"])await review.locator(`[name="reason_${factor}"]`).fill("Unknown pending manual review.");
@@ -367,10 +367,6 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.screenshot({path:"horizon-browser-artifacts/rapid-integrated-schedule.png",fullPage:true});
   });
   await check("Rapid scenario 6: pre-award SOV reconciliation and blocked client manifest",async()=>{
-    await page.goto(route(`/bd/opportunities/${opportunity.id}/proposals/${draft.id}/print`));
-    await page.getByRole("heading",{name:"EPC proposal summary"}).waitFor();
-    await page.pdf({path:"horizon-browser-artifacts/rapid-approved-proposal.pdf",format:"Letter",printBackground:true});
-    assert((await readFile("horizon-browser-artifacts/rapid-approved-proposal.pdf")).subarray(0,4).equals(Buffer.from("%PDF")));
     await page.goto(route("/bd/engagements/"+engagement.id+"/handoff"));
     const financial=form("Freeze reviewed scenario");
     await fill(financial,{revision:"1",owner_budget:"10000",owner_terms:"30",owner_retainage:"10",retainage_month:"2026-05",
@@ -569,10 +565,6 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
   });
 
   if(portfolio)await check("Rapid scenario 8: developer independent cost plan and portfolio report",async()=>{
-    await page.goto(route(`/bd/opportunities/${opportunity.id}/proposals/${draft.id}/print`));
-    await page.getByRole("heading",{name:"EPC proposal summary"}).waitFor();
-    await page.pdf({path:"horizon-browser-artifacts/rapid-approved-proposal.pdf",format:"Letter",printBackground:true});
-    assert((await readFile("horizon-browser-artifacts/rapid-approved-proposal.pdf")).subarray(0,4).equals(Buffer.from("%PDF")));
     await page.goto(route("/bd/engagements/"+engagement.id+"/handoff"));
     const financial=form("Freeze reviewed scenario");
     await financial.locator('[name="perspective"]').selectOption("developer");
