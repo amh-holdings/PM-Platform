@@ -26,6 +26,9 @@ const target = join(root, "public/pdf.worker.min.mjs");
 try {
   mkdirSync(dirname(target), { recursive: true });
   copyFileSync(source, target);
+  // Load the matching native ESM API for contract intake. Next's webpack
+  // interop can fail when rewriting the modern PDF.js module at runtime.
+  copyFileSync(join(root, "node_modules/pdfjs-dist/build/pdf.min.mjs"), join(root, "public/pdf.min.mjs"));
   const version = JSON.parse(
     readFileSync(join(root, "node_modules/pdfjs-dist/package.json"), "utf8"),
   ).version;

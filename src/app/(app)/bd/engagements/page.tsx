@@ -11,11 +11,12 @@ export default async function EngagementsPage({ searchParams }: { searchParams: 
   const supabase = createClient(), db = bdClient(supabase);
   const [engagements, opportunities, projects] = await Promise.all([
     db.from("service_engagements").select("*").order("updated_at", { ascending: false }).limit(300),
-    db.from("bd_opportunities").select("id,name").order("name").limit(1000),
+    db.from("bd_opportunities").select("id,name,project_id").order("name").limit(1000),
     supabase.from("projects").select("id,name").order("name").limit(1000),
   ]);
   const opportunityNames = new Map((opportunities.data ?? []).map(row => [row.id, row.name]));
   const projectNames = new Map((projects.data ?? []).map(row => [row.id, row.name]));
+  const usedProjects = new Set((engagements.data??[]).flatMap(row=>row.project_id?[row.project_id]:(opportunities.data??[]).filter(o=>o.id===row.opportunity_id&&o.project_id).map(o=>o.project_id!)));
   const used = new Set((engagements.data ?? []).map(row => row.opportunity_id ? "opportunity/" + row.opportunity_id : "project/" + row.project_id));
   return (
     <div className="space-y-6">
@@ -39,9 +40,9 @@ export default async function EngagementsPage({ searchParams }: { searchParams: 
               <select name="parent" className="mt-1 block w-full rounded border bg-background p-2 text-sm"
                 defaultValue={searchParams.parent ?? ""} required>
                 <option value="">Choose an existing record</option>
-                <optgroup label="Opportunities">{(opportunities.data ?? []).filter(row => !used.has("opportunity/" + row.id))
+                <optgroup label="Opportunities">{(opportunities.data ?? []).filter(row => !used.has("opportunity/" + row.id)&&(!row.project_id||!usedProjects.has(row.project_id)))
                   .map(row => <option key={row.id} value={"opportunity/" + row.id}>{row.name}</option>)}</optgroup>
-                <optgroup label="Projects">{(projects.data ?? []).filter(row => !used.has("project/" + row.id))
+                <optgroup label="Projects">{(projects.data ?? []).filter(row => !used.has("project/" + row.id)&&!usedProjects.has(row.id))
                   .map(row => <option key={row.id} value={"project/" + row.id}>{row.name}</option>)}</optgroup>
               </select>
             </label>

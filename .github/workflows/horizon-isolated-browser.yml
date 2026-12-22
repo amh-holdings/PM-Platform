@@ -1,7 +1,7 @@
 name: Horizon isolated browser QA
 on:
   push:
-    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees, phase-5-engineering, phase-6-permit-management, phase-7-portfolio-reporting, phase-8-owners-representation, rapid-precon-integration]
+    branches: [qa-horizon-browser, phase-2-final-commercial-controls, phase-3-engagement-workspaces, phase-4-service-fees, phase-5-engineering, phase-6-permit-management, phase-7-portfolio-reporting, phase-8-owners-representation, rapid-precon-integration, rapid-precon-workflow]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,6 +37,7 @@ jobs:
       - run: npm run test:rfp
       - run: npm run test:bid-sheet
       - run: npx tsx scripts/bd/run-preconstruction-tests.ts
+      - run: npx tsx scripts/bd/run-contract-intake-tests.ts
       - run: npx tsx scripts/bd/run-preconstruction-db-tests.ts
       - run: npx tsx scripts/bd/run-feasibility-source-tests.ts
   isolated-browser:

@@ -1,5 +1,8 @@
 "use server";
 
+import { resolveEngagementOpportunity } from "@/lib/engagement-links";
+import { bidSheetClient } from "@/lib/bid-sheet-db";
+import { createBidSheet } from "../opportunities/[id]/bid-sheet/actions";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
@@ -88,4 +91,29 @@ export async function updateEngagementMilestone(
   if (error) return { error: error.message };
   revalidatePath("/bd/engagements/" + id);
   return { saved: Date.now() };
+}
+
+/** Starts the missing BD side of a project-backed Rapid engagement without
+ * inventing an award, contract value or duplicate opportunity. */
+export async function connectRapidOpportunity(id: string, _previous: BdFormState, form: FormData): Promise<BdFormState> {
+  if (await readDbRole() !== "phil") return { error: "Not authorized." };
+  const company = text(form, "company"), state = text(form, "state").toUpperCase(), followUp = text(form, "follow_up");
+  if (!company || !isIsoDate(followUp) || (state && !/^[A-Z]{2}$/.test(state))) return {error:"Choose a client and follow-up date; state must be a two-letter abbreviation."};
+  const result = await bdClient(createClient()).rpc("connect_rapid_opportunity", { p_engagement: id, p_company: company, p_state: state || null, p_follow_up: followUp });
+  if (result.error) return {error:result.error.message};
+  revalidatePath(`/bd/engagements/${id}`);
+  revalidatePath("/bd/pipeline");
+  return {saved:Date.now()};
+}
+
+export async function startRapidEstimate(id:string,_previous:BdFormState,form:FormData):Promise<BdFormState>{
+  if(await readDbRole()!=="phil"||form.get("confirm")!=="on")return {error:"Confirm the working estimate initialization."};
+  const client=createClient(),db=bdClient(client);
+  const engagement=await db.from("service_engagements").select("operating_company,service_codes,opportunity_id,project_id,engagement_type").eq("id",id).maybeSingle();
+  if(!engagement.data||engagement.data.engagement_type!=="rapid_precon"||engagement.data.operating_company!=="AHC"||!engagement.data.service_codes.includes("sourcing"))return {error:"The existing AHC estimating template is available only for AHC sourcing scopes."};
+  const linked=await resolveEngagementOpportunity(db,engagement.data);if(!linked.data)return {error:"Link one opportunity first."};
+  const existing=await bidSheetClient(client).from("bid_sheets").select("id").eq("opportunity_id",linked.data.id).maybeSingle();
+  if(existing.error)return {error:existing.error.message};
+  if(!existing.data){const result=await createBidSheet(linked.data.id);if(!result.ok)return {error:result.error};}
+  revalidatePath(`/bd/engagements/${id}`);return {saved:Date.now()};
 }

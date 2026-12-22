@@ -226,6 +226,9 @@ type Table<Row, Required extends keyof Row> = {
 export type DatabaseWithBd = Omit<Database, "public"> & {
   public: Omit<Pub, "Tables" | "Functions"> & {
     Functions: Pub["Functions"] & {
+      save_rapid_contract_review: { Args: { p_engagement:string; p_revision:string; p_source:string; p_manifest:import("@/lib/database.types").Json; p_price:number|null; p_terms:number|null; p_retainage:number|null; p_scope:import("@/lib/database.types").Json; p_sov:import("@/lib/database.types").Json; p_note:string; p_apply_terms:boolean; p_apply_sov:boolean; p_create_scope:boolean; p_release?:string|null }; Returns:string };
+      connect_rapid_opportunity: { Args: {p_engagement:string;p_company:string;p_state:string|null;p_follow_up:string}; Returns:string };
+      publish_rapid_project_schedule: { Args: {p_engagement:string;p_schedule:string;p_link_sov?:boolean}; Returns:number };
       service_team_capacity_snapshot:{Args:{p_company:string;p_period:string};Returns:import("@/lib/retainer-capacity").TeamCapacity[]};
       opportunity_operating_company:{Args:{p_opportunity:string};Returns:"AHC"|"AMH"};
       apply_requirement_template:{Args:{p_template:string;p_permit:string};Returns:string};
@@ -343,6 +346,7 @@ export type DatabaseWithBd = Omit<Database, "public"> & {
         "engagement_id"|"revision"|"address"|"parcel_ids"|"technology"|"size_basis"|"decision"|"rationale"|
         "layout_note"|"planning_note"|"utility_capacity"|"source_ids"|"review_url">;
       service_scope_work: Table<import("@/lib/service-packages").ScopeWork,"scope_id"|"module_id"|"label"|"dependency_ids">;
+      rapid_contract_reviews: Table<import("@/lib/rapid-contract-intake").RetainedContractReview,"engagement_id"|"revision"|"source_url"|"source_manifest"|"scope_notes"|"sov"|"review_note"|"created_by">;
       service_package_versions: Table<import("@/lib/service-packages").ServicePackage,
         "operating_company"|"name"|"revision"|"audience"|"module_ids"|"scope_note">;
       service_package_scopes: Table<import("@/lib/service-packages").PackageScope,

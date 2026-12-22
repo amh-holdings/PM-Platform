@@ -12,9 +12,12 @@ create function auth.uid() returns uuid language sql stable as $$select nullif(c
 create function public.current_user_role() returns text language sql stable as $$select current_setting('test.role',true)$$;
 create table public.profiles(id uuid primary key);
 create table public.projects(id uuid primary key default gen_random_uuid(),name text not null,client text,status text,contract_value numeric,dc_capacity_mw numeric,zip_code text,ntp_date date,cod_date date);
+alter table public.projects add column original_contract_value numeric, add column owner_payment_terms_days integer, add column retainage_pct_default numeric default 10, add column retainage_release_event text, add column work_week smallint not null default 5;
+create table public.project_calendar_exceptions(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),exception_date date not null,kind text not null check(kind in ('working','nonworking')),reason text,created_by uuid references public.profiles(id),unique(project_id,exception_date));
+create table public.billing_lines(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id),item_number text not null,description text not null,scheduled_value numeric(14,2) default 0,sort_order integer,notes text,linked_task_wbs_codes text[],unique(project_id,item_number));
 create table public.bd_companies(id uuid primary key default gen_random_uuid(),name text,relationship_stage text default 'qualified',next_touch_date date);
 create table public.bd_owners(id uuid primary key default gen_random_uuid(),name text);
-create table public.bd_opportunities(id uuid primary key default gen_random_uuid(),company_id uuid not null references public.bd_companies(id),name text,state text,stage text default 'lead',project_id uuid references public.projects(id),next_follow_up_date date,expected_decision_date date);
+create table public.bd_opportunities(id uuid primary key default gen_random_uuid(),company_id uuid not null references public.bd_companies(id),name text,state text,stage text default 'lead',project_id uuid references public.projects(id),next_follow_up_date date,expected_decision_date date, created_by uuid, source text);
 create table public.bd_bids(id uuid primary key default gen_random_uuid(),opportunity_id uuid not null references public.bd_opportunities(id),revision_type text,submitted_on date,price numeric,margin_pct numeric,equipment_basis text,exclusions text,proposal_url text,notes text,created_by uuid);
 create table public.bd_bid_cost_lines(id uuid primary key default gen_random_uuid(),bid_id uuid not null references public.bd_bids(id),category text,label text,amount numeric,source_file text,source_row integer);
 create table public.bd_activities(id uuid primary key default gen_random_uuid(),company_id uuid,opportunity_id uuid,activity_type text,occurred_on date,notes text,logged_by uuid);
@@ -43,6 +46,7 @@ create table public.rfp_bidders(id uuid primary key default gen_random_uuid(),ro
 create table public.rfp_bid_lines(id uuid primary key default gen_random_uuid(),bidder_id uuid not null references public.rfp_bidders(id),package text,description text not null,quantity numeric,unit text,amount numeric,source_ref text,sort_order integer);
 create table public.cost_codes(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),code text not null,name text,category text,estimated_cost numeric,actual_cost numeric,is_change_order boolean,description text,sort_order integer,unique(project_id,code));
 create table public.schedule_tasks(id uuid primary key default gen_random_uuid(),project_id uuid references public.projects(id),wbs_code text,task_name text,description text,start_date date,end_date date,duration_days integer,is_milestone boolean,is_internal boolean,status text,pct_complete numeric,level_code integer,sort_order integer,unique(project_id,wbs_code));
+alter table public.schedule_tasks add column phase text, add column predecessors text, add column source_row_id text, add column status_source text, add column task_type text;
 create table public.procurement_orders (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id),

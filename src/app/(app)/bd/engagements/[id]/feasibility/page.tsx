@@ -1,3 +1,4 @@
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {takeoffClient} from "@/lib/takeoff-db";
@@ -22,8 +23,8 @@ export default async function FeasibilityPage({params}:{params:{id:string}}){
   ]);
   if(!engagement.data?.service_codes.includes("feasibility"))notFound();
   if(records.error||reviews.error||layouts.error)return <Card><Empty>Feasibility records are unavailable.</Empty></Card>;
-  let opportunity=engagement.data.opportunity_id;
-  if(!opportunity&&engagement.data.project_id){const linked=await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).maybeSingle();opportunity=linked.data?.id??null;}
+  const linked=await resolveEngagementOpportunity(db,engagement.data);
+ const opportunity=linked.data?.id??null;
   const geoSources=opportunity?await takeoff.from("takeoff_sources").select("id,file_name").eq("opportunity_id",opportunity).in("kind",["kml","kmz","geojson","shapefile"]).not("source_crs_label","is",null):null;
   const sourceIds=geoSources?.data?.map(source=>source.id)??[];
   const geoLayers=sourceIds.length?await takeoff.from("takeoff_layers").select("id,name,geometry_type,source_id").in("source_id",sourceIds):null;

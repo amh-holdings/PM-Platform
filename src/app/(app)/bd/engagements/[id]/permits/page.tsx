@@ -1,3 +1,4 @@
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
 import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -114,8 +115,7 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
   ]);
   if(!engagement.data?.service_codes.includes("permitting"))notFound();
   if(permits.error)return <Card><Empty>Permit register unavailable.</Empty></Card>;
-  const origin=engagement.data.opportunity_id ?? (engagement.data.project_id
-    ? (await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).limit(1).maybeSingle()).data?.id : null);
+  const origin=(await resolveEngagementOpportunity(db,engagement.data)).data?.id??null;
   const ids=permits.data.map(row=>row.id);
   const [links,checklist,events,plans,scopes]=await Promise.all([
     ids.length?db.from("service_permit_dependencies").select("*").in("permit_id",ids):null,

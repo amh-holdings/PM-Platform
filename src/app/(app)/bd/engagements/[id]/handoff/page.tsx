@@ -1,7 +1,9 @@
 import Link from "next/link";
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
 import {notFound} from "next/navigation";
 import {bdClient} from "@/lib/bd-db";
 import {createClient} from "@/lib/supabase/server";
+import {sumSov} from "@/lib/rapid-contract-intake";
 import {ownerSellLines} from "@/lib/owner-sell-allocation";
 import {preawardCashflow} from "@/lib/preaward-financial";
 import {formatCurrency} from "@/lib/format";
@@ -19,7 +21,7 @@ function Input({name,label,type="text",min,step}:{name:string;label:string;type?
 export default async function HandoffPage({params}:{params:{id:string}}){
  const db=bdClient(createClient());
  const [engagement,finance,handoffs,schedules]=await Promise.all([
-  db.from("service_engagements").select("service_codes,opportunity_id").eq("id",params.id).maybeSingle(),
+  db.from("service_engagements").select("service_codes,opportunity_id,project_id").eq("id",params.id).maybeSingle(),
   db.from("preaward_financial_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("preaward_handoff_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("precon_schedule_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
@@ -28,9 +30,14 @@ export default async function HandoffPage({params}:{params:{id:string}}){
  if(finance.error||handoffs.error||schedules.error)return <Card><Empty>Pre-award finance workspace unavailable.</Empty></Card>;
  const cashEvents=finance.data.length?await db.from("preaward_cash_events").select("*").in("financial_version_id",finance.data.map(version=>version.id)).order("event_on") : null;
  if(cashEvents?.error)return <Card><Empty>Actual cash evidence unavailable.</Empty></Card>;
- const opportunity=engagement.data.opportunity_id;
+ const linked=await resolveEngagementOpportunity(db,engagement.data);
+ const opportunity=linked.data?.id??null;
  const proposalRows=opportunity?await db.from("bd_proposal_drafts").select("id,price,status,created_at,snapshot")
   .eq("opportunity_id",opportunity).in("status",["approved","submitted"]).order("created_at",{ascending:false}).limit(10):null;
+ const latestContract=await db.from("rapid_contract_reviews").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}).limit(1).maybeSingle();
+ const contract=latestContract.data;
+ const reviewedContract=contract&&contract.price_cents!==null&&contract.sov.length>0&&sumSov(contract.sov)===contract.price_cents
+  ? {id:contract.id,label:contract.revision,price:contract.price_cents/100,lines:contract.sov.map(line=>({code:line.item_number,label:line.description,cents:line.amount_cents})),terms:contract.owner_terms_days,retainage:contract.retainage_pct,source:contract.source_url}:null;
  const approvedProposals=(proposalRows?.data??[]).flatMap(proposal=>{
   const lines=ownerSellLines(proposal.snapshot,Number(proposal.price));
   return lines?[{id:proposal.id,label:proposal.created_at.slice(0,10)+" · "+proposal.status,price:Number(proposal.price),lines}]:[];
@@ -73,12 +80,10 @@ export default async function HandoffPage({params}:{params:{id:string}}){
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
      <Input name="revision" label="Revision"/><label className="text-sm">Perspective<select name="perspective" className={control}><option value="epc">EPC construction estimate</option><option value="developer">Developer independent cost plan</option></select></label>
 
-     <Input name="owner_terms" label="Owner payment terms (days)" type="number" min="0"/>
-     <Input name="owner_retainage" label="Owner retainage (%)" type="number" min="0" step=".01"/>
      <Input name="retainage_month" label="Retainage release month" type="month"/>
      <Input name="schedule_source" label="Schedule basis URL" type="url"/><Input name="budget_source" label="Owner budget basis URL" type="url"/><Input name="review_source" label="Scenario review evidence URL" type="url"/>
     </div>
-    <SovRows proposals={approvedProposals} schedules={schedules.data}/>
+    <SovRows proposals={approvedProposals} contract={reviewedContract} schedules={schedules.data}/>
    </ActionForm>
   </Card>
   <Card title="Frozen handoff reviews">

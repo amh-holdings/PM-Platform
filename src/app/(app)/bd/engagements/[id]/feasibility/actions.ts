@@ -1,5 +1,6 @@
 "use server";
 
+import {resolveEngagementOpportunity} from "@/lib/engagement-links";
 import {revalidatePath} from "next/cache";
 import {bdClient} from "@/lib/bd-db";
 import {readDbRole} from "@/lib/roles-server";
@@ -89,8 +90,8 @@ export async function generateDrawingOverlay(id:string,_previous:BdFormState,for
  const {takeoffClient}=await import("@/lib/takeoff-db");const takeoff=takeoffClient(client);
  const engagement=await db.from("service_engagements").select("opportunity_id,project_id,service_codes").eq("id",id).maybeSingle();
  if(!engagement.data?.service_codes.includes("feasibility"))return {error:"Feasibility scope unavailable."};
- let opportunity=engagement.data.opportunity_id;
- if(!opportunity&&engagement.data.project_id){const linked=await db.from("bd_opportunities").select("id").eq("project_id",engagement.data.project_id).maybeSingle();opportunity=linked.data?.id??null;}
+ const linked=await resolveEngagementOpportunity(db,engagement.data);
+ const opportunity=linked.data?.id??null;
  if(!opportunity)return {error:"No linked opportunity drawing register."};
  const boundary=String(form.get("boundary")??""),overlays=form.getAll("overlay").map(String),ids=[boundary,...overlays];
  if(!boundary||ids.length>9||new Set(ids).size!==ids.length)return {error:"Choose distinct boundary and layout layers."};
