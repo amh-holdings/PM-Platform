@@ -13,10 +13,13 @@ export async function GET(_request: Request, {params}: {params:{id:string;revisi
     db.from("service_fee_revisions").select("*").eq("engagement_id",params.id).eq("id",params.revision).in("status",["approved","active"]).neq("purpose","free_screen").maybeSingle(),
   ]);
   if (engagement.error || fee.error || engagement.data?.engagement_type !== "rapid_precon" || !fee.data) return new Response("Approved fee revision unavailable.", {status:404});
-  const [catalog, opportunity, project] = await Promise.all([
+  const [catalog, opportunity, project, schedule, sources, scope] = await Promise.all([
     db.from("service_catalog_versions").select("name,revision,scope,inclusions,exclusions,deliverables").eq("id",fee.data.catalog_version_id).eq("operating_company",engagement.data.operating_company).maybeSingle(),
     loadEngagementOpportunity(db,engagement.data),
     engagement.data.project_id ? client.from("projects").select("name").eq("id",engagement.data.project_id).maybeSingle() : null,
+    db.from("precon_schedule_versions").select("revision,forecast,source_snapshot").eq("engagement_id",params.id).order("created_at",{ascending:false}).limit(1).maybeSingle(),
+    db.rpc("precon_schedule_sources",{p_engagement:params.id}),
+    fee.data.scope_id ? db.from("service_package_scopes").select("revision,delivery_start").eq("engagement_id",params.id).eq("id",fee.data.scope_id).maybeSingle() : null,
   ]);
   if (catalog.error || !catalog.data) return new Response("Referenced catalog unavailable.", {status:422});
   const name = opportunity?.data?.name ?? project?.data?.name ?? engagement.data.id;
@@ -60,7 +63,10 @@ export async function GET(_request: Request, {params}: {params:{id:string;revisi
     section("Service",`${catalog.data.name} / Catalog revision ${catalog.data.revision}`);
     section("Scope",catalog.data.scope);section("Included services",catalog.data.inclusions);
     section("Deliverables",catalog.data.deliverables);section("Exclusions",catalog.data.exclusions);
-    section("Schedule and commercial terms","Project-specific dates, dependencies and agreement terms require confirmation in the coordinated proposal package before issuance.");
+    const scheduleCurrent=schedule.data&&!schedule.error&&!sources.error&&schedule.data.source_snapshot.every(saved=>sources.data.some(current=>current.key===saved.key&&current.fingerprint===saved.fingerprint));
+    const dates=scheduleCurrent?schedule.data!.forecast.filter(task=>task.phase==="precon"):[];
+    const planningWindow=dates.length?`Reviewed project preconstruction planning window: ${dates.map(task=>task.start).sort()[0]} to ${dates.map(task=>task.finish).sort().at(-1)} (schedule revision ${schedule.data!.revision}).`:"A current reviewed project preconstruction forecast is pending.";
+    section("Schedule and commercial terms",[scope?.data?.delivery_start?`Proposed scope delivery start: ${scope.data.delivery_start} (scope revision ${scope.data.revision}).`:null,planningWindow,"Confirm service-specific dates, dependencies and agreement terms before issuance."].filter(Boolean).join("\n"));
     const bytes=await document.save();
     return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/pdf","Content-Disposition":"attachment; filename=professional-services-proposal-draft.pdf","Cache-Control":"private, no-store"}});
   } catch {
