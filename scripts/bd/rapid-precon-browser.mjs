@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {readFile,writeFile} from "node:fs/promises";
 
 export async function exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId}){
   const source="https://example.invalid/rapid-precon-fixture";
@@ -616,6 +616,10 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       const facts={project_name:fact(fixture.name),address:fact("TEST synthetic project location"),technology:fact(fixture.solar&&fixture.storage?"Solar and battery":fixture.solar?"Solar":"Battery"),...(fixture.solar?{solar_dc_mw:fact(fixture.solar)}:{}),...(fixture.storage?{storage_mwh:fact(fixture.storage)}:{})};
       await seed("engineering_site_records",{engagement_id:rapid.id,kind:"intake",title:"Rapid RFP project basis",revision:"TEST 1",notes:JSON.stringify({schema:1,facts}),status:"verified",reviewed_on:"2020-01-01",source_url:source,created_by:activeReviewerId});
       const root="/bd/engagements/"+rapid.id;
+      const draftPdf=await page.request.get(route(root+"/feasibility/preliminary-pdf"));
+      assert.equal(draftPdf.status(),200);assert.match(draftPdf.headers()["cache-control"]??"",/no-store/);
+      const draftBytes=await draftPdf.body();assert(draftBytes.subarray(0,4).equals(Buffer.from("%PDF")));
+      await writeFile(`horizon-browser-artifacts/rapid-${fixture.slug}-preliminary-feasibility.pdf`,draftBytes);
       for(const [suffix,heading] of [["",fixture.name],["/intake","RFP intake"],["/feasibility","Site feasibility review"],["/scope","Scope development"],["/fees","Professional service fees"],["/engineering","Feasibility and engineering"],["/precon-schedule","Integrated pre-award schedule"],["/proposal","Proposal"],["/contract","Contracted scope"],["/delivery","Delivery and reporting"],["/history","History"],...(fixture.services.includes("permitting")?[["/permits","Permit register"],["/interconnection","Interconnection management"]]:[]),...(fixture.services.includes("sourcing")?[["/preaward-sourcing","Pre-award procurement and EPC comparison"],["/handoff","Pre-award finance and handoff"]]:[])]){
         await page.goto(route(root+suffix));
         await page.getByRole("heading",{name:heading,exact:true}).waitFor();

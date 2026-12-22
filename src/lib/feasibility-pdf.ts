@@ -1,7 +1,7 @@
 import {PDFDocument,StandardFonts,rgb,PDFString,type PDFImage} from "pdf-lib";
 import {SCORECARD_FACTORS,type FeasibilityReview,type LayoutEvidence} from "./feasibility-review";
 
-type Assets={logoWhite?:Uint8Array;logoBlack?:Uint8Array;layout?:Uint8Array;layoutEvidence?:LayoutEvidence};
+type Assets={logoWhite?:Uint8Array;logoBlack?:Uint8Array;layout?:Uint8Array;layoutEvidence?:LayoutEvidence;draft?:boolean};
 export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):Promise<Uint8Array>{
  const document=await PDFDocument.create();
  const regular=await document.embedFont(StandardFonts.Helvetica),bold=await document.embedFont(StandardFonts.HelveticaBold);
@@ -36,7 +36,7 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
   pg.drawRectangle({x:0,y:height-31,width,height:31,color:navy});
   pg.drawRectangle({x:0,y:height-34,width,height:3,color:gold});
   if(logoWhite){const d=logoWhite.scaleToFit(55,25);pg.drawImage(logoWhite,{x:margin,y:height-28,width:d.width,height:d.height});}
-  pg.drawText("Quick Feasibility Study",{x:width-margin-96,y:height-20,font:regular,size:9,color:white});
+  pg.drawText(assets.draft?"DRAFT - INTERNAL REVIEW":"Quick Feasibility Study",{x:assets.draft?width-margin-133:width-margin-96,y:height-20,font:regular,size:9,color:white});
   pg.drawText("Desktop planning screen. Survey, zoning, engineering and utility determinations require authoritative review.",
    {x:margin,y:28,font:regular,size:7,color:grey});
   pg.drawText("Page "+index,{x:width-margin-34,y:28,font:regular,size:7,color:grey});
@@ -97,8 +97,8 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
  first.title("Site - Quick Feasibility Study",18);
  first.paragraph(review.address,bodyWidth-110);
  first.paragraph("Prepared for "+(review.recipient||"Unspecified")+" | Public data as of "+(review.public_data_as_of||"Unspecified"),bodyWidth-110,9);
- if(logoBlack||logoWhite)first.paragraph("Prepared by Phil Horwitch, AMH Holdings | phorwitch@amh.holdings",bodyWidth-110,9);
- first.banner("Planning decision: "+review.decision.toUpperCase());
+ if(logoBlack||logoWhite)first.paragraph(assets.draft?"AMH Holdings | Prepared for internal review":"Prepared by Phil Horwitch, AMH Holdings | phorwitch@amh.holdings",bodyWidth-110,9);
+ first.banner(assets.draft?"DRAFT | Preliminary decision: "+review.decision.toUpperCase():"Planning decision: "+review.decision.toUpperCase());
  first.paragraph(review.rationale);
  first.title("Scorecard");
  first.table(["Factor","Rating","Review basis"],Object.keys(SCORECARD_FACTORS).map(raw=>{
@@ -127,7 +127,7 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
  third.paragraph("Order of magnitude only. The developer's pro forma governs. Planning capex excludes major grid upgrades.",bodyWidth,9);
  third.title("Sources");
  review.source_snapshot.forEach((source,index)=>third.link((index+1)+". "+source.title+" / "+source.revision+" / "+source.status+" / "+(source.reviewed_on??"Unreviewed"),source.source_url));
- third.link("Review evidence | Revision "+review.revision+" | "+review.reviewed_at.slice(0,10),review.review_url);
+ third.link((assets.draft?"Primary RFP source | ":"Review evidence | Revision ")+review.revision+" | "+review.reviewed_at.slice(0,10),review.review_url);
  if(logoBlack||logoWhite)third.banner("AMH Holdings | Plan your next step with Phil Horwitch | phorwitch@amh.holdings");
  return document.save();
 }
