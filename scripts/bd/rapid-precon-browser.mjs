@@ -514,6 +514,13 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     const fee=await seed("service_fee_revisions",{engagement_id:engagement.id,catalog_version_id:catalog.id,revision:"TEST signed fixture",purpose:"base",
       mode:"retainer",term_months:6,base_fee_cents:100000,hours:1,labor_rate_cents:100,partner_cents:0,other_cost_cents:0,
       basis:"Synthetic approved fixture for capacity QA",evidence_url:source,status:"active",created_by:activeReviewerId});
+    await page.goto(route(`/bd/engagements/${engagement.id}/proposal`));
+    await page.getByRole("link",{name:"Download proposal draft (PDF)"}).first().waitFor();
+    const serviceProposal=await page.request.get(route(`/bd/engagements/${engagement.id}/proposal/${fee.id}/pdf`));
+    assert.equal(serviceProposal.status(),200);
+    const serviceProposalBytes=await serviceProposal.body();
+    assert(serviceProposalBytes.subarray(0,4).equals(Buffer.from("%PDF")));
+    await writeFile("horizon-browser-artifacts/rapid-professional-proposal.pdf",serviceProposalBytes);
     await page.goto(route("/bd/portfolios/"+portfolio.id+"/capacity?company=AMH&period=2026-01"));
     const entitlement=form("Record contracted entitlement");
     await entitlement.locator('[name="fee"]').selectOption(fee.id);
