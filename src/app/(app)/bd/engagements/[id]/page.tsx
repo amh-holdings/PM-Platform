@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { bdClient } from "@/lib/bd-db";
 import { createClient } from "@/lib/supabase/server";
+import {utilityReadiness} from "@/lib/service-interconnection";
 import { formatCurrency } from "@/lib/format";
 import { OPERATING_COMPANIES, engagementProgress } from "@/lib/service-engagements";
 import { Card, Empty } from "../../_components/fields";
@@ -27,6 +28,16 @@ export default async function EngagementDashboard({params}: {params: {id: string
     db.from("precon_schedule_versions").select("*").eq("engagement_id", id).order("created_at", {ascending:false}).limit(1),
     db.from("engineering_site_records").select("*").eq("engagement_id", id).eq("kind", "intake").order("created_at",{ascending:false}),
   ]);
+  const permitIds=permits.data?.map(row=>row.id)??[];
+  const cases=permitIds.length?await db.from("service_interconnection_cases").select("id,utility").in("permit_id",permitIds):null;
+  const caseIds=cases?.data?.map(row=>row.id)??[];
+  const [utilityRequirements,utilityEvents,utilityRevisions]=caseIds.length?await Promise.all([
+    db.from("service_utility_requirements").select("*").in("case_id",caseIds),
+    db.from("service_utility_events").select("*").in("case_id",caseIds),
+    db.from("service_utility_application_revisions").select("*").in("case_id",caseIds).order("created_at",{ascending:false}).order("id",{ascending:false}),
+  ]):[null,null,null];
+  const utilityError=cases?.error||utilityRequirements?.error||utilityEvents?.error||utilityRevisions?.error;
+  const utilityStates=utilityError?[]:(cases?.data??[]).map(row=>utilityReadiness((utilityRequirements?.data??[]).filter(item=>item.case_id===row.id),(utilityEvents?.data??[]).filter(item=>item.case_id===row.id),utilityRevisions?.data?.find(item=>item.case_id===row.id)?.id??null));
   const basisRecord=intake.data?.find(row=>row.title===PROJECT_BASIS_TITLE&&row.status==="verified");
   const basis=basisRecord?readProjectBasis(basisRecord):null;
   const opportunity = opp?.data, name = basis?.project_name?.value ?? opportunity?.name ?? project?.data?.name ?? "Project intake";
@@ -41,7 +52,7 @@ export default async function EngagementDashboard({params}: {params: {id: string
     { label: "Feasibility", value: screen?.decision ?? "Pending review", detail: screen ? screen.revision : "Site assessment needed", href: base+"/feasibility", show: active("feasibility") },
     { label: "Engineering", value: engineering.error ? "Unavailable" : `${engineering.data.filter(row => row.status === "issued").length} / ${engineering.data.length} issued`, detail: "Registered drawing revisions", href: base+"/engineering", show: active("engineering")||active("production") },
     { label: "Permitting", value: permits.error ? "Unavailable" : `${permits.data.filter(row => ["approved","closed"].includes(row.status)).length} / ${permits.data.length} approved`, detail: "Recorded permit requirements", href: base+"/permits", show: active("permitting") },
-    { label: "Interconnection", value: "Review utility status", detail: "Utility requirements and authorization", href: base+"/interconnection", show: active("permitting") },
+    { label: "Interconnection", value: utilityError?"Unavailable":utilityStates.length?`${utilityStates.filter(item=>item.authorized).length} / ${utilityStates.length} authorized`:"Utility unidentified / unreviewed", detail: utilityStates.length?`${utilityStates.reduce((sum,item)=>sum+item.open.length,0)} required items open`:"Utility requirements and authorization", href: base+"/interconnection", show: active("permitting") },
     { label: "Procurement", value: procurement.error ? "Unavailable" : `${procurement.data.filter(row => row.status === "reviewed").length} / ${procurement.data.length} reviewed`, detail: "Procurement drafts", href: base+"/preaward-sourcing", show: active("sourcing") },
   ].filter(item => item.show);
   const pending = (milestones.data ?? []).filter(row => active(row.service_code) && row.status !== "verified");

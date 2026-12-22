@@ -143,6 +143,7 @@ export default async function ServicePermitPage({params}:{params:{id:string}}){
     </header>
     <FeasibilityContext engagementId={params.id}/>
     {scheduleError&&<p role="alert" className="text-sm text-destructive">Permit schedule calculations are unavailable. Review dependencies and dates.</p>}
+    <Card title="Project permit readiness"><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[["Registered",permits.data.length],["Research",permits.data.filter(p=>p.status==="research").length],["Agency review",permits.data.filter(p=>p.status==="agency_review"||p.status==="revision_required").length],["Approved / closed",permits.data.filter(p=>p.status==="approved"||p.status==="closed").length]].map(([label,value])=><div className="rounded-lg border p-3" key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div>)}</div>{!permits.data.length&&<p className="mt-3 text-sm text-muted-foreground">Verify the project jurisdiction and current authority-specific requirements before adding an application.</p>}<Link href={`/bd/engagements/${params.id}/requirements`} className="mt-3 block text-sm underline">Review applicable authority templates</Link></Card>
     {permits.data.map(permit=><PermitRecord key={permit.id} permit={permit} all={permits.data}
       links={(links?.data??[]).filter(row=>row.permit_id===permit.id)}
       checks={(checklist?.data??[]).filter(row=>row.permit_id===permit.id)}

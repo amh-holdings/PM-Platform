@@ -10,6 +10,7 @@ import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
 import {saveFinancialVersion,freezeHandoff,recordPreawardCash} from "./actions";
 import SovRows from "./sov-rows";
+import CashflowChart from "./cashflow-chart";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 const cash=(cents:number)=>formatCurrency(Number(cents)/100);
@@ -51,6 +52,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
      <div className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
       <div><p className="text-muted-foreground">Owner cash receipts</p><strong>{cash(flow.ownerCents)}</strong></div><div><p className="text-muted-foreground">Forecast payouts</p><strong>{cash(flow.costCents)}</strong></div><div><p className="text-muted-foreground">Peak negative cash</p><strong>{cash(flow.peakNegative)}</strong></div>
      </div>
+     <CashflowChart rows={flow.rows}/>
      <div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">{["Month","Planned owner","Planned payout","Actual owner","Actual payout","Remaining owner","Remaining payout","Combined balance"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead><tbody>{flow.rows.map(row=><tr key={row.month} className="border-b"><td className="p-2">{row.month.slice(0,7)}</td><td className="p-2">{cash(row.owner)}</td><td className="p-2">{cash(row.cost)}</td><td className="p-2">{cash(row.actualOwner)}</td><td className="p-2">{cash(row.actualCost)}</td><td className="p-2">{cash(row.remainingOwner)}</td><td className="p-2">{cash(row.remainingCost)}</td><td className="p-2">{cash(row.effectiveBalance)}</td></tr>)}</tbody></table></div>
      <p className="mt-2 text-sm">Actual receipts {cash(flow.actualOwnerCents)} · Actual payouts {cash(flow.actualCostCents)} · Updated peak negative cash {cash(flow.effectivePeakNegative)}</p>
      {version.schedule_version_id&&<p className="text-sm">Linked schedule revision: {schedules.data.find(s=>s.id===version.schedule_version_id)?.revision??"Unavailable"}</p>}
