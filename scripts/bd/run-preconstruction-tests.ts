@@ -27,6 +27,9 @@ const client=clientProposalFromSnapshot({clientDocument:{client:"Client",project
 assert.ok(client);
 assert.ok(!JSON.stringify(client).includes("SECRET"));
 assert.equal(clientProposalFromSnapshot({bidders:[]}),null);
+assert.equal(client.storageMwh,null);
+assert.equal(clientProposalFromSnapshot({clientDocument:{client:"Client",project:"Site",scope:"Scope",validity:"2027-02-01",storageMwh:20}})!.storageMwh,20);
+assert.equal(clientProposalFromSnapshot({clientDocument:{client:"Client",project:"Site",scope:"Scope",validity:"2027-02-01",storageMwh:"20 MWh"}})!.storageMwh,null);
 
 import {planBid,offsetDate,escalationAllowance} from "../../src/lib/bid-planning";
 const planning=planBid({engineering:8,permitReview:4,permitCycles:2,trackerOrder:6,trackerLead:16,electricalOrder:6,electricalLead:30,civil:4,mechanical:8,electrical:8,commissioning:2,closeout:2,electricalLag:6});
