@@ -1,7 +1,7 @@
 import type { SiteRecord } from "./engagement-engineering";
 
 export const PROJECT_BASIS_FIELDS = {
-  project_name:"Project name", owner:"Owner", address:"Site address", parcel_ids:"Parcel identifiers", latitude:"Latitude", longitude:"Longitude",
+  project_name:"Project name", owner:"Owner", address:"Site address", parcel_ids:"Parcel identifiers", mapped_geography:"Mapped geography (screening)", latitude:"Latitude", longitude:"Longitude",
   technology:"Technology", solar_dc_mw:"Solar DC MW", solar_ac_mw:"Solar AC MW", storage_mwh:"Storage MWh", equipment:"Equipment specifications",
   services:"Required services", engineering:"Engineering requirements", drawings:"Drawing revisions", bid_deadline:"Bid deadline", milestones:"Contractual milestones",
   owner_requirements:"Owner requirements", quantities:"Scope quantities", furnishing:"Equipment furnishing", jurisdiction:"Permitting jurisdiction", utility:"Utility and interconnection",
@@ -28,7 +28,7 @@ export function readProjectBasis(record: Pick<SiteRecord,"kind"|"title"|"notes"|
 /** Identify downstream reviews affected by an intake revision before any approval. */
 const WORKSPACE_IMPACTS: Record<BasisKey, readonly string[]> = {
   project_name:["proposal","contract","delivery"],owner:["proposal","contract"],
-  address:["feasibility","permits","interconnection","engineering"],parcel_ids:["feasibility","permits","engineering"],
+  address:["feasibility","permits","interconnection","engineering"],mapped_geography:["feasibility","permits","interconnection"],parcel_ids:["feasibility","permits","engineering"],
   latitude:["feasibility","permits","interconnection","engineering"],longitude:["feasibility","permits","interconnection","engineering"],
   technology:["feasibility","scope","engineering","permits","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],
   solar_dc_mw:["feasibility","engineering","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],

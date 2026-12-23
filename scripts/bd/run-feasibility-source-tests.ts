@@ -18,7 +18,7 @@ async function main(){
   if(address.includes("3DEPElevation"))return new Response(JSON.stringify({samples:[{value:100}]}),{status:200});
   if(address.includes("USGSNAIPPlus"))return new Response(JSON.stringify({href:"https://example.invalid/aerial"}),{status:200});
   if(address.includes("sdmdataaccess"))return new Response(JSON.stringify({Table:[["TEST soil","B","TEST drainage"]]}),{status:200});
-  if(address.includes("overpass-api"))return new Response(JSON.stringify({elements:[{tags:{power:"substation",name:"TEST substation",voltage:"10000"}}]}),{status:200});
+  if(address.includes("overpass-api"))return new Response(JSON.stringify({elements:[{lat:40.01,lon:-75,tags:{power:"substation",name:"TEST substation",voltage:"10000"}}]}),{status:200});
   if(address.includes("geocoding.geo.census.gov"))return new Response(JSON.stringify({result:{geographies:{Counties:[{NAME:"TEST County"}],States:[{NAME:"TEST State"}]}}}));
   return new Response(JSON.stringify({features:[{properties:{pin10:"1234567890"}}]}),{status:200});
  };
@@ -30,6 +30,7 @@ async function main(){
  assert.match(results[3].summary,/no finding inferred/);
  assert.match(results[4].summary,/328.1 ft/);
  assert.match(results[7].summary,/Hosting capacity remains unknown/);
+ assert.match(results[7].summary,/1.11 km straight-line planning estimate/);
  assert.match(results[8].summary,/TEST County, TEST State/);
  assert.match(results[9].summary,/Matched 1 of 1/);
  assert.match(results[1].summary,/123 ft.*NAVD88/);

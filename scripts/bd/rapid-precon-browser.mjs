@@ -181,6 +181,11 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     });
     assert.equal(imported.sheet_id,sheet.id);
     await page.goto(route("/bd/engagements/"+engagement.id+"/preaward-sourcing"));
+    await page.getByRole("heading",{name:"Bid packages and quotation coverage"}).waitFor();
+    await page.getByLabel("Search procurement quotes").fill("TEST qualified Rapid vendor");
+    await page.getByLabel("Quote review filter").selectOption("reviewed");
+    const quoteRow=page.getByRole("row").filter({hasText:"TEST qualified Rapid vendor"});await quoteRow.getByText("80%",{exact:true}).waitFor();
+    await page.getByLabel("Search procurement quotes").fill("");await page.getByLabel("Quote review filter").selectOption("all");
     const procurement=form("Retain unsigned procurement draft");await procurement.locator('[name="quote"]').selectOption(quote.id);await procurement.locator('[name="status"]').selectOption("reviewed");
     await fill(procurement,{package:"TEST civil",revision:"1",title:"TEST long lead package",party:"TEST buyer",earliest:"2026-01-05",needed:"2026-03-01",lead_days:"10",source,gaps:"TEST reviewed exclusions"});
     await procurement.locator('[name="confirm"]').check();await procurement.getByRole("button",{name:"Retain unsigned procurement draft"}).click();
@@ -707,6 +712,50 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       }else{
         await page.goto(route(root+"/contract"));await page.getByText("No active professional service fee",{exact:false}).waitFor();
       }
+      if(fixture.services.includes("sourcing")){
+        // Synthetic received quotations use the same permission and coverage controls as real bids.
+        const mockSheet=await seed("bid_sheets",{opportunity_id:opp.id,company_id:companyId,created_by:activeReviewerId});
+        const mockLine=await seed("bid_sheet_lines",{sheet_id:mockSheet.id,company_id:companyId,section:"C",code:"TEST-SITE",name:"TEST installation scope",uom:"LS",qty:1,qty_source:"entered"});
+        const mockRound=await seed("rfp_rounds",{opportunity_id:opp.id,label:`TEST ${fixture.slug} EPC bids`,state:"DE",created_by:activeReviewerId});
+        const mockQuotes=[];
+        for(const [firm,amount] of [["TEST qualified Rapid vendor",50000.25],["TEST second EPC vendor",52000.75]]){
+          const mockBidder=await seed("rfp_bidders",{round_id:mockRound.id,opportunity_id:opp.id,firm,package:"civil",status:"received",printed_total:amount,bid_total:amount,validity_date:"2027-12-31",created_by:activeReviewerId});
+          const mockQuoteLine=await seed("rfp_bid_lines",{bidder_id:mockBidder.id,package:"civil",description:"TEST comparable installation scope",amount,sort_order:1});
+          const confirmed=await db.from("rfp_bidders").update({lines_confirmed_at:new Date().toISOString()}).eq("id",mockBidder.id);assert.ifError(confirmed.error);
+          const quote=await find("rfp_bid_versions","bidder_id",mockBidder.id),vendor=await find("bd_vendor_revisions","legal_name",firm);
+          await page.goto(route(`/bd/opportunities/${opp.id}/quote-qualification`));
+          const qualify=form("Save quote coverage review");await qualify.locator('[name="quote"]').selectOption(quote.id);await qualify.locator('[name="vendor"]').selectOption(vendor.id);
+          await fill(qualify,{coverage:"100",gaps:"TEST comparable scope and explicit exclusions",valid_until:"2027-12-31",reviewed_on:new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"}),source});
+          await qualify.locator('[name="confirm"]').check();await qualify.getByRole("button",{name:"Save quote coverage review"}).click();
+          await page.getByText(`${firm} · civil · Coverage 100%`,{exact:true}).waitFor();
+          mockQuotes.push({mockBidder,mockQuoteLine,quote});
+        }
+        await page.goto(route(root+"/preaward-sourcing"));
+        const proc=form("Retain unsigned procurement draft");await proc.locator('[name="quote"]').selectOption(mockQuotes[0].quote.id);await proc.locator('[name="status"]').selectOption("reviewed");
+        await fill(proc,{package:"TEST civil",revision:"1",title:"TEST installation package",party:"TEST purchasing lead",earliest:"2027-01-04",needed:"2027-01-15",lead_days:"5",source,gaps:"TEST documented scope exclusions"});await proc.locator('[name="confirm"]').check();await proc.getByRole("button",{name:"Retain unsigned procurement draft"}).click();await ensure("h2","TEST civil · TEST installation package · Revision 1 · reviewed");
+        const compare=form("Freeze advisory bid comparison");for(const entry of mockQuotes)await compare.locator(`[name="quote"][value="${entry.quote.id}"]`).check();
+        await compare.locator('[name="recommended"]').selectOption(mockQuotes[0].quote.id);await fill(compare,{revision:"TEST comparison",basis:"TEST equal scope",gaps:"TEST exclusions reviewed",rationale:"TEST lower confirmed price",source});
+        await compare.locator('[name="confirm"]').check();await compare.getByRole("button",{name:"Freeze advisory bid comparison"}).click();await ensure("h2","TEST comparison");
+        const selected=mockQuotes[0];await page.goto(route(`/bd/opportunities/${opp.id}/quote-import?bidder=${selected.mockBidder.id}`));
+        const mapping=form("Import mapped pricing");await mapping.locator(`[name="map_${selected.mockQuoteLine.id}"]`).selectOption(mockLine.id);await mapping.locator('[name="confirm_mapping"]').check();await mapping.getByRole("button",{name:"Import mapped pricing"}).click();await page.getByRole("heading",{name:"Estimating",exact:true}).first().waitFor();
+        await page.goto(route(`/bd/opportunities/${opp.id}/bid-sheet?section=C`));await page.getByRole("button",{name:/TEST-SITE.*TEST installation scope/}).click();const detail=page.getByRole("dialog");await detail.getByRole("button",{name:"Carry on this line",exact:true}).click();await detail.getByRole("status").filter({hasText:/^Saved$/}).waitFor();
+        const priced=await db.from("bid_sheet_lines").select("carry_bidder_id").eq("id",mockLine.id).single();assert.ifError(priced.error);assert(priced.data.carry_bidder_id);
+        await page.goto(route(`/bd/opportunities/${opp.id}/proposals`));
+        await page.locator("summary").filter({hasText:"Freeze current estimate"}).click();const proposalForm=form("Create frozen draft");await proposalForm.locator('[name="revision_type"]').selectOption("final");await proposalForm.locator('[name="equipment_basis"]').selectOption("epc_furnished");
+        await fill(proposalForm,{expected_decision_date:"2027-01-15",client_scope:"TEST synthetic installation planning scope",valid_until:"2027-12-31",client_schedule:"TEST preliminary schedule pending authority review",client_clarifications:"TEST unverified site constraints",exclusions:"TEST construction authorization remains pending"});
+        await proposalForm.getByRole("button",{name:"Create frozen draft"}).click();await page.getByRole("button",{name:"Request review"}).waitFor();const proposal=await find("bd_proposal_drafts","opportunity_id",opp.id);assert(Number(proposal.price)>0);
+        await form("Request review").getByRole("button",{name:"Request review"}).click();await page.getByRole("button",{name:"Approve price"}).waitFor();
+        while(await form("Record price evidence").count()){const evidence=form("Record price evidence").first();await fill(evidence,{source_url:source,review_note:"TEST verified quote and estimate scope"});const previousCount=await page.getByRole("link",{name:"Reviewed evidence",exact:true}).count();await evidence.getByRole("button",{name:"Record price evidence"}).click();await page.waitForFunction(n=>Array.from(document.querySelectorAll("a")).filter(a=>a.textContent==="Reviewed evidence").length>n,previousCount);}
+        await form("Approve price").getByRole("button",{name:"Approve price"}).click();await page.getByText(/final \/ approved/).waitFor();
+        const accepted=await db.from("bd_proposal_drafts").select("status,price").eq("id",proposal.id).single();assert.ifError(accepted.error);assert.equal(accepted.data.status,"approved");
+        await page.goto(route(`/bd/opportunities/${opp.id}/proposals/${proposal.id}/print`));await page.getByRole("heading",{name:"EPC proposal summary"}).waitFor();await page.pdf({path:`horizon-browser-artifacts/rapid-${fixture.slug}-epc-proposal.pdf`,format:"Letter",printBackground:true});
+        // A reviewed planning estimate does not establish construction award or overcome hold status.
+        await page.goto(route(root+"/handoff"));const financial=form("Freeze reviewed scenario");await financial.locator('[name="schedule_version_id"]').selectOption(forecast.id);await financial.locator('[name="proposal_id"]').selectOption(proposal.id);
+        await fill(financial,{revision:"TEST mock EPC finance",owner_terms:"30",owner_retainage:"10",retainage_month:"2027-12",schedule_source:source,budget_source:source,review_source:source});
+        const moneyRows=financial.locator("fieldset");for(let i=0;i<await moneyRows.count();i++){const row=moneyRows.nth(i),owner=Number(await row.locator('[name="owner"]').inputValue());if(!await row.locator('[name="period"]').inputValue())await row.locator('[name="period"]').fill("2027-03");await fill(row,{cost:String(Math.round(owner*80)/100),cost_terms:"30",cost_retainage:"5",line_source:source});}
+        await financial.getByRole("button",{name:"Freeze reviewed scenario"}).click();await ensure("summary","TEST mock EPC finance · epc");const finance=await find("preaward_financial_versions","engagement_id",rapid.id);assert.equal(Number(finance.owner_budget_cents),Math.round(Number(proposal.price)*100));
+        const handoff=form("Freeze handoff review");await handoff.locator('[name="finance"]').selectOption(finance.id);await fill(handoff,{handoff_revision:"TEST mock handoff",recipient:"TEST prospective contractor",scope_review:source,drawing_review:source,procurement_review:source,risk_review:source,client_summary:"TEST reviewed preliminary commercial package; authority and final design remain pending."});await handoff.getByRole("button",{name:"Freeze handoff review"}).click();await ensure("h2","TEST mock handoff");const frozenHandoff=await find("preaward_handoff_versions","engagement_id",rapid.id);assert.equal(frozenHandoff.snapshot.readiness,"blocked");
+      }
       await page.goto(route(root));
       await page.getByRole("navigation",{name:"Dashboard view"}).getByRole("link",{name:"Technical"}).click();
       await page.getByRole("heading",{name:"Reviewed RFP data"}).waitFor();
@@ -722,9 +771,14 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       }
       if(fixture.slug==="professional"){
         await page.goto(route(root+"/intake"));
+        await page.locator("summary").filter({hasText:"Upload RFP drawings and quantity documents"}).click();
+        const revisedWorkbook=XLSX.utils.book_new();XLSX.utils.book_append_sheet(revisedWorkbook,XLSX.utils.aoa_to_sheet([["Solar target: 4.5 MWdc"],["TEST revised project scope"]]),"RFP revision 2");
+        const revisionUpload=form("Upload");await revisionUpload.locator('[name="file"]').setInputFiles({name:"TEST-revised-RFP.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:XLSX.write(revisedWorkbook,{type:"buffer",bookType:"xlsx"})});
+        await revisionUpload.getByRole("button",{name:"Upload",exact:true}).click();
+        await page.getByText("New source documents since the current review",{exact:true}).waitFor();
         await page.locator("summary").filter({hasText:"Review and retain project basis"}).click();
         const changed=form("Confirm reviewed basis");
-        await fill(changed,{revision:"TEST 2",solar_dc_mw:"4.5",solar_dc_mw_source:"TEST revised RFP / Sheet 2",source_url:source});
+        await fill(changed,{revision:"TEST 2",solar_dc_mw:"4.5",solar_dc_mw_source:"TEST-revised-RFP.xlsx / Sheet: RFP revision 2",source_url:source});
         await page.getByRole("heading",{name:"Proposed changes and affected reviews"}).waitFor();
         await changed.locator('[name="confirm"]').check();await changed.getByRole("button",{name:"Confirm reviewed basis"}).click();
         await page.getByText("Current reviewed basis: TEST 2",{exact:false}).waitFor();

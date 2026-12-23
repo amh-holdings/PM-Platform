@@ -1,6 +1,7 @@
 import {ApplicableRequirements} from "../requirements/applicable-requirements";
 import {todayIso} from "@/lib/bd";
 import {PROJECT_BASIS_TITLE,readProjectBasis} from "@/lib/rapid-project-basis";
+import {SiteResearchCandidates} from "../requirements/site-research-candidates";
 import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import {notFound} from "next/navigation";
@@ -53,7 +54,7 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
   <div className="flex flex-wrap gap-3 text-sm"><Link href={"/bd/engagements/"+params.id+"/requirements"} className="underline">Jurisdiction and utility requirement templates</Link>
   <a href={"/bd/engagements/"+params.id+"/interconnection/client"} className="underline">Download client progress CSV</a></div>
   <p className="text-sm text-muted-foreground">Track utility studies, application evidence, queue milestones and authorization. Actual utility and partner work remains with the assigned party.</p>
-    <FeasibilityContext engagementId={params.id}/>
+    <FeasibilityContext engagementId={params.id}/><SiteResearchCandidates engagementId={params.id} kind="utility"/>
   <Card title="Utility application cases">
    {!allCases.length?<Empty>No linked utility applications.</Empty>:allCases.map(c=>{
     const permit=permits.data.find(p=>p.id===c.permit_id)!;

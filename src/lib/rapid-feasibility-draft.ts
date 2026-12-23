@@ -33,7 +33,7 @@ export function prepareRapidFeasibility(basisRecord: SiteRecord, records: SiteRe
     environmental:observations(/wetland|environment|soil/i,"Environmental and site constraints need source review."),
     interconnection:storage?"Confirm utility, charging demand, export capacity and required studies.":"Confirm utility, export capacity and required studies.",
     site_control:"Verify parcel boundary, ownership, access and property status.",
-    zoning:basis.jurisdiction?`RFP jurisdiction: ${basis.jurisdiction.value.slice(0,70)}. Confirm zoning and permitting.`:observations(/Census mapped jurisdiction/i,"Identify jurisdiction and applicable zoning requirements."),
+    zoning:basis.jurisdiction?`RFP jurisdiction: ${basis.jurisdiction.value.slice(0,70)}. Confirm zoning and permitting.`:basis.mapped_geography?`Mapped geography: ${basis.mapped_geography.value.slice(0,75)}. Confirm permitting and zoning authority.`:observations(/Census mapped jurisdiction/i,"Identify jurisdiction and applicable zoning requirements."),
     community:"Confirm adjacent receptors, emergency access and local requirements.",
     floodplain:observations(/FEMA flood hazard/i,"Retrieve FEMA floodplain and BFE sources for this location."),
   };

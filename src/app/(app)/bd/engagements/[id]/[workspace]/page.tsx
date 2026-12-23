@@ -63,10 +63,11 @@ async function ReviewSources({id,opportunityId}:{id:string;opportunityId:string}
 
 async function ReviewedBasis({id,opportunityId}:{id:string;opportunityId?:string}){
  const client=createClient(),db=bdClient(client);
- const sources=opportunityId?await takeoffClient(client).from("takeoff_sources").select("id,file_name").eq("opportunity_id",opportunityId).in("kind",["pdf","spreadsheet"]).order("created_at",{ascending:false}):null;
+ const sources=opportunityId?await takeoffClient(client).from("takeoff_sources").select("id,file_name,created_at").eq("opportunity_id",opportunityId).in("kind",["pdf","spreadsheet"]).order("created_at",{ascending:false}):null;
  const result=await db.from("engineering_site_records").select("*").eq("engagement_id",id).eq("kind","intake").eq("title",PROJECT_BASIS_TITLE).eq("status","verified").order("created_at",{ascending:false}).limit(1);
  const current=result.data?.[0];
- return <Card title="Reviewed project basis">{result.error?<Empty>Reviewed basis unavailable.</Empty>:<BasisForm key={current?.id??"new"} id={id} current={current?readProjectBasis(current):null} revision={current?.revision} source={current?.source_url} sources={sources?.data??[]}/>}</Card>;
+ const newer=current?(sources?.data??[]).filter(source=>Date.parse(source.created_at)>Date.parse(current.created_at)):[];
+ return <Card title="Reviewed project basis">{result.error?<Empty>Reviewed basis unavailable.</Empty>:<>{newer.length>0&&<div className="mb-4 rounded-lg border border-amber-300 p-3 text-sm"><p className="font-semibold">New source documents since the current review</p><ul className="mt-2 list-disc space-y-1 pl-5">{newer.map(source=><li key={source.id}>{source.file_name} · {source.created_at.slice(0,10)}</li>)}</ul><p className="mt-2 text-xs text-muted-foreground">Prepare source excerpts and review the affected fields before confirming a revised project basis.</p></div>}<BasisForm key={current?.id??"new"} id={id} current={current?readProjectBasis(current):null} revision={current?.revision} source={current?.source_url} sources={sources?.data??[]}/></>}</Card>;
 }
 
 async function ProfessionalProposals({id}:{id:string}) {

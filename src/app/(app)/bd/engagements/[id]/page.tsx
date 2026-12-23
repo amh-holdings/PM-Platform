@@ -50,7 +50,7 @@ export default async function EngagementDashboard({params,searchParams}: {params
   const hasStorage=Number(basis?.storage_mwh?.value??opportunity?.size_mwh??0)>0||/\b(battery|storage|bess)\b/.test(technology);
   const solarOnly=/\b(solar|pv)\b/.test(technology)&&!hasStorage;
   const storageOnly=/\b(battery|storage|bess)\b/.test(technology)&&!hasSolar;
-  const technicalFields:BasisKey[]=["technology","parcel_ids","latitude","longitude",...(!storageOnly?["solar_dc_mw","solar_ac_mw"] as const:[]),...(!solarOnly?["storage_mwh"] as const:[]),"equipment","drawings","jurisdiction","utility"];
+  const technicalFields:BasisKey[]=["technology","parcel_ids","mapped_geography","latitude","longitude",...(!storageOnly?["solar_dc_mw","solar_ac_mw"] as const:[]),...(!solarOnly?["storage_mwh"] as const:[]),"equipment","drawings","jurisdiction","utility"];
   const bidSheet=opportunity&&engagement.service_codes.includes("sourcing")?await loadBidSheet(bidSheetClient(client),opportunity.id):null;
   const totals=bidSheet?.sheet&&!bidSheet.error&&bidSheet.lines.length?(()=>{const bids=new Map(bidSheet.bids.map(bid=>[`${bid.line_id}:${bid.bidder_id}`,bid]));const prices=priceLines(bidSheet.lines,bidSheet.bidders,(line,bidder)=>bids.get(`${line}:${bidder}`),bidSheet.sheet.default_carry as Carry);return rollup(bidSheet.sheet,bidSheet.gc,bidSheet.lines.map(line=>({section:line.section,price:prices.get(line.id)!})));})():null;
   const completeEstimate=!!totals&&totals.missing===0&&totals.selfPending===0&&Number.isFinite(totals.sell)&&totals.sell>0;
