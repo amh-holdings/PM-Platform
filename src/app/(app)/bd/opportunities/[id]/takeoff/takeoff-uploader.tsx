@@ -116,7 +116,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
     }
     // Every file is attempted. One bad file never stops the rest of the package.
     const notes: string[] = [];
-    let done = 0, layers = 0, added = 0, updated = 0;
+    let done = 0, dupes = 0, layers = 0, added = 0, updated = 0;
     for (let index = 0; index < files.length; index++) {
       const { file, path } = items[index];
       setNotice(`Uploading ${index + 1} of ${files.length}: ${path}`);
@@ -130,6 +130,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
         if (index === 0 && dbf instanceof File && dbf.size > 0) payload.set("dbf_path", await store(dbf));
         const res = await uploadTakeoffFile(payload);
         if (!res.ok) { notes.push(`${path}: not uploaded. ${res.error}`); continue; }
+        if (res.duplicateOf) { dupes++; continue; }
         done++; layers += res.layers; added += res.added; updated += res.updated;
         notes.push(...res.warnings.map((w) => `${path}: ${w}`));
       } catch (err) {
@@ -137,8 +138,9 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
       }
     }
     const quantities = [layers && `${layers} quantity layer${layers === 1 ? "" : "s"} read`, added && `${added} new line${added === 1 ? "" : "s"}`, updated && `${updated} updated, overrides kept`].filter(Boolean).join(", ");
-    setNotice(`${done} of ${files.length} file${files.length === 1 ? "" : "s"} uploaded.${quantities ? " " + quantities + "." : ""} Send them for review to sort them.`);
-    if (!done) setError("No files were uploaded. See the notes below.");
+    const already = dupes ? ` ${dupes} already on this bid, not added again.` : "";
+    setNotice(`${done} of ${files.length} file${files.length === 1 ? "" : "s"} uploaded.${already}${quantities ? " " + quantities + "." : ""}${done ? " Send them for review to sort them." : ""}`);
+    if (!done && !dupes) setError("No files were uploaded. See the notes below.");
     if (folder?.skipped.length) notes.push(skippedNote(folder.skipped));
     setWarnings(notes);
     setFolder(null);
