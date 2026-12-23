@@ -10,6 +10,7 @@ import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
 import {saveFinancialVersion,freezeHandoff,recordPreawardCash} from "./actions";
 import SovRows from "./sov-rows";
+import {ProfessionalFinancialSummary} from "./professional-financial-summary";
 import CashflowChart from "./cashflow-chart";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
@@ -21,7 +22,7 @@ function Input({name,label,type="text",min,step}:{name:string;label:string;type?
 export default async function HandoffPage({params}:{params:{id:string}}){
  const db=bdClient(createClient());
  const [engagement,finance,handoffs,schedules]=await Promise.all([
-  db.from("service_engagements").select("service_codes,opportunity_id").eq("id",params.id).maybeSingle(),
+  db.from("service_engagements").select("service_codes,opportunity_id,engagement_type").eq("id",params.id).maybeSingle(),
   db.from("preaward_financial_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("preaward_handoff_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("precon_schedule_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
@@ -42,7 +43,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
   <h1 className="text-2xl font-semibold">Pre-award finance and handoff</h1>
   <p className="text-sm text-muted-foreground">Owner construction planning budget and payout assumptions are separate from AMH service fees.</p>
   <div className="flex flex-wrap gap-4 text-sm">{opportunity&&<><Link className="underline" href={"/bd/opportunities/"+opportunity+"/bid-sheet"}>Estimate</Link><Link className="underline" href={"/bd/opportunities/"+opportunity+"/sourcing"}>Procurement and sourcing</Link><Link className="underline" href={"/bd/opportunities/"+opportunity+"/proposals"}>Proposal review</Link></>}</div>
-  <FeasibilityContext engagementId={params.id}/>
+  <FeasibilityContext engagementId={params.id}/>{engagement.data.engagement_type==="rapid_precon"&&<ProfessionalFinancialSummary id={params.id}/>}
   <Card title="Reviewed financial scenarios">
    {!finance.data.length?<Empty>No pre-award financial scenarios.</Empty>:finance.data.map(version=>{
     const events=(cashEvents?.data??[]).filter(event=>event.financial_version_id===version.id);

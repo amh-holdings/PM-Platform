@@ -19,8 +19,8 @@ function Field({ name, label, type="text", required=false, value, step }: {
 }) {
   return <label className="block text-sm">{label}<input name={name} type={type} step={step} className={control} required={required} defaultValue={value}/></label>;
 }
-function Select({ name,label,options }: {name:string;label:string;options:[string,string][]}) {
-  return <label className="block text-sm">{label}<select className={control} name={name} required>
+function Select({ name,label,options,initial }: {name:string;label:string;options:[string,string][];initial?:string}) {
+  return <label className="block text-sm">{label}<select className={control} name={name} required defaultValue={initial}>
     <option value="">Choose</option>{options.map(([id,text])=><option key={id} value={id}>{text}</option>)}
   </select></label>;
 }
@@ -69,7 +69,7 @@ function RevisionCard({ item, reviews, team, basis, drawings }: {item:Deliverabl
   </details>;
 }
 
-export default async function EngineeringPage({params}:{params:{id:string}}) {
+export default async function EngineeringPage({params,searchParams}:{params:{id:string};searchParams?:{candidate?:string}}) {
   const db=bdClient(createClient());
   const [engagement,site,assignments,deliverables,scopes]=await Promise.all([
     db.from("service_engagements").select("service_codes,operating_company,engagement_type").eq("id",params.id).maybeSingle(),
@@ -88,6 +88,7 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
   const basisRecord=site.data.find(row=>row.title===PROJECT_BASIS_TITLE&&row.status==="verified");
   const reviewedBasis=basisRecord?readProjectBasis(basisRecord):null;
   const proposed=reviewedBasis?proposedDrawings(reviewedBasis):[];
+  const selectedCandidate=proposed.find(item=>item.code===searchParams?.candidate);
   const disciplines=DISCIPLINES.map(name=>[name,name] as [string,string]);
   return <div className="space-y-5">
     <header><Link href={"/bd/engagements/"+params.id} className="text-sm underline">Engagement dashboard</Link>
@@ -120,7 +121,7 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
         </ActionForm>
       </details>
     </Card>
-    {hasDelivery&&engagement.data.engagement_type==="rapid_precon"&&<Card title="Proposed drawing register">{proposed.length?<><p className="mb-3 text-sm text-muted-foreground">Planning candidates derived from reviewed project basis {basisRecord?.revision}. Confirm deliverables, drawing numbering, stage, owner and dates against the RFP and selected services before registering revisions.</p><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-xs text-muted-foreground"><tr>{["Proposed number","Deliverable","Discipline","Stage","Dependency"].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{proposed.map(item=><tr className="border-b" key={item.code}><td className="p-2 font-medium">{item.code}</td><td className="p-2">{item.title}</td><td className="p-2 capitalize">{item.discipline}</td><td className="p-2">Concept / review</td><td className="p-2">{item.dependency}</td></tr>)}</tbody></table></div></>:<Empty>Confirm the technology and selected service requirements in the RFP basis to prepare project-specific drawing candidates.</Empty>}<Link href={`/bd/engagements/${params.id}/intake`} className="mt-3 block text-sm underline">Review project basis and source references</Link></Card>}
+    {hasDelivery&&engagement.data.engagement_type==="rapid_precon"&&<Card title="Proposed drawing register">{proposed.length?<><p className="mb-3 text-sm text-muted-foreground">Planning candidates derived from reviewed project basis {basisRecord?.revision}. Confirm deliverables, drawing numbering, stage, owner and dates against the RFP and selected services before registering revisions.</p><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-xs text-muted-foreground"><tr>{["Proposed number","Deliverable","Discipline","Stage","Dependency","Action"].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{proposed.map(item=><tr className="border-b" key={item.code}><td className="p-2 font-medium">{item.code}</td><td className="p-2">{item.title}</td><td className="p-2 capitalize">{item.discipline}</td><td className="p-2">Concept / review</td><td className="p-2">{item.dependency}</td><td className="p-2">{deliverables.data.some(row=>row.document_code===item.code&&row.status!=="superseded")?<span className="text-xs text-muted-foreground">Registered</span>:<Link className="font-medium underline" href={`/bd/engagements/${params.id}/engineering?candidate=${item.code}#register-drawing`}>Prepare {item.code}</Link>}</td></tr>)}</tbody></table></div></>:<Empty>Confirm the technology and selected service requirements in the RFP basis to prepare project-specific drawing candidates.</Empty>}<Link href={`/bd/engagements/${params.id}/intake`} className="mt-3 block text-sm underline">Review project basis and source references</Link></Card>}
     {hasDelivery&&<Card title="Drawing production readiness"><div className="mb-4 grid gap-3 grid-cols-2 sm:grid-cols-4">{[["Registered",deliverables.data.filter(item=>item.status!=="superseded").length],["Working",deliverables.data.filter(item=>item.status==="working").length],["In review",deliverables.data.filter(item=>item.status==="review").length],["Issued",deliverables.data.filter(item=>item.status==="issued").length]].map(([label,value])=><div key={label} className="rounded-lg border p-3"><div className="text-xs text-muted-foreground">{label}</div><div className="mt-1 text-xl font-semibold">{value}</div></div>)}</div>{!deliverables.data.length?<Empty>No deliverables registered. Review the RFP and selected scope, assign engineering roles, and register planned revisions with supporting evidence.</Empty>:<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-xs text-muted-foreground"><tr>{["Discipline","Number / title","Stage","Revision","Status","Due","Source"].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead><tbody>{deliverables.data.filter(item=>item.status!=="superseded").sort((a,b)=>a.discipline.localeCompare(b.discipline)||a.document_code.localeCompare(b.document_code)).map(item=><tr className="border-b" key={item.id}><td className="p-2 capitalize">{item.discipline}</td><td className="p-2 font-medium">{item.document_code} · {item.title}</td><td className="p-2">{DELIVERY_STAGES[item.stage]}</td><td className="p-2">{item.revision}</td><td className="p-2 capitalize">{item.status}</td><td className="p-2">{item.due_on??"Pending"}</td><td className="p-2"><a className="underline" href={item.source_url}>Evidence</a></td></tr>)}</tbody></table></div>}</Card>}
     {hasDelivery&&<>
       <Card title="Engineering assignments and licenses">
@@ -149,15 +150,15 @@ export default async function EngineeringPage({params}:{params:{id:string}}) {
       <Card title="Deliverable revisions and issue gates">
         {reviews?.error?<Empty>Review evidence unavailable.</Empty>:<div className="space-y-2">{deliverables.data.map(item=>
           <RevisionCard key={item.id} item={item} reviews={(reviews?.data??[]).filter(row=>row.revision_id===item.id)} team={assignments.data} basis={(basis?.data??[]).filter(row=>row.deliverable_id===item.id)} drawings={deliverables.data}/>)}</div>}
-        <details className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Register a deliverable revision</summary>
+        <details key={selectedCandidate?.code??"manual"} id="register-drawing" open={Boolean(selectedCandidate)} className="mt-4 text-sm"><summary className="cursor-pointer font-semibold">Register a deliverable revision</summary>{selectedCandidate&&<p className="mt-2 text-muted-foreground">Proposed {selectedCandidate.code} from the reviewed RFP basis. Confirm its deliverable details, assigned author, stage and due date. Registration creates a draft revision and does not issue a drawing.</p>}
           <ActionForm action={addEngineeringRecord.bind(null,params.id,"deliverable")} submitLabel="Register drawing or document revision">
             {!!scopes.data.length&&<label className="text-sm">Reviewed package scope<select className={control} name="scope_id"><option value="">Engagement-wide scope</option>{scopes.data.map(scope=><option key={scope.id} value={scope.id}>{scope.revision}</option>)}</select></label>}
             <div className={grid}>
-              <Field name="document_code" label="Document code" required/><Field name="title" label="Deliverable title" required/>
-              <Field name="revision" label="Revision" required/><Select name="discipline" label="Discipline" options={disciplines}/>
-              <Select name="stage" label="Deliverable stage" options={Object.entries(DELIVERY_STAGES)}/>
-              <Select name="author_id" label="Assigned author" options={assignments.data.filter(row=>["lead","partner","eor"].includes(row.reviewer_role)).map(row=>[row.id,row.person+" / "+row.discipline])}/>
-              <Field name="source_url" label="Revision source URL" type="url" required/><Field name="due_on" label="Delivery due date" type="date"/>
+              <Field name="document_code" label="Document code" required value={selectedCandidate?.code}/><Field name="title" label="Deliverable title" required value={selectedCandidate?.title}/>
+              <Field name="revision" label="Revision" required/><Select name="discipline" label="Discipline" options={disciplines} initial={selectedCandidate?.discipline}/>
+              <Select name="stage" label="Deliverable stage" options={Object.entries(DELIVERY_STAGES)} initial={selectedCandidate?(engagement.data.service_codes.includes("engineering")?"concept":"production"):undefined}/>
+              <Select name="author_id" label="Assigned author" options={assignments.data.filter(row=>["lead","partner","eor"].includes(row.reviewer_role)&&(!selectedCandidate||row.discipline===selectedCandidate.discipline)).map(row=>[row.id,row.person+" / "+row.discipline])}/>
+              <Field name="source_url" label="Revision source URL" type="url" required value={selectedCandidate?basisRecord?.source_url:undefined}/><Field name="due_on" label="Delivery due date" type="date"/>
             </div>
           </ActionForm>
         </details>

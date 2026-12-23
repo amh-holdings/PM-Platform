@@ -673,11 +673,34 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       await page.locator("summary").filter({hasText:/^TEST Rapid module · 1$/}).click();
       await page.getByText("TEST reviewed planning assessment",{exact:true}).waitFor();
       const scopeRow=await find("service_package_scopes","engagement_id",rapid.id);
+      const author=await seed("engineering_assignments",{engagement_id:rapid.id,discipline:"civil",reviewer_role:"lead",person:"TEST civil lead",assignment_url:source,created_by:activeReviewerId});
+      await page.goto(route(root+"/engineering"));const candidateCode=fixture.storage?"C-005":"C-004";
+      await page.getByRole("link",{name:`Prepare ${candidateCode}`,exact:true}).click();
+      const drawingForm=form("Register drawing or document revision");await drawingForm.locator('[name="document_code"]').waitFor({state:"visible"});
+      assert.equal(await drawingForm.locator('[name="document_code"]').inputValue(),candidateCode);
+      await drawingForm.locator('[name="author_id"]').selectOption(author.id);
+      await fill(drawingForm,{revision:"TEST concept",due_on:"2027-01-12"});
+      await drawingForm.getByRole("button",{name:"Register drawing or document revision"}).click();
+      await page.locator("summary").filter({hasText:`${candidateCode} /`}).filter({hasText:"TEST concept / draft"}).waitFor();
+      const drawing=await find("engineering_deliverable_revisions","engagement_id",rapid.id);assert.equal(drawing.status,"draft");assert.equal(drawing.document_code,candidateCode);
+      if(fixture.services.includes("permitting")){
+        await page.goto(route(root+"/permits"));const permitForm=form("Save researched permit");
+        await fill(permitForm,{identifier:"TEST-U",title:"TEST mock utility application",jurisdiction:"TEST Utility",research_url:source,verified_on:"2020-01-01",submission_owner:"TEST coordinator",start_on:"2027-01-04",review_days:"20",requirements:"TEST synthetic utility requirements"});
+        await permitForm.getByRole("button",{name:"Save researched permit"}).click();await ensure("h2","TEST-U / TEST mock utility application");
+        const mockPermit=await find("service_permits","engagement_id",rapid.id);
+        await page.goto(route(root+"/interconnection"));const utilityForm=form("Link utility application");await utilityForm.locator('[name="permit"]').selectOption(mockPermit.id);
+        await fill(utilityForm,{utility:"TEST Utility",territory:"TEST territory",application_type:"TEST application",poi:"Unknown",requirements_source:source,verified_on:"2020-01-01",...(fixture.storage?{export_mw:"4",charging_mw:"4"}:{})});
+        await utilityForm.getByRole("button",{name:"Link utility application"}).click();await ensure("h2","TEST Utility · TEST-U");
+        const utility=await find("service_interconnection_cases","permit_id",mockPermit.id);if(fixture.storage){assert.equal(Number(utility.export_mw),4);assert.equal(Number(utility.charging_mw),4);}
+        await page.locator("summary").filter({hasText:"TEST Utility · TEST1"}).click();const requirements=form("Populate reviewed checklist");await requirements.locator('[name="confirm"]').check();await requirements.getByRole("button",{name:"Populate reviewed checklist"}).click();await ensure("strong","TEST required impact study");
+      }
       await page.goto(route(root+"/precon-schedule"));
       const scheduleForm=form("Calculate and freeze schedule");
       await fill(scheduleForm,{revision:"TEST planning forecast",start_on:"2027-01-04",review_url:source});
       const firstTask=scheduleForm.locator("fieldset").first();
-      await fill(firstTask,{label:"TEST feasibility assessment",duration:"5",source_url:source});
+      if(fixture.services.includes("permitting")){
+        const option=await firstTask.locator('select[name="source_key"] option').filter({hasText:"permit · TEST mock utility application"}).getAttribute("value");assert(option);await firstTask.locator('[name="source_key"]').selectOption(option);
+      }else await fill(firstTask,{label:"TEST feasibility assessment",duration:"5",source_url:source});
       await scheduleForm.getByRole("button",{name:"Add schedule task"}).click();
       const nextTask=scheduleForm.locator("fieldset").nth(1);
       await fill(nextTask,{label:"TEST owner review",duration:"2",predecessors:"1",source_url:source});
@@ -711,6 +734,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         await page.locator("summary").filter({hasText:/^TEST proposed fee/}).click();
         await page.getByRole("link",{name:"Signed agreement evidence"}).waitFor();
         assert.equal(await page.getByRole("link",{name:"Signed agreement evidence"}).getAttribute("href"),source);
+        await page.goto(route(root+"/handoff"));await page.getByRole("heading",{name:"Professional services finance"}).waitFor();await page.getByText("$675.00",{exact:true}).waitFor();
+        await page.screenshot({path:"horizon-browser-artifacts/rapid-professional-handoff.png"});
       }else{
         await page.goto(route(root+"/contract"));await page.getByText("No active professional service fee",{exact:false}).waitFor();
       }
@@ -743,7 +768,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         await page.goto(route(`/bd/opportunities/${opp.id}/bid-sheet?section=C`));await page.getByRole("button",{name:/TEST-SITE.*TEST installation scope/}).click();const detail=page.getByRole("dialog");await detail.getByRole("button",{name:"Carry on this line",exact:true}).click();await detail.getByRole("status").filter({hasText:/^Saved$/}).waitFor();
         const priced=await db.from("bid_sheet_lines").select("carry_bidder_id").eq("id",mockLine.id).single();assert.ifError(priced.error);assert(priced.data.carry_bidder_id);
         await page.goto(route(`/bd/opportunities/${opp.id}/proposals`));
-        await page.locator("summary").filter({hasText:"Freeze current estimate"}).click();const proposalForm=form("Create frozen draft");await proposalForm.locator('[name="revision_type"]').selectOption("final");await proposalForm.locator('[name="equipment_basis"]').selectOption("epc_furnished");
+        const proposalSummary=page.locator("summary").filter({hasText:"Freeze current estimate"});if(!await proposalSummary.evaluate(el=>el.parentElement.open))await proposalSummary.click();const proposalForm=form("Create frozen draft");await proposalForm.locator('[name="revision_type"]').selectOption("final");await proposalForm.locator('[name="equipment_basis"]').selectOption("epc_furnished");
         await fill(proposalForm,{expected_decision_date:"2027-01-15",client_scope:"TEST synthetic installation planning scope",valid_until:"2027-12-31",client_schedule:"TEST preliminary schedule pending authority review",client_clarifications:"TEST unverified site constraints",exclusions:"TEST construction authorization remains pending"});
         await proposalForm.getByRole("button",{name:"Create frozen draft"}).click();await page.getByRole("button",{name:"Request review"}).waitFor();const proposal=await find("bd_proposal_drafts","opportunity_id",opp.id);assert(Number(proposal.price)>0);
         await form("Request review").getByRole("button",{name:"Request review"}).click();await page.getByRole("button",{name:"Approve price"}).waitFor();

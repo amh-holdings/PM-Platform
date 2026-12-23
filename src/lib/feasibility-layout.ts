@@ -78,6 +78,7 @@ export async function renderSiteLayout(boundary:SiteDrawing,overlays:SiteDrawing
 
 /** Coordinate-only aerial context. Never infer a property boundary or array from a point. */
 export async function renderSitePoint(latitude:number,longitude:number,request:typeof fetch=fetch){
+ if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>85||Math.abs(longitude)>180)return null;
  const [x,y]=mercator([longitude,latitude]);
  const span=600; // Display extent in projected meters, not a parcel measurement.
  const bbox=[x-span/2,y-span*mapHeight/width/2,x+span/2,y+span*mapHeight/width/2];

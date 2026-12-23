@@ -47,6 +47,7 @@ async function main(){
  const fallback=await renderSitePoint(40,-75,async(url)=>String(url).includes("USGSImageryOnly")?new Response(new Uint8Array(sourceImage),{headers:{"content-type":"image/png"}}):new Response("unavailable",{status:503}));
  assert(fallback);assert.match(fallback.url,/USGSImageryOnly/);
  assert.equal(await renderSitePoint(40,-75,async()=>new Response("unavailable",{status:503})),null);
+ assert.equal(await renderSitePoint(89,-75,async()=>{throw Error("Out of range must not request imagery");}),null);
  const lifecycle={projectLinked:false,basisReady:true,feasibilitySelected:true,feasibilityDecision:"hold" as const,assessmentCurrent:true,scopeReviewed:true,hasFeeDraft:false,hasFeeApproval:true,signedService:false,handoffReady:false};
  assert.equal(rapidLifecycle(lifecycle),"Feasibility · hold");
  assert.equal(rapidLifecycle({...lifecycle,signedService:true}),"Contracted services");
