@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import {readFile,writeFile} from "node:fs/promises";
+import {readFile,writeFile,mkdtemp,mkdir,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import * as XLSX from "xlsx";
 
 export async function exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId}){
@@ -639,8 +641,27 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       const uploadForm=form("Upload");
       await uploadForm.locator('[name="file"]').setInputFiles({name:sourceName,mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:XLSX.write(book,{type:"buffer",bookType:"xlsx"})});
       await uploadForm.getByRole("button",{name:"Upload",exact:true}).click();
-      await page.getByText("1 of 1 files processed",{exact:false}).waitFor();
+      await page.getByText("1 of 1 file uploaded",{exact:false}).waitFor();
       const doc=await find("takeoff_sources","opportunity_id",opp.id);
+      if(fixture===fixtures[0]){
+        // Folder upload: subfolders kept in the name, unreadable types listed, lock files ignored.
+        const folderDir=await mkdtemp(join(tmpdir(),"rfp-folder-"));
+        await mkdir(join(folderDir,"TEST RFP","Civil"),{recursive:true});
+        await writeFile(join(folderDir,"TEST RFP","Civil","TEST grading notes.csv"),"Notes\nTEST folder upload, civil\n");
+        await writeFile(join(folderDir,"TEST RFP","TEST cover.csv"),"Project,TEST\n");
+        await writeFile(join(folderDir,"TEST RFP","Civil","TEST plan.dwg"),"not readable");
+        await writeFile(join(folderDir,"TEST RFP","~$TEST cover.csv"),"lock");
+        await uploadForm.locator('input[webkitdirectory]').setInputFiles(join(folderDir,"TEST RFP"));
+        await page.getByText("2 files ready, 1 skipped",{exact:false}).waitFor();
+        await uploadForm.getByRole("button",{name:"Upload 2 files",exact:true}).click();
+        await page.getByText("2 of 2 files uploaded",{exact:false}).waitFor();
+        await page.getByText("Skipped 1 file the intake cannot read",{exact:false}).waitFor();
+        const names=(await db.from("takeoff_sources").select("file_name").eq("opportunity_id",opp.id)).data.map(r=>r.file_name);
+        assert(names.includes("TEST RFP/Civil/TEST grading notes.csv"),"folder upload keeps the subfolder path: "+names.join(" | "));
+        assert(names.includes("TEST RFP/TEST cover.csv"));
+        assert(!names.some(n=>/dwg|~\$/.test(n)),"unreadable and lock files are not uploaded");
+        await rm(folderDir,{recursive:true,force:true});
+      }
       await page.getByLabel("Choose RFP source").selectOption(doc.id);
       await page.getByRole("button",{name:"Prepare review",exact:true}).click();
       const nameExcerpt=page.getByRole("row").filter({hasText:`Project name: ${fixture.name}`});
