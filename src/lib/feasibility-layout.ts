@@ -72,7 +72,7 @@ export async function renderSiteLayout(boundary:SiteDrawing,overlays:SiteDrawing
  plan.paths.forEach((layer,index)=>{ctx.fillStyle=colors[index];ctx.fillRect(25,25+index*22,12,12);ctx.fillStyle="#ffffff";ctx.fillText(layer.name.slice(0,34),45,36+index*22);});
  ctx.fillStyle="#17243e";ctx.fillRect(0,mapHeight,width,height-mapHeight);ctx.fillStyle="#ffffff";ctx.font="16px sans-serif";
  ctx.fillText(`Planning overlay | ${plan.areaAcres.toFixed(2)} mapped acres | ${plan.perimeterFeet.toFixed(0)} LF of polygon rings`,18,622);
- ctx.font="13px sans-serif";ctx.fillText(aerialStatus==="available"?"USGS aerial retrieved; capture date and site conditions require review.":"Geometry only — aerial not retained. Verify survey, site boundaries and field conditions.",18,644);
+ ctx.font="13px sans-serif";ctx.fillText(aerialStatus==="available"?"USGS aerial retrieved; capture date and site conditions require review.":"Geometry only, aerial not retained. Verify survey, site boundaries and field conditions.",18,644);
  return {...plan,url:aerial?.url??plan.url,aerialStatus,png:canvas.toBuffer("image/png")};
 }
 

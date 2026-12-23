@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import {rapidLifecycle} from "../../src/lib/rapid-lifecycle";
 import {researchAddress} from "../../src/lib/rapid-site-location";
-import {projectBasisChanges} from "../../src/lib/rapid-project-basis";
+import {projectBasisChanges,PROJECT_BASIS_TITLE} from "../../src/lib/rapid-project-basis";
+import {prepareRapidFeasibility} from "../../src/lib/rapid-feasibility-draft";
 import {renderSitePoint} from "../../src/lib/feasibility-layout";
 import {createCanvas} from "@napi-rs/canvas";
 import {retrieveFeasibilitySources,publicFeasibilityAdapters} from "../../src/lib/feasibility-sources";
@@ -53,6 +54,14 @@ async function main(){
  assert.equal(rapidLifecycle({...lifecycle,signedService:true}),"Contracted services");
  assert.equal(rapidLifecycle({...lifecycle,assessmentCurrent:false}),"Feasibility review");
  assert.equal(rapidLifecycle({...lifecycle,opportunityStage:"won",projectLinked:true}),"Awarded · delivery");
- console.log("Validated ten public source adapters, address review candidates, revision impact, aerial context and unavailable-source handling without outbound requests.");
+ const basisRecord=(facts:Record<string,string>)=>({id:"basis",engagement_id:"e",kind:"intake",title:PROJECT_BASIS_TITLE,status:"verified",revision:"1",created_at:"2026-12-23T00:00:00Z",source_url:"https://example.invalid/rfp.xlsx",reviewed_on:"2026-12-23",
+  notes:JSON.stringify({schema:1,facts:Object.fromEntries(Object.entries(facts).map(([key,value])=>[key,{value,reference:"Synthetic RFP, sheet Basis"}]))})}) as never;
+ const unaddressed=prepareRapidFeasibility(basisRecord({project_name:"Synthetic BESS",storage_mwh:"20"}),[],"2026-12-23T00:00:00Z")!;
+ assert.equal(unaddressed.address,"Synthetic BESS (site address pending review)");
+ assert.equal(unaddressed.latitude,null);
+ assert.ok(unaddressed.scorecard.every(item=>item.rating==="unknown"));
+ assert.equal(unaddressed.decision,"hold");
+ assert.equal(prepareRapidFeasibility(basisRecord({project_name:"Synthetic PV",address:"TEST synthetic location"}),[],"2026-12-23T00:00:00Z")!.address,"TEST synthetic location");
+ console.log("Validated ten public source adapters, address review candidates, revision impact, aerial context, unaddressed draft labeling and unavailable-source handling without outbound requests.");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

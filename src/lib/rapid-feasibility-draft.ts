@@ -43,7 +43,7 @@ export function prepareRapidFeasibility(basisRecord: SiteRecord, records: SiteRe
   const planningNote=[findings&&`Preliminary observations, review required: ${findings}.`,"Financial projections, permitting durations and incentives remain unverified. Verify local requirements, timeline, ownership, access, receptors and utility constraints."].filter(Boolean).join(" ").slice(0,600);
   return {
     id:`draft-${basisRecord.id}`,engagement_id:basisRecord.engagement_id,revision:`Draft from ${basisRecord.revision}`.slice(0,50),
-    address:(basis.address?.value??basis.project_name?.value??"Site address pending").slice(0,250),latitude,longitude,
+    address:(basis.address?.value??(basis.project_name?.value?`${basis.project_name.value.slice(0,200)} (site address pending review)`:"Site address pending review")).slice(0,250),latitude,longitude,
     parcel_ids:(basis.parcel_ids?.value??"Unknown").slice(0,300),technology,size_basis:capacity?`${capacity} (reviewed RFP target)`:"Target and capacity pending",
     decision:"hold",rationale:"Preliminary screening prepared from reviewed intake. Feasibility decision remains open pending technical and authority evidence.",
     layout_note:"Developable acreage, setbacks, surveyed boundaries and layout assumptions require review. A reviewed aerial and conceptual layout must be retained.",
