@@ -653,7 +653,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         await writeFile(join(folderDir,"TEST RFP","~$TEST cover.csv"),"lock");
         await uploadForm.locator('input[webkitdirectory]').setInputFiles(join(folderDir,"TEST RFP"));
         await page.getByText("2 files ready, 1 skipped",{exact:false}).waitFor();
-        await uploadForm.getByRole("button",{name:"Upload 2 files",exact:true}).click();
+        await page.getByRole("button",{name:"Upload 2 files",exact:true}).click();
         await page.getByText("2 of 2 files uploaded",{exact:false}).waitFor();
         await page.getByText("Skipped 1 file the intake cannot read",{exact:false}).waitFor();
         const names=(await db.from("takeoff_sources").select("file_name").eq("opportunity_id",opp.id)).data.map(r=>r.file_name);
