@@ -67,3 +67,23 @@ export async function renderSiteLayout(boundary:SiteDrawing,overlays:SiteDrawing
  ctx.font="13px sans-serif";ctx.fillText(aerialStatus==="available"?"USGS aerial retrieved; capture date and site conditions require review.":"Geometry only — aerial not retained. Verify survey, site boundaries and field conditions.",18,644);
  return {...plan,aerialStatus,png:canvas.toBuffer("image/png")};
 }
+
+/** Coordinate-only aerial context. Never infer a property boundary or array from a point. */
+export async function renderSitePoint(latitude:number,longitude:number,request:typeof fetch=fetch){
+ const [x,y]=mercator([longitude,latitude]);
+ const span=600; // Display extent in projected meters, not a parcel measurement.
+ const bbox=[x-span/2,y-span*mapHeight/width/2,x+span/2,y+span*mapHeight/width/2];
+ const url="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?"+new URLSearchParams({bbox:bbox.join(","),bboxSR:"3857",imageSR:"3857",size:`${width},${mapHeight}`,format:"jpg",f:"image"});
+ try{
+  const response=await request(url,{signal:AbortSignal.timeout(8000),cache:"no-store",redirect:"error"});
+  if(!response.ok||!response.headers.get("content-type")?.startsWith("image/"))return null;
+  const bytes=await response.arrayBuffer();if(bytes.byteLength>8000000)return null;
+  const image=await loadImage(Buffer.from(bytes));if(image.width!==width||image.height!==mapHeight)return null;
+  const canvas=createCanvas(width,height),ctx=canvas.getContext("2d");ctx.drawImage(image,0,0,width,mapHeight);
+  ctx.beginPath();ctx.arc(width/2,mapHeight/2,10,0,Math.PI*2);ctx.fillStyle="#ffb830";ctx.fill();ctx.strokeStyle="#17243e";ctx.lineWidth=3;ctx.stroke();
+  ctx.fillStyle="#17243e";ctx.fillRect(0,mapHeight,width,height-mapHeight);ctx.fillStyle="#fff";ctx.font="16px sans-serif";
+  ctx.fillText(`Reviewed site point | ${latitude}, ${longitude} | USGS aerial context`,18,622);
+  ctx.font="13px sans-serif";ctx.fillText("Planning context only. No parcel boundary or layout inferred. Imagery capture date requires review.",18,644);
+  return {png:canvas.toBuffer("image/png"),url};
+ }catch{return null;}
+}

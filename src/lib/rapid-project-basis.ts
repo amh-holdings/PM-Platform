@@ -24,3 +24,31 @@ export function readProjectBasis(record: Pick<SiteRecord,"kind"|"title"|"notes"|
     return facts;
   } catch { return null; }
 }
+
+/** Identify downstream reviews affected by an intake revision before any approval. */
+const WORKSPACE_IMPACTS: Record<BasisKey, readonly string[]> = {
+  project_name:["proposal","contract","delivery"],owner:["proposal","contract"],
+  address:["feasibility","permits","interconnection","engineering"],parcel_ids:["feasibility","permits","engineering"],
+  latitude:["feasibility","permits","interconnection","engineering"],longitude:["feasibility","permits","interconnection","engineering"],
+  technology:["feasibility","scope","engineering","permits","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],
+  solar_dc_mw:["feasibility","engineering","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],
+  solar_ac_mw:["feasibility","engineering","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],
+  storage_mwh:["feasibility","engineering","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],
+  equipment:["engineering","interconnection","preaward-sourcing","fees","precon-schedule","handoff","proposal"],
+  services:["scope","fees","engineering","precon-schedule","handoff","proposal","contract"],
+  engineering:["scope","engineering","fees","precon-schedule","proposal"],
+  drawings:["engineering","preaward-sourcing","fees","precon-schedule","proposal"],
+  bid_deadline:["fees","preaward-sourcing","precon-schedule","proposal"],milestones:["precon-schedule","handoff","proposal","contract","delivery"],
+  owner_requirements:["scope","engineering","permits","interconnection","preaward-sourcing","fees","precon-schedule","proposal","contract"],
+  quantities:["preaward-sourcing","fees","engineering","precon-schedule","handoff","proposal"],furnishing:["scope","preaward-sourcing","fees","handoff","proposal"],
+  jurisdiction:["feasibility","permits","engineering","precon-schedule","fees","proposal"],utility:["feasibility","interconnection","engineering","precon-schedule","fees","proposal"],
+  commercial:["scope","fees","handoff","proposal","contract"],missing:["feasibility","scope","fees","engineering","permits","interconnection","preaward-sourcing","precon-schedule","handoff","proposal"],
+};
+export const BASIS_WORKSPACE_NAMES:Record<string,string>={feasibility:"Feasibility",scope:"Scope development",fees:"Professional fees",engineering:"Engineering",permits:"Permitting",interconnection:"Interconnection","preaward-sourcing":"Procurement and EPC","precon-schedule":"Integrated schedule",handoff:"Finance and handoff",proposal:"Proposal",contract:"Contracted scope",delivery:"Delivery"};
+export function projectBasisChanges(previous:ProjectBasis|null,current:ProjectBasis){
+  return (Object.keys(PROJECT_BASIS_FIELDS) as BasisKey[]).flatMap(key=>{
+    const before=previous?.[key],after=current[key];
+    if((before?.value??"")===(after?.value??"")&&(before?.reference??"")===(after?.reference??""))return [];
+    return [{key,before,after,workspaces:WORKSPACE_IMPACTS[key]}];
+  });
+}

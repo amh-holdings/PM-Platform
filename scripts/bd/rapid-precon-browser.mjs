@@ -720,6 +720,20 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected page overflow "+fixture.slug+suffix);
         await page.screenshot({path:`horizon-browser-artifacts/rapid-${fixture.slug}-${suffix.slice(1)||"dashboard"}.png`});
       }
+      if(fixture.slug==="professional"){
+        await page.goto(route(root+"/intake"));
+        await page.locator("summary").filter({hasText:"Review and retain project basis"}).click();
+        const changed=form("Confirm reviewed basis");
+        await fill(changed,{revision:"TEST 2",solar_dc_mw:"4.5",solar_dc_mw_source:"TEST revised RFP / Sheet 2",source_url:source});
+        await page.getByRole("heading",{name:"Proposed changes and affected reviews"}).waitFor();
+        await changed.locator('[name="confirm"]').check();await changed.getByRole("button",{name:"Confirm reviewed basis"}).click();
+        await page.getByText("Current reviewed basis: TEST 2",{exact:false}).waitFor();
+        const original=await db.from("engineering_site_records").select("notes").eq("id",basis.id).single();assert.ifError(original.error);assert.equal(JSON.parse(original.data.notes).facts.solar_dc_mw.value,"4");
+        await page.goto(route(root+"/fees"));await page.getByText("The retained feasibility assessment has not been reviewed against current intake revision TEST 2",{exact:false}).waitFor();
+        await page.locator("summary").filter({hasText:"Reviewed RFP project basis · TEST 2"}).click();
+        await page.getByText("Review changes since intake revision TEST 1",{exact:true}).waitFor();
+        await page.screenshot({path:"horizon-browser-artifacts/rapid-revised-basis-impact.png",fullPage:true});
+      }
     }
   });
 

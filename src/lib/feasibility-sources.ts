@@ -1,3 +1,4 @@
+import {geographicNames} from "./rapid-site-location";
 // Public screening adapters adapted from the AMH Feasibility Kit.
 // These capture observations for manual review; they cannot establish parcel ownership,
 // legal zoning, utility capacity, wetland jurisdiction or site boundaries.
@@ -57,6 +58,8 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
     const tags=data.elements.map(e=>e.tags??{}).filter(t=>t.power==="substation").slice(0,10);
     return data.elements.length+" mapped utility features returned. Substations: "+(tags.map(t=>[t.name,t.voltage,t.operator].filter(Boolean).join(" / ")||"Unnamed").join("; ")||"None returned")+". Hosting capacity remains unknown."}},
  ];
+ items.push({title:"US Census mapped jurisdiction candidates",url:endpoint("https://geocoding.geo.census.gov/geocoder/geographies/coordinates",{x:String(lon),y:String(lat),benchmark:"Public_AR_Current",vintage:"Current_Current",format:"json"}),
+  read:p=>{const result=object(object(p).result);const names=geographicNames(result.geographies);if(!names)throw Error("Mapped geography unavailable.");return `Mapped geography: ${names}. Confirm applicable permitting and zoning authority directly.`;}});
  const bfe=items.find(item=>item.title==="FEMA base flood elevation screening");
  if(bfe)bfe.alternateUrl=bfe.url.replace("/16/query","/14/query");
  const utility=items.find(item=>item.title==="OpenStreetMap nearby utility assets");

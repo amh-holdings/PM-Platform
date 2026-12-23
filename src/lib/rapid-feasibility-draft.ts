@@ -13,7 +13,8 @@ export function prepareRapidFeasibility(basisRecord: SiteRecord, records: SiteRe
   const matching=position?records.filter(row=>row.kind==="constraint"&&row.notes.startsWith("Public screening retrieved ")&&row.notes.includes(position)&&["open","verified","resolved"].includes(row.status)).sort((a,b)=>b.created_at.localeCompare(a.created_at)):[];
   const latest=matching[0]?.revision;
   const batch=matching.filter(row=>row.revision===latest);
-  const relevant=Array.from(new Map(batch.map(row=>[row.title,row])).values()).slice(0,7);
+  const priority=["US Census mapped jurisdiction candidates","FEMA flood hazard screening","USFWS mapped wetlands","OpenStreetMap nearby utility assets","FEMA base flood elevation screening","USGS elevation sample","USDA soil screening"];
+  const relevant=Array.from(new Map(batch.map(row=>[row.title,row])).values()).sort((a,b)=>{const rank=(title:string)=>priority.includes(title)?priority.indexOf(title):priority.length;return rank(a.title)-rank(b.title);}).slice(0,7);
   const tech=(basis.technology?.value??"").toLowerCase();
   const solar=Number(basis.solar_dc_mw?.value??0)>0||Number(basis.solar_ac_mw?.value??0)>0||/\b(solar|pv)\b/.test(tech);
   const storage=Number(basis.storage_mwh?.value??0)>0||/\b(bess|battery|storage)\b/.test(tech);
@@ -32,7 +33,7 @@ export function prepareRapidFeasibility(basisRecord: SiteRecord, records: SiteRe
     environmental:observations(/wetland|environment|soil/i,"Environmental and site constraints need source review."),
     interconnection:storage?"Confirm utility, charging demand, export capacity and required studies.":"Confirm utility, export capacity and required studies.",
     site_control:"Verify parcel boundary, ownership, access and property status.",
-    zoning:basis.jurisdiction?`RFP jurisdiction: ${basis.jurisdiction.value.slice(0,70)}. Confirm zoning and permitting.`:"Identify jurisdiction and applicable zoning requirements.",
+    zoning:basis.jurisdiction?`RFP jurisdiction: ${basis.jurisdiction.value.slice(0,70)}. Confirm zoning and permitting.`:observations(/Census mapped jurisdiction/i,"Identify jurisdiction and applicable zoning requirements."),
     community:"Confirm adjacent receptors, emergency access and local requirements.",
     floodplain:observations(/FEMA flood hazard/i,"Retrieve FEMA floodplain and BFE sources for this location."),
   };

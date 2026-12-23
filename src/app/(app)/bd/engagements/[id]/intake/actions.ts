@@ -55,3 +55,11 @@ export async function confirmProjectBasis(engagementId:string,_previous:import("
   revalidatePath(`/bd/engagements/${engagementId}`,"layout");
   return {saved:Date.now()};
 }
+
+export async function prepareSiteLocation(engagementId:string,address:string){
+ if(await readDbRole()!=="phil")return {candidates:[],error:"Not authorized."};
+ const {data,error}=await bdClient(createClient()).from("service_engagements").select("engagement_type").eq("id",engagementId).maybeSingle();
+ if(error||data?.engagement_type!=="rapid_precon")return {candidates:[],error:"Rapid intake unavailable."};
+ try{const {researchAddress}=await import("@/lib/rapid-site-location");return {candidates:await researchAddress(address)};}
+ catch(error){return {candidates:[],error:error instanceof Error?error.message:"Location screening unavailable."};}
+}

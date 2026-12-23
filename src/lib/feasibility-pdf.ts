@@ -1,7 +1,7 @@
 import {PDFDocument,StandardFonts,rgb,PDFString,type PDFImage} from "pdf-lib";
 import {SCORECARD_FACTORS,type FeasibilityReview,type LayoutEvidence} from "./feasibility-review";
 
-type Assets={logoWhite?:Uint8Array;logoBlack?:Uint8Array;layout?:Uint8Array;layoutEvidence?:LayoutEvidence;draft?:boolean;technologyLabel?:string};
+type Assets={logoWhite?:Uint8Array;logoBlack?:Uint8Array;layout?:Uint8Array;layoutEvidence?:LayoutEvidence;contextEvidence?:{label:string;sourceUrl:string};draft?:boolean;technologyLabel?:string};
 export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):Promise<Uint8Array>{
  const document=await PDFDocument.create();
  const regular=await document.embedFont(StandardFonts.Helvetica),bold=await document.embedFont(StandardFonts.HelveticaBold);
@@ -114,6 +114,7 @@ export async function feasibilityPdf(review:FeasibilityReview,assets:Assets={}):
  second.title("Aerial and concept layout",16);
  second.figure(layout);
  if(layout&&assets.layoutEvidence)second.link(assets.layoutEvidence.title+" | Source date "+assets.layoutEvidence.source_date,assets.layoutEvidence.source_url);
+ if(layout&&assets.contextEvidence)second.link(assets.contextEvidence.label,assets.contextEvidence.sourceUrl);
  second.title("Layout assumptions");
  second.paragraph(review.layout_note);
  second.title("Site facts");
