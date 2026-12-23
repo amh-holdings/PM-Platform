@@ -7,8 +7,8 @@ import { ArrowLeft, PanelLeftClose, PanelLeftOpen, LayoutDashboard, FileText, Ma
 import type { ServiceCode } from "@/lib/service-engagements";
 import { cn } from "@/lib/utils";
 
-export default function WorkspaceNavigation({ id, name, stage, pipelineStage, services, children }: {
-  id: string; name: string; stage: string; pipelineStage?:string; services: ServiceCode[]; children: ReactNode;
+export default function WorkspaceNavigation({ id, name, stage, pipelineStage, reviewPreview, services, children }: {
+  id: string; name: string; stage: string; pipelineStage?:string; reviewPreview?:boolean; services: ServiceCode[]; children: ReactNode;
 }) {
   const path = usePathname(), base = `/bd/engagements/${id}`;
   const [collapsed, setCollapsed] = useState(false);
@@ -49,6 +49,6 @@ export default function WorkspaceNavigation({ id, name, stage, pipelineStage, se
         return <Link key={route} href={href} onClick={()=>setMobileOpen(false)} title={label} aria-label={label} aria-current={active ? "page" : undefined} className={cn("flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium", active ? "bg-blue-50 text-blue-900 dark:bg-blue-950 dark:text-blue-100" : "text-muted-foreground hover:bg-muted hover:text-foreground", collapsed && "lg:justify-center")}><Icon className="h-4 w-4 shrink-0"/><span className={cn("break-words",collapsed && "lg:sr-only")}>{label}</span></Link>;
       })}</div></div>)}</nav>
     </aside>
-    <div className="min-w-0"><div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span className="font-semibold uppercase tracking-widest">Rapid Preconstruction</span><span>{name} · {stage}</span></div>{children}</div>
+    <div className="min-w-0">{reviewPreview&&<div role="status" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Development preview · connected to existing PM-Platform project records. Synthetic review projects are isolated in QA evidence.</div>}<div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"><span className="font-semibold uppercase tracking-widest">Rapid Preconstruction</span><span>{name} · {stage}</span></div>{children}</div>
   </div>;
 }

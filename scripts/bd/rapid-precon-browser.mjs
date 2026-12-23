@@ -703,11 +703,22 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       }else await fill(firstTask,{label:"TEST feasibility assessment",duration:"5",source_url:source});
       await scheduleForm.getByRole("button",{name:"Add schedule task"}).click();
       const nextTask=scheduleForm.locator("fieldset").nth(1);
-      await fill(nextTask,{label:"TEST owner review",duration:"2",predecessors:"1",source_url:source});
+      await fill(nextTask,{label:"TEST owner review",duration:"2",predecessors:"1",source_url:source,...(fixture.services.includes("sourcing")?{estimate_code:"A-1"}:{})});
+      if(fixture.services.includes("sourcing")){
+        for(const [label,duration,phase,prior,estimateCode] of [["TEST installation",5,"construction","2","TEST-SITE"],["TEST commissioning",2,"construction","3",""],["TEST closeout",2,"closeout","4",""]]){
+          await scheduleForm.getByRole("button",{name:"Add schedule task"}).click();const task=scheduleForm.locator("fieldset").last();await task.locator('[name="phase"]').selectOption(phase);await fill(task,{label,duration,predecessors:prior,estimate_code:estimateCode,source_url:source});
+        }
+      }
       await scheduleForm.getByRole("button",{name:"Calculate and freeze schedule"}).click();
       await page.getByText("TEST planning forecast · Reviewed",{exact:true}).waitFor();
       const forecast=await find("precon_schedule_versions","engagement_id",rapid.id);
-      assert.equal(forecast.forecast.length,2);assert(forecast.forecast[1].start>forecast.forecast[0].finish);
+      assert.equal(forecast.forecast.length,fixture.services.includes("sourcing")?5:2);assert(forecast.forecast[1].start>forecast.forecast[0].finish);
+      if(fixture.services.includes("permitting")){
+        await page.getByRole("button",{name:"Prepare schedule from available records"}).click();
+        const selectedSources=await page.locator('select[name="source_key"]').evaluateAll(nodes=>nodes.map(node=>node.selectedOptions[0]?.textContent));
+        assert(selectedSources.some(label=>label?.includes("TEST mock utility application")));
+        await page.screenshot({path:`horizon-browser-artifacts/rapid-${fixture.slug}-prepared-schedule.png`});
+      }
       const catalog=await find("service_catalog_versions","name","TEST Rapid module");
       await page.goto(route(root+"/fees"));const feeForm=form("Save draft fee");
       await feeForm.locator('[name="catalog_version_id"]').selectOption(catalog.id);
@@ -742,6 +753,9 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       if(fixture.services.includes("sourcing")){
         // Synthetic received quotations use the same permission and coverage controls as real bids.
         const mockSheet=await seed("bid_sheets",{opportunity_id:opp.id,company_id:companyId,created_by:activeReviewerId});
+        await seed("bid_sheet_gc_rows",{sheet_id:mockSheet.id,company_id:companyId,kind:"staff",code:"A-1",item:"TEST GC coordination",weekly_rate:500,pct_precon:100,pct_construction:0,pct_closeout:0,sort:1});
+        await page.goto(route(root+"/precon-schedule"));const currentSchedule=page.locator("article").filter({has:page.getByText("TEST planning forecast · Reviewed",{exact:true})});const applyGc=currentSchedule.locator("form");await applyGc.locator('[name="confirm"]').check();await applyGc.getByRole("button",{name:"Apply reviewed GC phase durations"}).click();await page.waitForFunction(()=>!document.querySelector("article form input[name=confirm]:checked"));
+        const estimatedSchedule=await db.from("bid_sheets").select("notes,precon_weeks,construction_weeks").eq("id",mockSheet.id).single();assert.ifError(estimatedSchedule.error);assert(estimatedSchedule.data.notes.includes(forecast.id));
         const mockLine=await seed("bid_sheet_lines",{sheet_id:mockSheet.id,company_id:companyId,section:"C",code:"TEST-SITE",name:"TEST installation scope",uom:"LS",qty:1,qty_source:"entered"});
         const mockRound=await seed("rfp_rounds",{opportunity_id:opp.id,label:`TEST ${fixture.slug} EPC bids`,state:"DE",created_by:activeReviewerId});
         const mockQuotes=[];
@@ -831,6 +845,23 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.getByRole("heading",{name:heading,exact:true}).waitFor();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Unexpected page overflow");
     await page.screenshot({path:"horizon-browser-artifacts/rapid-"+label+".png",fullPage:true});
+  });
+  await check("Rapid approved EPC award transfers the existing opportunity into delivery exactly once",async()=>{
+    assert(approvedProposalId,"Positive EPC review fixture must be retained before award.");
+    const proposal=await db.from("bd_proposal_drafts").select("submitted_bid_id,price").eq("id",approvedProposalId).single();assert.ifError(proposal.error);assert(proposal.data.submitted_bid_id);
+    await page.goto(route(`/bd/opportunities/${opportunity.id}`));await page.getByRole("button",{name:"More actions",exact:true}).click();await page.getByRole("menuitem",{name:"Record outcome",exact:true}).click();
+    const award=page.locator("form").filter({has:page.locator('select[name="outcome"]')});await award.locator('[name="outcome"]').selectOption("won");await award.getByRole("button",{name:"Record outcome",exact:true}).click();
+    await page.getByRole("heading",{name:"Won: set up the project?"}).waitFor();
+    await page.locator('[name="awarded_bid_id"]').selectOption(proposal.data.submitted_bid_id);await page.getByLabel("Contract value",{exact:true}).fill(String(proposal.data.price));
+    await page.getByLabel("NTP date",{exact:true}).fill("2027-02-01");await page.getByLabel("COD date",{exact:true}).fill("2027-12-01");
+    await page.locator('[name="confirm_award"]').check();await page.getByRole("button",{name:"Create project",exact:true}).click();
+    await page.getByRole("heading",{name:"Preconstruction handoff",exact:true}).waitFor({timeout:20000});
+    const projectId=new URL(page.url()).pathname.split("/")[2];const linked=await db.from("bd_opportunities").select("project_id,stage").eq("id",opportunity.id).single();assert.ifError(linked.error);assert.equal(linked.data.project_id,projectId);assert.equal(linked.data.stage,"won");
+    const project=await db.from("projects").select("contract_value").eq("id",projectId).single();assert.ifError(project.error);assert.equal(Math.round(Number(project.data.contract_value)*100),Math.round(Number(proposal.data.price)*100));
+    await page.screenshot({path:"horizon-browser-artifacts/rapid-awarded-construction-handoff.png",fullPage:true});
+    await page.goto(route(`/bd/opportunities/${opportunity.id}/transfer`));await page.waitForURL(route(`/projects/${projectId}`));
+    const retained=await db.from("bd_opportunities").select("project_id").eq("id",opportunity.id).single();assert.ifError(retained.error);assert.equal(retained.data.project_id,projectId);
+    await page.goto(route(`/bd/engagements/${engagement.id}`));await page.getByRole("complementary",{name:"Rapid Preconstruction navigation"}).getByText("Awarded · delivery",{exact:true}).waitFor();
   });
   const takeoffPath=opportunity.id+"/TEST-private-takeoff.geojson";
   const upload=await db.storage.from("takeoff-files").upload(takeoffPath,Buffer.from('{"type":"FeatureCollection","features":[]}'),{contentType:"application/geo+json"});

@@ -88,7 +88,7 @@ export async function renderSitePoint(latitude:number,longitude:number,request:t
   const canvas=createCanvas(width,height),ctx=canvas.getContext("2d");ctx.drawImage(aerial.image,0,0,width,mapHeight);
   ctx.beginPath();ctx.arc(width/2,mapHeight/2,10,0,Math.PI*2);ctx.fillStyle="#ffb830";ctx.fill();ctx.strokeStyle="#17243e";ctx.lineWidth=3;ctx.stroke();
   ctx.fillStyle="#17243e";ctx.fillRect(0,mapHeight,width,height-mapHeight);ctx.fillStyle="#fff";ctx.font="16px sans-serif";
-  ctx.fillText(`Reviewed site point | ${latitude}, ${longitude} | USGS aerial context`,18,622);
+  ctx.fillText(`Reviewed site point | ${latitude.toFixed(6)}, ${longitude.toFixed(6)} | USGS aerial context`,18,622);
   ctx.font="13px sans-serif";ctx.fillText("Planning context only. No parcel boundary or layout inferred. Imagery capture date requires review.",18,644);
   return {png:canvas.toBuffer("image/png"),url:aerial.url};
  }catch{return null;}
