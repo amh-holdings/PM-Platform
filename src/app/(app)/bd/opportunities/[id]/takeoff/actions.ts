@@ -18,7 +18,7 @@ import { DEFAULT_SIZE_RULES, RULE_META, SIZE_LAYER, changedRules, estimateFromSi
 import { loadSizeRules } from "@/lib/takeoff-rules";
 
 export type TakeoffResult =
-  | { ok: true; layers: number; added: number; updated: number; warnings: string[] }
+  | { ok: true; layers: number; added: number; updated: number; warnings: string[]; duplicateOf?: string }
   | { ok: false; error: string };
 
 // Authorization reads the TRUE database role, never the view-as cookie, like
@@ -128,6 +128,19 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
   if (!opp) {
     await discard();
     return { ok: false, error: "That bid no longer exists." };
+  }
+
+  // The same file uploaded twice (on its own, then again inside a folder) is stored once.
+  const { data: same } = await db
+    .from("takeoff_sources")
+    .select("file_name")
+    .eq("opportunity_id", opportunityId)
+    .eq("content_sha256", result.sha256)
+    .limit(1)
+    .maybeSingle();
+  if (same) {
+    await discard();
+    return { ok: true, layers: 0, added: 0, updated: 0, warnings: [], duplicateOf: same.file_name };
   }
 
   const { data: source, error: sourceError } = await db

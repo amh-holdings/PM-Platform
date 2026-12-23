@@ -660,6 +660,17 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         assert(names.includes("TEST RFP/Civil/TEST grading notes.csv"),"folder upload keeps the subfolder path: "+names.join(" | "));
         assert(names.includes("TEST RFP/TEST cover.csv"));
         assert(!names.some(n=>/dwg|~\$/.test(n)),"unreadable and lock files are not uploaded");
+        // The same folder again: identical files are recognised and not stored twice.
+        await uploadForm.locator('input[webkitdirectory]').setInputFiles(join(folderDir,"TEST RFP"));
+        await page.getByRole("button",{name:"Upload 2 files",exact:true}).click();
+        await page.getByText("2 already on this bid, not added again",{exact:false}).waitFor();
+        const again=(await db.from("takeoff_sources").select("id").eq("opportunity_id",opp.id)).data.length;
+        assert.equal(again,names.length,"a repeated upload adds no rows");
+        // The viewer shows a spreadsheet in the window, not just a download link.
+        await page.reload();
+        await page.getByRole("button",{name:/^TEST cover\.csv/}).first().click();
+        const preview=page.frameLocator('iframe[title="Preview TEST RFP/TEST cover.csv"]');
+        await preview.getByText("TEST",{exact:true}).first().waitFor();
         await rm(folderDir,{recursive:true,force:true});
       }
       await page.getByLabel("Choose RFP source").selectOption(doc.id);
