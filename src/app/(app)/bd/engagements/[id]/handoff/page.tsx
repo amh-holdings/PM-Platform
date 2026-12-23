@@ -1,3 +1,4 @@
+import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import {notFound} from "next/navigation";
 import {bdClient} from "@/lib/bd-db";
@@ -9,6 +10,8 @@ import {ActionForm} from "../../../_components/action-form";
 import {Card,Empty} from "../../../_components/fields";
 import {saveFinancialVersion,freezeHandoff,recordPreawardCash} from "./actions";
 import SovRows from "./sov-rows";
+import {ProfessionalFinancialSummary} from "./professional-financial-summary";
+import CashflowChart from "./cashflow-chart";
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 const cash=(cents:number)=>formatCurrency(Number(cents)/100);
@@ -19,7 +22,7 @@ function Input({name,label,type="text",min,step}:{name:string;label:string;type?
 export default async function HandoffPage({params}:{params:{id:string}}){
  const db=bdClient(createClient());
  const [engagement,finance,handoffs,schedules]=await Promise.all([
-  db.from("service_engagements").select("service_codes,opportunity_id").eq("id",params.id).maybeSingle(),
+  db.from("service_engagements").select("service_codes,opportunity_id,engagement_type").eq("id",params.id).maybeSingle(),
   db.from("preaward_financial_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("preaward_handoff_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
   db.from("precon_schedule_versions").select("*").eq("engagement_id",params.id).order("created_at",{ascending:false}),
@@ -40,6 +43,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
   <h1 className="text-2xl font-semibold">Pre-award finance and handoff</h1>
   <p className="text-sm text-muted-foreground">Owner construction planning budget and payout assumptions are separate from AMH service fees.</p>
   <div className="flex flex-wrap gap-4 text-sm">{opportunity&&<><Link className="underline" href={"/bd/opportunities/"+opportunity+"/bid-sheet"}>Estimate</Link><Link className="underline" href={"/bd/opportunities/"+opportunity+"/sourcing"}>Procurement and sourcing</Link><Link className="underline" href={"/bd/opportunities/"+opportunity+"/proposals"}>Proposal review</Link></>}</div>
+  <FeasibilityContext engagementId={params.id}/>{engagement.data.engagement_type==="rapid_precon"&&<ProfessionalFinancialSummary id={params.id}/>}
   <Card title="Reviewed financial scenarios">
    {!finance.data.length?<Empty>No pre-award financial scenarios.</Empty>:finance.data.map(version=>{
     const events=(cashEvents?.data??[]).filter(event=>event.financial_version_id===version.id);
@@ -49,6 +53,7 @@ export default async function HandoffPage({params}:{params:{id:string}}){
      <div className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
       <div><p className="text-muted-foreground">Owner cash receipts</p><strong>{cash(flow.ownerCents)}</strong></div><div><p className="text-muted-foreground">Forecast payouts</p><strong>{cash(flow.costCents)}</strong></div><div><p className="text-muted-foreground">Peak negative cash</p><strong>{cash(flow.peakNegative)}</strong></div>
      </div>
+     <CashflowChart rows={flow.rows}/>
      <div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">{["Month","Planned owner","Planned payout","Actual owner","Actual payout","Remaining owner","Remaining payout","Combined balance"].map(h=><th className="p-2" key={h}>{h}</th>)}</tr></thead><tbody>{flow.rows.map(row=><tr key={row.month} className="border-b"><td className="p-2">{row.month.slice(0,7)}</td><td className="p-2">{cash(row.owner)}</td><td className="p-2">{cash(row.cost)}</td><td className="p-2">{cash(row.actualOwner)}</td><td className="p-2">{cash(row.actualCost)}</td><td className="p-2">{cash(row.remainingOwner)}</td><td className="p-2">{cash(row.remainingCost)}</td><td className="p-2">{cash(row.effectiveBalance)}</td></tr>)}</tbody></table></div>
      <p className="mt-2 text-sm">Actual receipts {cash(flow.actualOwnerCents)} · Actual payouts {cash(flow.actualCostCents)} · Updated peak negative cash {cash(flow.effectivePeakNegative)}</p>
      {version.schedule_version_id&&<p className="text-sm">Linked schedule revision: {schedules.data.find(s=>s.id===version.schedule_version_id)?.revision??"Unavailable"}</p>}

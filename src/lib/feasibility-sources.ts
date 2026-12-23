@@ -1,3 +1,4 @@
+import {geographicNames} from "./rapid-site-location";
 // Public screening adapters adapted from the AMH Feasibility Kit.
 // These capture observations for manual review; they cannot establish parcel ownership,
 // legal zoning, utility capacity, wetland jurisdiction or site boundaries.
@@ -34,6 +35,9 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
    spatialRel:"esriSpatialRelIntersects",outFields:fields,returnGeometry:"false",resultRecordCount:"100",f:"geojson"});
  const items:Adapter[]=[
   {title:"FEMA flood hazard screening",url:arc("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query","FLD_ZONE,ZONE_SUBTY"),read:p=>features(p,"FLD_ZONE")},
+  {title:"FEMA base flood elevation screening",url:endpoint("https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/16/query",{
+    geometry:[Math.max(-180,lon-.01),Math.max(-90,lat-.01),Math.min(180,lon+.01),Math.min(90,lat+.01)].join(","),geometryType:"esriGeometryEnvelope",inSR:"4326",outSR:"4326",spatialRel:"esriSpatialRelIntersects",outFields:"ELEV,V_DATUM",returnGeometry:"false",f:"geojson"}),
+   read:p=>{const data=object(p);if(!Array.isArray(data.features))throw new Error("BFE records unavailable.");const entries=data.features.flatMap(feature=>{const props=object(object(feature).properties);return typeof props.ELEV==="number"&&Number.isFinite(props.ELEV)?[`${props.ELEV} ft (${String(props.V_DATUM??"datum unverified")})`]:[];});if(!entries.length)throw new Error("No BFE line in the screening extent.");return "Nearby mapped base flood elevations: "+Array.from(new Set(entries)).join(", ")+". Confirm applicable site elevation and datum before design.";}},
   {title:"USFWS mapped wetlands",url:arc("https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer/0/query","ATTRIBUTE,WETLAND_TYPE"),read:p=>features(p,"WETLAND_TYPE")},
   {title:"Census TIGER road screening",url:arc("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/8/query","NAME"),read:p=>features(p,"NAME")},
   {title:"USGS elevation sample",url:endpoint("https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples",{
@@ -51,9 +55,22 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
   {title:"OpenStreetMap nearby utility assets",url:endpoint("https://overpass-api.de/api/interpreter",{data:
    "[out:json][timeout:5];(nwr[power=substation](around:5000,"+lat+","+lon+");way[power~\"line|minor_line\"](around:1500,"+lat+","+lon+"););out center tags 50;"}),
    read:p=>{const data=object(p);if(!Array.isArray(data.elements))throw new Error("Utility asset response unavailable.");
-    const tags=data.elements.map(e=>e.tags??{}).filter(t=>t.power==="substation").slice(0,10);
-    return data.elements.length+" mapped utility features returned. Substations: "+(tags.map(t=>[t.name,t.voltage,t.operator].filter(Boolean).join(" / ")||"Unnamed").join("; ")||"None returned")+". Hosting capacity remains unknown."}},
+    const substations=data.elements.filter(e=>e.tags?.power==="substation").map(e=>{
+      const y=Number(e.lat??e.center?.lat),x=Number(e.lon??e.center?.lon);
+      const radians=(value:number)=>value*Math.PI/180;
+      const a=Math.sin(radians(y-lat)/2)**2+Math.cos(radians(lat))*Math.cos(radians(y))*Math.sin(radians(x-lon)/2)**2;
+      const distance=Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=180&&Math.abs(y)<=90?6371*2*Math.asin(Math.sqrt(Math.min(1,Math.max(0,a)))):null;
+      const label=[e.tags?.name,e.tags?.voltage,e.tags?.operator].filter(Boolean).join(" / ")||"Unnamed";
+      return {label,distance};
+    }).sort((a,b)=>(a.distance??Infinity)-(b.distance??Infinity)).slice(0,6);
+    return data.elements.length+" mapped utility features returned. Nearby mapped substations: "+(substations.map(item=>item.label+(item.distance===null?" (distance unknown)":` (${item.distance.toFixed(2)} km straight-line planning estimate)`)).join("; ")||"None returned")+". Confirm utility ownership, suitability and point of interconnection directly. Hosting capacity remains unknown."}},
  ];
+ items.push({title:"US Census mapped jurisdiction candidates",url:endpoint("https://geocoding.geo.census.gov/geocoder/geographies/coordinates",{x:String(lon),y:String(lat),benchmark:"Public_AR_Current",vintage:"Current_Current",format:"json"}),
+  read:p=>{const result=object(object(p).result);const names=geographicNames(result.geographies);if(!names)throw Error("Mapped geography unavailable.");return `Mapped geography: ${names}. Confirm applicable permitting and zoning authority directly.`;}});
+ const bfe=items.find(item=>item.title==="FEMA base flood elevation screening");
+ if(bfe)bfe.alternateUrl=bfe.url.replace("/16/query","/14/query");
+ const aerial=items.find(item=>item.title==="USGS public aerial");
+ if(aerial)aerial.alternateUrl=aerial.url.replace("https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage","https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export");
  const utility=items.find(item=>item.title==="OpenStreetMap nearby utility assets");
  if(utility)utility.alternateUrl=utility.url.replace("https://overpass-api.de","https://overpass.kumi.systems");
  if(site.cookCounty){

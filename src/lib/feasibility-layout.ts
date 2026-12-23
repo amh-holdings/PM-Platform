@@ -4,6 +4,19 @@ import {geometryAreaM2,geometryLengthM,toAcres,toFeet} from "./geo/measure";
 
 export type SiteDrawing={name:string;geometries:Geometry[]};
 const width=1000,height=660,mapHeight=600;
+export function aerialFallbackUrl(url:string){return url.replace("https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage","https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export");}
+async function retrievePublicAerial(primary:string,request:typeof fetch){
+ for(const url of [primary,aerialFallbackUrl(primary)]){
+  try{
+   const response=await request(url,{signal:AbortSignal.timeout(url===primary?8000:12000),cache:"no-store",redirect:"error"});
+   if(!response.ok||!response.headers.get("content-type")?.startsWith("image/"))continue;
+   const bytes=await response.arrayBuffer();if(bytes.byteLength>8000000)continue;
+   const image=await loadImage(Buffer.from(bytes));if(image.width!==width||image.height!==mapHeight)continue;
+   return {image,url};
+  }catch{/* Try the other published USGS imagery service before reporting unavailable. */}
+ }
+ return null;
+}
 function parts(geometry:Geometry):Position[][]{
  switch(geometry.type){
   case "Point":return [[geometry.coordinates]];
@@ -42,13 +55,8 @@ export async function renderSiteLayout(boundary:SiteDrawing,overlays:SiteDrawing
  const plan=prepareSiteLayout(boundary,overlays),canvas=createCanvas(width,height),ctx=canvas.getContext("2d");
  ctx.fillStyle="#e7ece4";ctx.fillRect(0,0,width,mapHeight);
  let aerialStatus:"available"|"unavailable"|"not_requested"=withAerial?"unavailable":"not_requested";
- if(withAerial)try{
-  const response=await request(plan.url,{signal:AbortSignal.timeout(10000),cache:"no-store"});
-  if(!response.ok||!response.headers.get("content-type")?.startsWith("image/"))throw Error("Imagery unavailable");
-  const bytes=await response.arrayBuffer();if(bytes.byteLength>8000000)throw Error("Imagery too large");
-  const image=await loadImage(Buffer.from(bytes));if(image.width!==width||image.height!==mapHeight)throw Error("Incorrect imagery dimensions");
-  ctx.drawImage(image,0,0,width,mapHeight);aerialStatus="available";
- }catch{/* Geometry-only fallback is labeled on the retained image. */}
+ const aerial=withAerial?await retrievePublicAerial(plan.url,request):null;
+ if(aerial){ctx.drawImage(aerial.image,0,0,width,mapHeight);aerialStatus="available";}
  const [left,bottom,right,top]=plan.bbox;
  const colors=["#f0bb3d","#45d8ff","#ff6666","#50e282","#e691ff","#ffffff","#ffa559","#4b9eff","#ff94c2"];
  plan.paths.forEach((layer,index)=>{
@@ -64,6 +72,24 @@ export async function renderSiteLayout(boundary:SiteDrawing,overlays:SiteDrawing
  plan.paths.forEach((layer,index)=>{ctx.fillStyle=colors[index];ctx.fillRect(25,25+index*22,12,12);ctx.fillStyle="#ffffff";ctx.fillText(layer.name.slice(0,34),45,36+index*22);});
  ctx.fillStyle="#17243e";ctx.fillRect(0,mapHeight,width,height-mapHeight);ctx.fillStyle="#ffffff";ctx.font="16px sans-serif";
  ctx.fillText(`Planning overlay | ${plan.areaAcres.toFixed(2)} mapped acres | ${plan.perimeterFeet.toFixed(0)} LF of polygon rings`,18,622);
- ctx.font="13px sans-serif";ctx.fillText(aerialStatus==="available"?"USGS aerial retrieved; capture date and site conditions require review.":"Geometry only — aerial not retained. Verify survey, site boundaries and field conditions.",18,644);
- return {...plan,aerialStatus,png:canvas.toBuffer("image/png")};
+ ctx.font="13px sans-serif";ctx.fillText(aerialStatus==="available"?"USGS aerial retrieved; capture date and site conditions require review.":"Geometry only, aerial not retained. Verify survey, site boundaries and field conditions.",18,644);
+ return {...plan,url:aerial?.url??plan.url,aerialStatus,png:canvas.toBuffer("image/png")};
+}
+
+/** Coordinate-only aerial context. Never infer a property boundary or array from a point. */
+export async function renderSitePoint(latitude:number,longitude:number,request:typeof fetch=fetch){
+ if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>85||Math.abs(longitude)>180)return null;
+ const [x,y]=mercator([longitude,latitude]);
+ const span=600; // Display extent in projected meters, not a parcel measurement.
+ const bbox=[x-span/2,y-span*mapHeight/width/2,x+span/2,y+span*mapHeight/width/2];
+ const url="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?"+new URLSearchParams({bbox:bbox.join(","),bboxSR:"3857",imageSR:"3857",size:`${width},${mapHeight}`,format:"jpg",f:"image"});
+ try{
+  const aerial=await retrievePublicAerial(url,request);if(!aerial)return null;
+  const canvas=createCanvas(width,height),ctx=canvas.getContext("2d");ctx.drawImage(aerial.image,0,0,width,mapHeight);
+  ctx.beginPath();ctx.arc(width/2,mapHeight/2,10,0,Math.PI*2);ctx.fillStyle="#ffb830";ctx.fill();ctx.strokeStyle="#17243e";ctx.lineWidth=3;ctx.stroke();
+  ctx.fillStyle="#17243e";ctx.fillRect(0,mapHeight,width,height-mapHeight);ctx.fillStyle="#fff";ctx.font="16px sans-serif";
+  ctx.fillText(`Reviewed site point | ${latitude.toFixed(6)}, ${longitude.toFixed(6)} | USGS aerial context`,18,622);
+  ctx.font="13px sans-serif";ctx.fillText("Planning context only. No parcel boundary or layout inferred. Imagery capture date requires review.",18,644);
+  return {png:canvas.toBuffer("image/png"),url:aerial.url};
+ }catch{return null;}
 }

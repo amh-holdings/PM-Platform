@@ -10,6 +10,7 @@ import { readDbRole } from "@/lib/roles-server";
 import { can,toEffectiveRole } from "@/lib/roles";
 import type { Json } from "@/lib/database.types";
 import type { BdFormState } from "./form-state";
+import { PROJECT_BASIS_TITLE,readProjectBasis } from "@/lib/rapid-project-basis";
 
 const val=(fd:FormData,key:string)=>String(fd.get(key)??"").trim();
 function refresh(oppId:string){for(const p of ["/bd","/bd/dashboard","/bd/pipeline","/bd/proposals",`/bd/opportunities/${oppId}`,`/bd/opportunities/${oppId}/proposals`])revalidatePath(p);}
@@ -37,7 +38,12 @@ export async function createProposalDraft(oppId:string,_prev:BdFormState,fd:Form
   if(records.error)return {error:"Cannot freeze proposal until supporting registers load: "+records.error.message};
   const {data:company,error:companyError}=await db.from("bd_companies").select("name").eq("id",opp.company_id).single();
   if(companyError||!company)return {error:"Client record could not be loaded."};
-  const clientDocument={client:company.name,project:opp.name,location:[opp.county,opp.state].filter(Boolean).join(", "),mwDc:opp.size_mw_dc,scope,schedule,validity,clarifications,exclusions:val(fd,"exclusions")};
+  // Storage capacity is descriptive only: frozen from the current verified Rapid RFP basis when this
+  // user can read it, otherwise omitted. It never affects price or approval.
+  const rapid=await db.from("service_engagements").select("id").eq("opportunity_id",oppId).eq("engagement_type","rapid_precon");
+  const basisRows=rapid.data?.length?await db.from("engineering_site_records").select("*").in("engagement_id",rapid.data.map(row=>row.id)).eq("kind","intake").eq("title",PROJECT_BASIS_TITLE).eq("status","verified").order("created_at",{ascending:false}).limit(1):null;
+  const storage=Number(basisRows?.data?.[0]?readProjectBasis(basisRows.data[0])?.storage_mwh?.value:NaN);
+  const clientDocument={client:company.name,project:opp.name,location:[opp.county,opp.state].filter(Boolean).join(", "),mwDc:opp.size_mw_dc,...(Number.isFinite(storage)&&storage>0?{storageMwh:storage}:{}),scope,schedule,validity,clarifications,exclusions:val(fd,"exclusions")};
   const snapshot=JSON.parse(JSON.stringify({opportunity:opp,sheet:s.sheet,lines:s.lines,bidders:s.bidders,bids:s.bids,gc:s.gc,prices,rollup:r,records:records.data??[],clientDocument})) as Json;
   const {error}=await db.from("bd_proposal_drafts").insert({opportunity_id:oppId,revision_type:revision,equipment_basis:basis,expected_decision_date:decision||null,price,margin_pct:Number(s.sheet.profit_pct),exclusions:val(fd,"exclusions")||null,snapshot,breakdown:lines as unknown as Json});
   if(error)return {error:error.message};

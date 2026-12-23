@@ -1,3 +1,7 @@
+import {ApplicableRequirements} from "../requirements/applicable-requirements";
+import {todayIso} from "@/lib/bd";
+import {PROJECT_BASIS_TITLE,readProjectBasis} from "@/lib/rapid-project-basis";
+import {SiteResearchCandidates} from "../requirements/site-research-candidates";
 import {FeasibilityContext} from "../../../_components/feasibility-context";
 import Link from "next/link";
 import {notFound} from "next/navigation";
@@ -12,14 +16,14 @@ import {registerUtilityCase,addUtilityRequirement,addUtilityEvent,applyUtilityFo
 
 const control="mt-1 block w-full rounded-md border bg-background p-2 text-sm";
 const human=(value:string)=>value.replaceAll("_"," ");
-function Input({name,label,type="text",required=false,step,min}:{name:string;label:string;type?:string;required?:boolean;step?:string;min?:string}){
- return <label className="block text-sm">{label}<input name={name} type={type} required={required} step={step} min={min} className={control}/></label>;
+function Input({name,label,type="text",required=false,step,min,initial}:{name:string;label:string;type?:string;required?:boolean;step?:string;min?:string;initial?:string}){
+ return <label className="block text-sm">{label}<input name={name} type={type} required={required} step={step} min={min} defaultValue={initial} className={control}/></label>;
 }
 
 export default async function InterconnectionPage({params}:{params:{id:string}}){
  const db=bdClient(createClient());
  const [engagement,permits]=await Promise.all([
-  db.from("service_engagements").select("service_codes").eq("id",params.id).maybeSingle(),
+  db.from("service_engagements").select("service_codes,operating_company,engagement_type").eq("id",params.id).maybeSingle(),
   db.from("service_permits").select("*").eq("engagement_id",params.id),
  ]);
  if(!engagement.data?.service_codes.includes("permitting"))notFound();
@@ -31,13 +35,17 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
  ]);
  if(cases?.error||dependencies?.error)return <Card><Empty>Utility case register unavailable.</Empty></Card>;
  const allCases=cases?.data??[],caseIds=allCases.map(c=>c.id);
- const [requirements,events,revisions,applications]=await Promise.all([
+ const [requirements,events,revisions,applications,templates,templateApplications,basisResult]=await Promise.all([
   caseIds.length?db.from("service_utility_requirements").select("*").in("case_id",caseIds):Promise.resolve(null),
   caseIds.length?db.from("service_utility_events").select("*").in("case_id",caseIds).order("event_on",{ascending:false}):Promise.resolve(null),
   caseIds.length?db.from("service_utility_application_revisions").select("*").in("case_id",caseIds).order("created_at",{ascending:false}).order("id",{ascending:false}):Promise.resolve(null),
   permitIds.length?db.from("service_permit_events").select("id,permit_id,reference,event_on").in("permit_id",permitIds).eq("kind","application"):Promise.resolve(null),
+  db.from("service_requirement_templates").select("*").eq("operating_company",engagement.data.operating_company).eq("kind","utility").gte("expires_on",todayIso()),
+  permitIds.length?db.from("service_requirement_template_applications").select("template_id,permit_id").in("permit_id",permitIds):null,
+  engagement.data.engagement_type==="rapid_precon"?db.from("engineering_site_records").select("*").eq("engagement_id",params.id).eq("title",PROJECT_BASIS_TITLE).eq("kind","intake").eq("status","verified").order("created_at",{ascending:false}).limit(1).maybeSingle():null,
  ]);
  if(requirements?.error||events?.error||revisions?.error||applications?.error)return <Card><Empty>Utility evidence unavailable.</Empty></Card>;
+ const basis=basisResult?.data?readProjectBasis(basisResult.data):null;
  const schedule=permitRegisterSchedule(permits.data,dependencies?.data??[]);
  const available=permits.data.filter(p=>p.status==="research"&&!allCases.some(c=>c.permit_id===p.id));
  return <main className="space-y-5">
@@ -46,7 +54,7 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
   <div className="flex flex-wrap gap-3 text-sm"><Link href={"/bd/engagements/"+params.id+"/requirements"} className="underline">Jurisdiction and utility requirement templates</Link>
   <a href={"/bd/engagements/"+params.id+"/interconnection/client"} className="underline">Download client progress CSV</a></div>
   <p className="text-sm text-muted-foreground">Track utility studies, application evidence, queue milestones and authorization. Actual utility and partner work remains with the assigned party.</p>
-    <FeasibilityContext engagementId={params.id}/>
+    <FeasibilityContext engagementId={params.id}/><SiteResearchCandidates engagementId={params.id} kind="utility"/>
   <Card title="Utility application cases">
    {!allCases.length?<Empty>No linked utility applications.</Empty>:allCases.map(c=>{
     const permit=permits.data.find(p=>p.id===c.permit_id)!;
@@ -71,7 +79,7 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
         <div key={label}><p className="text-muted-foreground">{label}</p><strong>{value}</strong></div>)}
      </div>
      <div className="flex flex-wrap gap-3 text-sm"><a className="underline" href={c.requirements_source}>Requirements source</a><span>Verified {c.verified_on}{c.recheck_on?" · Recheck "+c.recheck_on:""}</span><Link href={"/bd/engagements/"+params.id+"/permits"} className="underline">Application, checklist and dependency workflow</Link></div>
-     <h3 className="font-semibold text-sm">Studies, agreements and conditions</h3>
+     <h3 className="font-semibold text-sm">Studies, agreements and conditions</h3>{permit.status==="research"&&<ApplicableRequirements engagementId={params.id} permitId={permit.id} authority={c.utility} kind="utility" templates={templates.data??[]} unavailable={!!(templates.error||templateApplications?.error)} applied={(templateApplications?.data??[]).filter(item=>item.permit_id===permit.id).map(item=>item.template_id)}/>}
      {items.map(r=><div key={r.id} className="rounded border p-2 text-sm">
       <strong>{r.title}</strong><p>{human(r.kind)} · {r.responsible_party} · {r.due_on??"Due unknown"} · {history.some(e=>e.kind==="requirement_resolved"&&e.requirement_id===r.id)?"Resolved":"Open"}</p><a className="underline" href={r.source_url}>Source</a>
      </div>)}
@@ -113,7 +121,7 @@ export default async function InterconnectionPage({params}:{params:{id:string}})
       <label className="text-sm">Application register<select name="permit" className={control} required><option value="">Choose item</option>{available.map(p=><option key={p.id} value={p.id}>{p.identifier} · {p.title}</option>)}</select></label>
       <Input name="utility" label="Utility" required/><Input name="territory" label="Territory" required/><Input name="application_type" label="Application type" required/>
       <Input name="poi" label="Point of interconnection or unknown" required/>
-      {["mw_ac","mw_dc","export_mw","charging_mw"].map(name=><Input key={name} name={name} label={human(name)} type="number" step=".0001" min="0"/>)}
+      {["mw_ac","mw_dc","export_mw","charging_mw"].map(name=><Input key={name} name={name} label={human(name)} type="number" step=".0001" min="0" initial={name==="mw_ac"?basis?.solar_ac_mw?.value:name==="mw_dc"?basis?.solar_dc_mw?.value:undefined}/>)}
       <Input name="requirements_source" label="Requirements source URL" type="url" required/><Input name="verified_on" label="Verified on" type="date" required/><Input name="recheck_on" label="Recheck date" type="date"/>
      </div>
     </ActionForm>}
