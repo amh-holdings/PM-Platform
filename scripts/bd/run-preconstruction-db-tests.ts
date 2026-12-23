@@ -760,6 +760,16 @@ async function main(){
   await q("update takeoff_sources set kind='document',doc_review_status='sorted',doc_category='Civil' where id=$1",[unrelatedDrawing]);
   await assert.rejects(()=>q("update takeoff_sources set doc_review_status='approved' where id=$1",[unrelatedDrawing]));
   await assert.rejects(()=>q("update takeoff_sources set kind='zip' where id=$1",[unrelatedDrawing]));
+  // Revision tracking: an older version points at the current file, never at itself,
+  // and loses the pointer when the current file is removed.
+  const [{id:olderVersion}]=await q<{id:string}>("insert into takeoff_sources(opportunity_id) values($1) returning id",[opp]);
+  const [{id:newerVersion}]=await q<{id:string}>("insert into takeoff_sources(opportunity_id) values($1) returning id",[opp]);
+  await q("update takeoff_sources set doc_superseded_by=$2,doc_revision_note='v2 replaces v1' where id=$1",[olderVersion,newerVersion]);
+  await assert.rejects(()=>q("update takeoff_sources set doc_superseded_by=id where id=$1",[newerVersion]));
+  await q("delete from takeoff_sources where id=$1",[newerVersion]);
+  const [{doc_superseded_by:afterDelete}]=await q<{doc_superseded_by:string|null}>("select doc_superseded_by from takeoff_sources where id=$1",[olderVersion]);
+  assert.equal(afterDelete,null);
+  await q("delete from takeoff_sources where id=$1",[olderVersion]);
   const [{id:unrelatedLayer}]=await q<{id:string}>("insert into takeoff_layers(source_id) values($1) returning id",[unrelatedDrawing]);
   const generatedPath=rapidEngagement+"/"+id(774)+".png";
   await q("set role authenticated");await q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[generatedPath]);

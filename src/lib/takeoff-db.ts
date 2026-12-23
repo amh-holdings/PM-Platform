@@ -30,6 +30,8 @@ export type TakeoffSource = {
   doc_review_status: "pending" | "requested" | "reviewing" | "sorted" | "needs_look";
   doc_review_note: string | null;
   doc_reviewed_at: string | null;
+  doc_superseded_by: string | null;
+  doc_revision_note: string | null;
 };
 
 export type TakeoffLayer = {
