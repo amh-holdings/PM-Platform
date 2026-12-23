@@ -29,10 +29,13 @@ async function requireBd(): Promise<string | null> {
 }
 
 // Plan sets and quantity sheets: quantities someone already wrote down (src/lib/geo/printed.ts).
-const PRINTED_FILE = /\.(pdf|xlsx|xlsm|xls|csv)$/i;
+const PRINTED_FILE = /\.(pdf|xlsx|xlsm|xls|csv|docx|doc)$/i;
+// Word documents are retained as RFP sources for document review; no quantities are read.
+const WORD_FILE = /\.(docx|doc)$/i;
 
 async function readPrinted(fileName: string, bytes: Uint8Array): Promise<Awaited<ReturnType<typeof ingestGeoFile>>> {
   const sha256 = createHash("sha256").update(bytes).digest("hex");
+  if (WORD_FILE.test(fileName)) return { kind: "document", fileName, sha256, sourceCrs: null, warnings: [], rows: [] };
   if (/\.pdf$/i.test(fileName)) {
     const text = await bidFileText(fileName, bytes);
     if (!text.ok) throw new Error(text.error);
@@ -79,7 +82,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
   if (!isSupportedGeoFile(fileName) && !PRINTED_FILE.test(fileName)) {
     return {
       ok: false,
-      error: "Use a KML, KMZ, GeoJSON, DXF, shapefile (.shp with its .prj), PDF plan set, or a quantity spreadsheet.",
+      error: "Use a KML, KMZ, GeoJSON, DXF, shapefile (.shp with its .prj), PDF, Word document, or spreadsheet.",
     };
   }
 
@@ -106,7 +109,7 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
     if (!PRINTED_FILE.test(fileName)) { await discard(); return { ok: false, error: err instanceof Error ? err.message : "Could not read that file." }; }
     // Keep unreadable printed bid documents as source files; do not invent quantities.
     let bytes:Uint8Array;try{bytes=new Uint8Array(await (await read(storagePath)).arrayBuffer());}catch{await discard();return {ok:false,error:"Could not retain uploaded file."};}
-    result={kind:/\.pdf$/i.test(fileName)?"pdf":"spreadsheet",fileName,sha256:createHash("sha256").update(bytes).digest("hex"),sourceCrs:null,rows:[],warnings:["Document retained; extraction failed: "+(err instanceof Error?err.message:"Unreadable file")]};
+    result={kind:WORD_FILE.test(fileName)?"document":/\.pdf$/i.test(fileName)?"pdf":"spreadsheet",fileName,sha256:createHash("sha256").update(bytes).digest("hex"),sourceCrs:null,rows:[],warnings:["Document retained; extraction failed: "+(err instanceof Error?err.message:"Unreadable file")]};
   }
   if (result.rows.length === 0 && !PRINTED_FILE.test(fileName)) {
     await discard();

@@ -14,7 +14,7 @@ export type TakeoffSource = {
   id: string;
   company_id: string;
   opportunity_id: string;
-  kind: "kml" | "kmz" | "geojson" | "shapefile" | "dxf" | "pdf" | "spreadsheet" | "size";
+  kind: "kml" | "kmz" | "geojson" | "shapefile" | "dxf" | "pdf" | "spreadsheet" | "size" | "document";
   file_name: string;
   storage_path: string | null;
   size_bytes: number | null;
@@ -25,6 +25,11 @@ export type TakeoffSource = {
   warnings: Json;
   uploaded_by: string | null;
   created_at: string;
+  /** RFP intake document review (0163). Category is written by the review job, never guessed. */
+  doc_category: string | null;
+  doc_review_status: "pending" | "requested" | "reviewing" | "sorted" | "needs_look";
+  doc_review_note: string | null;
+  doc_reviewed_at: string | null;
 };
 
 export type TakeoffLayer = {

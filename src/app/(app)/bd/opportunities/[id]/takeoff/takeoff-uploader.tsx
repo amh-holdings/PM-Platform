@@ -37,40 +37,37 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
     setWarnings([]);
 
     const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
-    const file = files[0];
     const prj = formData.get("prj");
     const dbf = formData.get("dbf");
-    const payload = new FormData();
-    payload.set("opportunity_id", opportunityId);
-    try {
-      if (!(file instanceof File) || file.size === 0) throw new Error("Choose a file.");
-      if(files.length>1&&files.some(f=>f.name.toLowerCase().endsWith(".shp")))throw new Error("Upload shapefiles individually with their sidecars.");
-      payload.set("storage_path", await store(file));
-      payload.set("file_name", file.name);
-      payload.set("file_size", String(file.size));
-      if (prj instanceof File && prj.size > 0) payload.set("prj_path", await store(prj));
-      if (dbf instanceof File && dbf.size > 0) payload.set("dbf_path", await store(dbf));
-    } catch (err) {
-      setBusy(false);
-      setError(err instanceof Error ? err.message : "Upload failed.");
-      return;
+    if (!files.length) { setBusy(false); setError("Choose a file."); return; }
+    if (files.length > 1 && files.some((f) => f.name.toLowerCase().endsWith(".shp"))) {
+      setBusy(false); setError("Upload shapefiles individually with their sidecars."); return;
     }
-
-    const result = await uploadTakeoffFile(payload);
-    if (!result.ok) {
-      setError(result.error);
-      setBusy(false);
-      return;
+    // Every file is attempted. One bad file never stops the rest of the package.
+    const notes: string[] = [];
+    let done = 0, layers = 0, added = 0, updated = 0;
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      setNotice(`Uploading ${index + 1} of ${files.length}: ${file.name}`);
+      try {
+        const payload = new FormData();
+        payload.set("opportunity_id", opportunityId);
+        payload.set("storage_path", await store(file));
+        payload.set("file_name", file.name);
+        payload.set("file_size", String(file.size));
+        if (index === 0 && prj instanceof File && prj.size > 0) payload.set("prj_path", await store(prj));
+        if (index === 0 && dbf instanceof File && dbf.size > 0) payload.set("dbf_path", await store(dbf));
+        const res = await uploadTakeoffFile(payload);
+        if (!res.ok) { notes.push(`${file.name}: not uploaded. ${res.error}`); continue; }
+        done++; layers += res.layers; added += res.added; updated += res.updated;
+        notes.push(...res.warnings.map((w) => `${file.name}: ${w}`));
+      } catch (err) {
+        notes.push(`${file.name}: not uploaded. ${err instanceof Error ? err.message : "Upload failed."}`);
+      }
     }
-    const parts = [`Read ${result.layers} layer${result.layers === 1 ? "" : "s"}.`];
-    if (result.added) parts.push(`${result.added} new line${result.added === 1 ? "" : "s"}.`);
-    if (result.updated) parts.push(`${result.updated} updated from the revised file; overrides kept.`);
-    const notes=[...result.warnings];
-    let done=1;
-    for(const extra of files.slice(1)){
-      try{const next=new FormData();next.set("opportunity_id",opportunityId);next.set("storage_path",await store(extra));next.set("file_name",extra.name);next.set("file_size",String(extra.size));const res=await uploadTakeoffFile(next);if(!res.ok){notes.push(extra.name+": "+res.error);continue;}done++;notes.push(...res.warnings.map(w=>extra.name+": "+w));}catch(e){notes.push(extra.name+": "+(e instanceof Error?e.message:"Upload failed"));}
-    }
-    setNotice(parts.join(" ")+" "+done+" of "+files.length+" files processed. Review all extraction notes and quantities.");
+    const quantities = [layers && `${layers} quantity layer${layers === 1 ? "" : "s"} read`, added && `${added} new line${added === 1 ? "" : "s"}`, updated && `${updated} updated, overrides kept`].filter(Boolean).join(", ");
+    setNotice(`${done} of ${files.length} file${files.length === 1 ? "" : "s"} uploaded.${quantities ? " " + quantities + "." : ""} Send them for review to sort them.`);
+    if (!done) setError("No files were uploaded. See the notes below.");
     setWarnings(notes);
     setBusy(false);
     formRef.current?.reset();
@@ -82,7 +79,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
     <form ref={formRef} action={onSubmit} className="space-y-3">
       <p className="text-sm text-muted-foreground">
         Site files (KML, KMZ, GeoJSON, shapefile), CAD (DXF; in AutoCAD, Save As DXF for a DWG), a PDF plan set, or a
-        quantity spreadsheet, including a filled-in AHC bid sheet. Upload multiple plan or quantity files together. Only supported geometry and printed quantities are extracted; review revisions and overrides before refreshing pricing.
+        quantity spreadsheet, including a filled-in AHC bid sheet, plus Word documents. Select the whole RFP package at once. Only supported geometry and printed quantities are extracted; review revisions and overrides before refreshing pricing.
       </p>
 
       <div className="flex flex-wrap items-end gap-3">
@@ -92,7 +89,7 @@ export function TakeoffUploader({ opportunityId }: { opportunityId: string }) {
           type="file"
           required
           multiple={!isShapefile}
-          accept=".kml,.kmz,.geojson,.json,.shp,.dxf,.pdf,.xlsx,.xlsm,.xls,.csv"
+          accept=".kml,.kmz,.geojson,.json,.shp,.dxf,.pdf,.xlsx,.xlsm,.xls,.csv,.docx,.doc"
           onChange={(e) => setIsShapefile(e.target.files?.[0]?.name.toLowerCase().endsWith(".shp") ?? false)}
           className="block text-sm text-muted-foreground file:mr-3 file:h-9 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:text-sm file:font-medium hover:file:bg-accent"
         />

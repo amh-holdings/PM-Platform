@@ -755,6 +755,11 @@ async function main(){
   const [{id:layoutDrawing}]=await q<{id:string}>("insert into takeoff_sources(opportunity_id) values($1) returning id",[id(222)]);
   const [{id:layoutLayer}]=await q<{id:string}>("insert into takeoff_layers(source_id) values($1) returning id",[layoutDrawing]);
   const [{id:unrelatedDrawing}]=await q<{id:string}>("insert into takeoff_sources(opportunity_id) values($1) returning id",[opp]);
+  const [{doc_review_status:reviewDefault}]=await q<{doc_review_status:string}>("select doc_review_status from takeoff_sources where id=$1",[unrelatedDrawing]);
+  assert.equal(reviewDefault,"pending");
+  await q("update takeoff_sources set kind='document',doc_review_status='sorted',doc_category='Civil' where id=$1",[unrelatedDrawing]);
+  await assert.rejects(()=>q("update takeoff_sources set doc_review_status='approved' where id=$1",[unrelatedDrawing]));
+  await assert.rejects(()=>q("update takeoff_sources set kind='zip' where id=$1",[unrelatedDrawing]));
   const [{id:unrelatedLayer}]=await q<{id:string}>("insert into takeoff_layers(source_id) values($1) returning id",[unrelatedDrawing]);
   const generatedPath=rapidEngagement+"/"+id(774)+".png";
   await q("set role authenticated");await q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[generatedPath]);

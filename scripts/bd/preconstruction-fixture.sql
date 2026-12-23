@@ -61,7 +61,7 @@ create table public.procurement_order_lines (
 create function public.bd_touch_updated_at() returns trigger language plpgsql as $$begin new.updated_at=now();return new;end$$;
 create trigger rfp_bidders_touch before update on public.rfp_bidders for each row execute function public.bd_touch_updated_at();
 
-create table public.takeoff_sources(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id));
+create table public.takeoff_sources(id uuid primary key default gen_random_uuid(),opportunity_id uuid references public.bd_opportunities(id),kind text not null default 'pdf');
 create table public.takeoff_layers(id uuid primary key default gen_random_uuid(),source_id uuid references public.takeoff_sources(id));
 create table public.takeoff_items(id uuid primary key default gen_random_uuid(),opportunity_id uuid not null references public.bd_opportunities(id),label text,quantity numeric,unit text not null,is_pay_item boolean not null default true,updated_at timestamptz not null default now());
 
