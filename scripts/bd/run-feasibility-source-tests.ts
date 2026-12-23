@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {rapidLifecycle} from "../../src/lib/rapid-lifecycle";
 import {researchAddress} from "../../src/lib/rapid-site-location";
 import {projectBasisChanges} from "../../src/lib/rapid-project-basis";
 import {renderSitePoint} from "../../src/lib/feasibility-layout";
@@ -43,7 +44,14 @@ async function main(){
  const sourceImage=createCanvas(1000,600).toBuffer("image/png");
  const point=await renderSitePoint(40,-75,async()=>new Response(new Uint8Array(sourceImage),{headers:{"content-type":"image/png"}}));
  assert(point&&point.png.length>1000);assert.match(point.url,/USGSNAIPPlus/);
+ const fallback=await renderSitePoint(40,-75,async(url)=>String(url).includes("USGSImageryOnly")?new Response(new Uint8Array(sourceImage),{headers:{"content-type":"image/png"}}):new Response("unavailable",{status:503}));
+ assert(fallback);assert.match(fallback.url,/USGSImageryOnly/);
  assert.equal(await renderSitePoint(40,-75,async()=>new Response("unavailable",{status:503})),null);
+ const lifecycle={projectLinked:false,basisReady:true,feasibilitySelected:true,feasibilityDecision:"hold" as const,assessmentCurrent:true,scopeReviewed:true,hasFeeDraft:false,hasFeeApproval:true,signedService:false,handoffReady:false};
+ assert.equal(rapidLifecycle(lifecycle),"Feasibility · hold");
+ assert.equal(rapidLifecycle({...lifecycle,signedService:true}),"Contracted services");
+ assert.equal(rapidLifecycle({...lifecycle,assessmentCurrent:false}),"Feasibility review");
+ assert.equal(rapidLifecycle({...lifecycle,opportunityStage:"won",projectLinked:true}),"Awarded · delivery");
  console.log("Validated ten public source adapters, address review candidates, revision impact, aerial context and unavailable-source handling without outbound requests.");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -69,6 +69,8 @@ export function publicFeasibilityAdapters(site:Coordinates):Adapter[]{
   read:p=>{const result=object(object(p).result);const names=geographicNames(result.geographies);if(!names)throw Error("Mapped geography unavailable.");return `Mapped geography: ${names}. Confirm applicable permitting and zoning authority directly.`;}});
  const bfe=items.find(item=>item.title==="FEMA base flood elevation screening");
  if(bfe)bfe.alternateUrl=bfe.url.replace("/16/query","/14/query");
+ const aerial=items.find(item=>item.title==="USGS public aerial");
+ if(aerial)aerial.alternateUrl=aerial.url.replace("https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage","https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export");
  const utility=items.find(item=>item.title==="OpenStreetMap nearby utility assets");
  if(utility)utility.alternateUrl=utility.url.replace("https://overpass-api.de","https://overpass.kumi.systems");
  if(site.cookCounty){

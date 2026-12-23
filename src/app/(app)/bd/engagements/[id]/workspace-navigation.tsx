@@ -7,8 +7,8 @@ import { ArrowLeft, PanelLeftClose, PanelLeftOpen, LayoutDashboard, FileText, Ma
 import type { ServiceCode } from "@/lib/service-engagements";
 import { cn } from "@/lib/utils";
 
-export default function WorkspaceNavigation({ id, name, stage, services, children }: {
-  id: string; name: string; stage: string; services: ServiceCode[]; children: ReactNode;
+export default function WorkspaceNavigation({ id, name, stage, pipelineStage, services, children }: {
+  id: string; name: string; stage: string; pipelineStage?:string; services: ServiceCode[]; children: ReactNode;
 }) {
   const path = usePathname(), base = `/bd/engagements/${id}`;
   const [collapsed, setCollapsed] = useState(false);
@@ -42,7 +42,7 @@ export default function WorkspaceNavigation({ id, name, stage, services, childre
     <aside aria-label="Rapid Preconstruction navigation" className="rounded-xl border bg-card lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
       <div className="border-b p-3">
         <div className="flex items-center justify-between gap-1"><Link href="/bd/engagements" aria-label="Engagements" className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="h-4 w-4"/><span className={collapsed ? "lg:sr-only" : undefined}>Engagements</span></Link><button type="button" onClick={() => setCollapsed(v => !v)} className="hidden rounded p-1 hover:bg-muted lg:block" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}>{collapsed ? <PanelLeftOpen className="h-4 w-4"/> : <PanelLeftClose className="h-4 w-4"/>}</button><button type="button" className="rounded border px-2 py-1 text-xs lg:hidden" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(v=>!v)}>{mobileOpen?"Hide workspaces":"Show workspaces"}</button></div>
-        <div className={cn("mt-3", collapsed && "lg:sr-only")}><Link href={base} className="text-sm font-semibold">{name}</Link><div className="mt-2 text-xs font-medium text-blue-700 dark:text-blue-300">{stage}</div></div>
+        <div className={cn("mt-3", collapsed && "lg:sr-only")}><Link href={base} className="text-sm font-semibold">{name}</Link><div className="mt-2 text-xs font-medium text-blue-700 dark:text-blue-300">{stage}</div>{pipelineStage&&<div className="mt-1 text-xs text-muted-foreground">Pipeline: {pipelineStage}</div>}</div>
       </div>
       <nav className={cn("space-y-2 p-2 lg:block",mobileOpen?"block":"hidden")}>{groups.map(group => <div key={group.label}><p className={cn("px-2 py-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground", collapsed && "lg:sr-only")}>{group.label}</p><div className="grid grid-cols-2 gap-0.5 sm:grid-cols-3 lg:grid-cols-1">{group.items.filter(item => item.show).map(({label,route,Icon}) => {
         const href = base + route, active = path === href || (!!route && path.startsWith(href + "/"));

@@ -184,7 +184,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
     await page.getByRole("heading",{name:"Bid packages and quotation coverage"}).waitFor();
     await page.getByLabel("Search procurement quotes").fill("TEST qualified Rapid vendor");
     await page.getByLabel("Quote review filter").selectOption("reviewed");
-    const quoteRow=page.getByRole("row").filter({hasText:"TEST qualified Rapid vendor"});await quoteRow.getByText("80%",{exact:true}).waitFor();
+    const quoteRow=page.getByRole("row").filter({hasText:"TEST qualified Rapid vendor"});await quoteRow.getByRole("cell").filter({hasText:"80%"}).waitFor();
     await page.getByLabel("Search procurement quotes").fill("");await page.getByLabel("Quote review filter").selectOption("all");
     const procurement=form("Retain unsigned procurement draft");await procurement.locator('[name="quote"]').selectOption(quote.id);await procurement.locator('[name="status"]').selectOption("reviewed");
     await fill(procurement,{package:"TEST civil",revision:"1",title:"TEST long lead package",party:"TEST buyer",earliest:"2026-01-05",needed:"2026-03-01",lead_days:"10",source,gaps:"TEST reviewed exclusions"});
@@ -670,6 +670,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
       const scoped=form("Freeze reviewed scope");await fill(scoped,{revision:"TEST scope",review_source:source,delivery_start:"2027-01-04"});
       await scoped.getByRole("button",{name:"Freeze reviewed scope"}).click();
       await ensure("h3","TEST configurable package · Scope TEST scope");
+      await page.locator("summary").filter({hasText:/^TEST Rapid module · 1$/}).click();
+      await page.getByText("TEST reviewed planning assessment",{exact:true}).waitFor();
       const scopeRow=await find("service_package_scopes","engagement_id",rapid.id);
       await page.goto(route(root+"/precon-schedule"));
       const scheduleForm=form("Calculate and freeze schedule");
@@ -757,6 +759,7 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         const handoff=form("Freeze handoff review");await handoff.locator('[name="finance"]').selectOption(finance.id);await fill(handoff,{handoff_revision:"TEST mock handoff",recipient:"TEST prospective contractor",scope_review:source,drawing_review:source,procurement_review:source,risk_review:source,client_summary:"TEST reviewed preliminary commercial package; authority and final design remain pending."});await handoff.getByRole("button",{name:"Freeze handoff review"}).click();await ensure("h2","TEST mock handoff");const frozenHandoff=await find("preaward_handoff_versions","engagement_id",rapid.id);assert.equal(frozenHandoff.snapshot.readiness,"blocked");
       }
       await page.goto(route(root));
+      await page.getByRole("complementary",{name:"Rapid Preconstruction navigation"}).getByText(fixture.slug==="professional"?"Contracted services":"Feasibility · hold",{exact:true}).waitFor();
       await page.getByRole("navigation",{name:"Dashboard view"}).getByRole("link",{name:"Technical"}).click();
       await page.getByRole("heading",{name:"Reviewed RFP data"}).waitFor();
       await page.getByText("Feasibility findings",{exact:true}).waitFor();
