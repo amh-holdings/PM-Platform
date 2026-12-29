@@ -1,4 +1,5 @@
 "use client";
+import { loadPdfJs } from "@/lib/pdfjs-browser";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -48,8 +49,7 @@ export function PdfMeasure({ opportunityId, sourceId, url, name }: { opportunity
     let loaded: Pdf | null = null;
     void (async () => {
       try {
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const pdfjs = await loadPdfJs();
         const r = await fetch(url);
         if (!r.ok) throw Error("Could not read the PDF.");
         loaded = await pdfjs.getDocument({ data: new Uint8Array(await r.arrayBuffer()) }).promise;

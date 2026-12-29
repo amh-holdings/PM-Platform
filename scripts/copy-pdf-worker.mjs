@@ -20,16 +20,21 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const source = join(root, "node_modules/pdfjs-dist/build/pdf.worker.min.mjs");
-const target = join(root, "public/pdf.worker.min.mjs");
+// The library itself goes beside the worker. Under Next 14's webpack the
+// bundled pdfjs-dist 5 fails in the browser with "Object.defineProperty called
+// on non-object", so the takeoff viewers load it by path (src/lib/pdfjs-browser.ts).
+const files = ["pdf.worker.min.mjs", "pdf.min.mjs"];
 
 try {
-  mkdirSync(dirname(target), { recursive: true });
-  copyFileSync(source, target);
+  for (const file of files) {
+    const target = join(root, "public", file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(root, "node_modules/pdfjs-dist/build", file), target);
+  }
   const version = JSON.parse(
     readFileSync(join(root, "node_modules/pdfjs-dist/package.json"), "utf8"),
   ).version;
-  console.log(`pdf.js worker ${version} -> public/pdf.worker.min.mjs`);
+  console.log(`pdf.js ${version} -> public/pdf.min.mjs, public/pdf.worker.min.mjs`);
 } catch (err) {
   // Never fail the build over this. The markup tool is one feature; the rest
   // of the app does not need the worker, and a missing one reports itself

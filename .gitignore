@@ -69,3 +69,4 @@ scripts/_backups/
 
 # Copied from node_modules by scripts/copy-pdf-worker.mjs before dev/build.
 public/pdf.worker.min.mjs
+public/pdf.min.mjs
