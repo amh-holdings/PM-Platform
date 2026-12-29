@@ -678,6 +678,8 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         const sheet=await PDFDocument.create();const sheetPage=sheet.addPage([2592,1728]);
         sheetPage.drawLine({start:{x:100,y:1628},end:{x:244,y:1628},thickness:1});
         sheetPage.drawText('SCALE: 1" = 75\'-0"',{x:2100,y:100,size:12,font:await sheet.embedFont(StandardFonts.Helvetica)});
+        // The reload above folded the upload panel away; open it again.
+        await page.locator("summary").filter({hasText:"Upload RFP drawings and quantity documents"}).click();
         await uploadForm.locator('[name="file"]').setInputFiles({name:"TEST site plan.pdf",mimeType:"application/pdf",buffer:Buffer.from(await sheet.save())});
         await uploadForm.getByRole("button",{name:"Upload",exact:true}).click();
         await page.getByText("1 of 1 file uploaded",{exact:false}).waitFor();
