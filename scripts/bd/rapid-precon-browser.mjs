@@ -701,10 +701,12 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
           throw Error("Measure viewer did not draw. alerts="+JSON.stringify(alerts)+" toolbar="+groupCount+" canvases="+canvasCount+" console="+JSON.stringify(consoleLines.slice(-15))+" cause="+e.message.split("\n")[0]);
         }finally{page.off("console",onConsole);page.off("pageerror",onPageError)}
         await page.getByLabel("Drawing scale").selectOption("75");
+        // Click on the sheet itself, so Playwright scrolls it into view first.
+        await layer.scrollIntoViewIfNeeded();
         const box=await layer.boundingBox();
-        const at=(x,y)=>({x:box.x+x/2592*box.width,y:box.y+y/1728*box.height});
-        let p=at(100,100);await page.mouse.click(p.x,p.y);
-        p=at(244,100);await page.mouse.click(p.x,p.y);
+        const at=(x,y)=>({position:{x:x/2592*box.width,y:y/1728*box.height}});
+        await layer.click(at(100,100));
+        await layer.click(at(244,100));
         await page.getByLabel("What this measures").selectOption("FENCE");
         await page.getByLabel("Measurement name").fill("TEST fence");
         await page.getByRole("button",{name:"Save to takeoff"}).click();
