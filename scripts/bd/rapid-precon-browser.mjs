@@ -688,9 +688,18 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         await page.getByRole("group",{name:"PDF mode"}).getByRole("button",{name:"Measure"}).click();
         const layer=page.getByRole("img",{name:"Measurement layer"});
         // The dev server compiles pdf.js the first time it is asked for, which can take a while.
-        const viewerAlert=page.getByRole("alert").filter({hasText:/PDF|sheet|worker/i});
-        await layer.or(viewerAlert).first().waitFor({timeout:60000});
-        if(await viewerAlert.count())throw Error("Measure viewer error: "+await viewerAlert.first().innerText());
+        const consoleLines=[];const onConsole=m=>{if(m.type()==="error"||m.type()==="warning")consoleLines.push(m.type()+": "+m.text().slice(0,300))};
+        const onPageError=e=>consoleLines.push("pageerror: "+String(e).slice(0,300));
+        page.on("console",onConsole);page.on("pageerror",onPageError);
+        try{
+          await page.getByRole("group",{name:"Measure tool"}).waitFor({timeout:30000});
+          await layer.waitFor({timeout:60000});
+        }catch(e){
+          const alerts=await page.getByRole("alert").allInnerTexts();
+          const groupCount=await page.getByRole("group",{name:"Measure tool"}).count();
+          const canvasCount=await page.locator("canvas").count();
+          throw Error("Measure viewer did not draw. alerts="+JSON.stringify(alerts)+" toolbar="+groupCount+" canvases="+canvasCount+" console="+JSON.stringify(consoleLines.slice(-15))+" cause="+e.message.split("\n")[0]);
+        }finally{page.off("console",onConsole);page.off("pageerror",onPageError)}
         await page.getByLabel("Drawing scale").selectOption("75");
         const box=await layer.boundingBox();
         const at=(x,y)=>({x:box.x+x/2592*box.width,y:box.y+y/1728*box.height});
