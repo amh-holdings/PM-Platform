@@ -687,7 +687,10 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         await page.getByRole("button",{name:/^TEST site plan\.pdf/}).first().click();
         await page.getByRole("group",{name:"PDF mode"}).getByRole("button",{name:"Measure"}).click();
         const layer=page.getByRole("img",{name:"Measurement layer"});
-        await layer.waitFor();
+        // The dev server compiles pdf.js the first time it is asked for, which can take a while.
+        const viewerAlert=page.getByRole("alert").filter({hasText:/PDF|sheet|worker/i});
+        await layer.or(viewerAlert).first().waitFor({timeout:60000});
+        if(await viewerAlert.count())throw Error("Measure viewer error: "+await viewerAlert.first().innerText());
         await page.getByLabel("Drawing scale").selectOption("75");
         const box=await layer.boundingBox();
         const at=(x,y)=>({x:box.x+x/2592*box.width,y:box.y+y/1728*box.height});
