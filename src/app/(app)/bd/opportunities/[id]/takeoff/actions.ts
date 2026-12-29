@@ -11,8 +11,9 @@ import { ingestGeoFile, isSupportedGeoFile, PARSER_VERSION } from "@/lib/geo/ing
 import { can, toEffectiveRole } from "@/lib/roles";
 import { readDbRole } from "@/lib/roles-server";
 import { createClient } from "@/lib/supabase/server";
-import { TAKEOFF_BUCKET, itemMatchKey, planItems, settleScopes } from "@/lib/takeoff";
-import { takeoffClient, type TakeoffClient } from "@/lib/takeoff-db";
+import { TAKEOFF_BUCKET, itemMatchKey, planItems } from "@/lib/takeoff";
+import { settle, writeRows } from "@/lib/takeoff-write";
+import { takeoffClient } from "@/lib/takeoff-db";
 import { SCOPE_BY_CODE } from "@/lib/geo/scopes";
 import { DEFAULT_SIZE_RULES, RULE_META, SIZE_LAYER, changedRules, estimateFromSize, type SizeRules } from "@/lib/takeoff-size";
 import { loadSizeRules } from "@/lib/takeoff-rules";
@@ -168,98 +169,18 @@ export async function uploadTakeoffFile(formData: FormData): Promise<TakeoffResu
   // A printed document without recognized quantities is still a valid source document.
   if (!result.rows.length) { paths(opportunityId); revalidatePath("/bd/opportunities/"+opportunityId+"/registers"); return {ok:true,layers:0,added:0,updated:0,warnings:[...result.warnings,"Source retained. No quantities verified."]}; }
   // Layers and shapes, recording which layer each measured row came from.
-  const incoming = [];
-  for (const row of result.rows) {
-    const { data: layer, error: layerError } = await db
-      .from("takeoff_layers")
-      .insert({
-        source_id: source.id,
-        name: row.layerName,
-        cad_layer: row.cadLayer,
-        geometry_type: row.geometryType,
-        feature_count: row.featureCount,
-      })
-      .select("id")
-      .single();
-    if (layerError || !layer) return { ok: false, error: layerError?.message ?? "Could not save a layer." };
+  const written = await writeRows(db, opportunityId, result.rows, {
+    source: { id: source.id, kind: result.kind, fileName: result.fileName },
+    computation: {
+      method: result.kind === "dxf" ? "dxf_planar_feet" : result.kind === "pdf" || result.kind === "spreadsheet" ? "printed" : "geodesic_wgs84",
+      engine: "geographiclib",
+      parser_version: PARSER_VERSION,
+    },
+  });
+  if (!written.ok) return { ok: false, error: written.error };
+  const { added, updated } = written;
 
-    const features = row.features
-      .filter((f) => f.geometry)
-      .map((f) => ({
-        layer_id: layer.id,
-        geojson: f.geometry as never,
-        properties: (f.properties ?? {}) as never,
-      }));
-    if (features.length > 0) {
-      const { error } = await db.from("takeoff_features").insert(features);
-      if (error) return { ok: false, error: error.message };
-    }
-
-    if (row.scope) {
-      incoming.push({
-        matchKey: itemMatchKey(row.scope.code, row.layerName),
-        derivedQuantity: row.quantity,
-        layerId: layer.id,
-        scope: row.scope,
-        isPayItem: row.isPayItem,
-        computation: {
-          source_id: source.id,
-          source_kind: result.kind,
-          method: result.kind === "dxf" ? "dxf_planar_feet" : result.kind === "pdf" || result.kind === "spreadsheet" ? "printed" : "geodesic_wgs84",
-          engine: "geographiclib",
-          parser_version: PARSER_VERSION,
-          source_file: result.fileName,
-          confidence: row.confidence,
-          features_kept: row.featureCount,
-          duplicates_removed: row.issues.filter((i) => i.kind === "exact_duplicate").length,
-          naive_quantity: row.naiveQuantity,
-          issues: row.issues,
-        },
-      });
-    }
-  }
-
-  const { data: existing } = await db
-    .from("takeoff_items")
-    .select("id, match_key, derived_quantity")
-    .eq("opportunity_id", opportunityId);
-
-  let added = 0;
-  let updated = 0;
-  for (const step of planItems(existing ?? [], incoming)) {
-    const r = step.row;
-    if (step.kind === "update") {
-      // derived moves to the new measurement; manual_override is not touched.
-      const { error } = await db
-        .from("takeoff_items")
-        .update({
-          layer_id: r.layerId,
-          derived_quantity: r.derivedQuantity,
-          previous_derived_quantity: step.previousDerived,
-          is_pay_item: r.isPayItem,
-          computation: r.computation as never,
-        })
-        .eq("id", step.id);
-      if (error) return { ok: false, error: error.message };
-      updated++;
-    } else {
-      const { error } = await db.from("takeoff_items").insert({
-        opportunity_id: opportunityId,
-        layer_id: r.layerId,
-        match_key: r.matchKey,
-        scope_code: r.scope.code,
-        label: r.scope.label,
-        unit: r.scope.unit,
-        derived_quantity: r.derivedQuantity,
-        is_pay_item: r.isPayItem,
-        computation: r.computation as never,
-      });
-      if (error) return { ok: false, error: error.message };
-      added++;
-    }
-  }
-
-  await settle(db, opportunityId, { id: source.id, kind: result.kind }, incoming.filter((r) => r.isPayItem).map((r) => r.scope.code));
+  await settle(db, opportunityId, { id: source.id, kind: result.kind }, written.scopes);
 
   paths(opportunityId);
   return { ok: true, layers: result.rows.length, added, updated, warnings: result.warnings };
@@ -300,40 +221,6 @@ export async function deleteTakeoffItem(formData: FormData): Promise<{ ok: true 
 
   paths(opportunityId);
   return { ok: true };
-}
-
-/**
- * One source counts per scope (settleScopes in src/lib/takeoff.ts): CAD over map files
- * over PDF over spreadsheet over size, and the newer of two of the same kind. Lines that
- * stop counting stay on the page, marked with what replaced them.
- */
-async function settle(db: TakeoffClient, opportunityId: string, fresh: { id: string; kind: string }, scopes: string[]) {
-  if (!scopes.length) return;
-  const { data } = await db
-    .from("takeoff_items")
-    .select("id, scope_code, is_pay_item, computation")
-    .eq("opportunity_id", opportunityId)
-    .eq("is_pay_item", true)
-    .in("scope_code", Array.from(new Set(scopes)));
-  const items = (data ?? []).map((i) => {
-    const c = (i.computation ?? {}) as { source_id?: string; source_kind?: string; method?: string };
-    return {
-      id: i.id,
-      scope_code: i.scope_code,
-      is_pay_item: i.is_pay_item,
-      source_id: c.source_id ?? null,
-      source_kind: c.source_kind ?? (c.method === "from_size" ? "size" : null),
-      computation: c,
-    };
-  });
-  const { retire } = settleScopes(items, fresh, scopes);
-  for (const r of retire) {
-    const item = items.find((i) => i.id === r.id)!;
-    await db
-      .from("takeoff_items")
-      .update({ is_pay_item: false, computation: { ...item.computation, replaced_by: r.by } as never })
-      .eq("id", r.id);
-  }
 }
 
 export type SizeResult = { ok: true; added: number; updated: number; skipped: string[] } | { ok: false; error: string };

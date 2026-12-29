@@ -3,6 +3,7 @@ import {readFile,writeFile,mkdtemp,mkdir,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import * as XLSX from "xlsx";
+import {PDFDocument,StandardFonts} from "pdf-lib";
 
 export async function exerciseRapidPreconBrowser({page,db,app,client,check,activeReviewerId}){
   const source="https://example.invalid/rapid-precon-fixture";
@@ -672,6 +673,74 @@ export async function exerciseRapidPreconBrowser({page,db,app,client,check,activ
         const preview=page.frameLocator('iframe[title="Preview TEST RFP/TEST cover.csv"]');
         await preview.getByText("TEST",{exact:true}).first().waitFor();
         await rm(folderDir,{recursive:true,force:true});
+
+        // Measuring by hand on a PDF sheet: scale, two clicks, save to the takeoff.
+        const sheet=await PDFDocument.create();const sheetPage=sheet.addPage([2592,1728]);
+        sheetPage.drawLine({start:{x:100,y:1628},end:{x:244,y:1628},thickness:1});
+        sheetPage.drawText('SCALE: 1" = 75\'-0"',{x:2100,y:100,size:12,font:await sheet.embedFont(StandardFonts.Helvetica)});
+        // The reload above folded the upload panel away; open it again.
+        await page.locator("summary").filter({hasText:"Upload RFP drawings and quantity documents"}).click();
+        await uploadForm.locator('[name="file"]').setInputFiles({name:"TEST site plan.pdf",mimeType:"application/pdf",buffer:Buffer.from(await sheet.save())});
+        await uploadForm.getByRole("button",{name:"Upload",exact:true}).click();
+        await page.getByText("1 of 1 file uploaded",{exact:false}).waitFor();
+        await page.reload();
+        await page.getByRole("button",{name:/^TEST site plan\.pdf/}).first().click();
+        await page.getByRole("group",{name:"PDF mode"}).getByRole("button",{name:"Measure"}).click();
+        const layer=page.getByRole("img",{name:"Measurement layer"});
+        // The dev server compiles pdf.js the first time it is asked for, which can take a while.
+        const consoleLines=[];const onConsole=m=>{if(m.type()==="error"||m.type()==="warning")consoleLines.push(m.type()+": "+m.text().slice(0,300))};
+        const onPageError=e=>consoleLines.push("pageerror: "+String(e).slice(0,300));
+        page.on("console",onConsole);page.on("pageerror",onPageError);
+        try{
+          await page.getByRole("group",{name:"Measure tool"}).waitFor({timeout:30000});
+          await layer.waitFor({timeout:60000});
+        }catch(e){
+          const alerts=await page.getByRole("alert").allInnerTexts();
+          const groupCount=await page.getByRole("group",{name:"Measure tool"}).count();
+          const canvasCount=await page.locator("canvas").count();
+          throw Error("Measure viewer did not draw. alerts="+JSON.stringify(alerts)+" toolbar="+groupCount+" canvases="+canvasCount+" console="+JSON.stringify(consoleLines.slice(-15))+" cause="+e.message.split("\n")[0]);
+        }finally{page.off("console",onConsole);page.off("pageerror",onPageError)}
+        await page.getByLabel("Drawing scale").selectOption("75");
+        // Click on the sheet itself, so Playwright scrolls it into view first.
+        await layer.scrollIntoViewIfNeeded();
+        const box=await layer.boundingBox();
+        const at=(x,y)=>({position:{x:x/2592*box.width,y:y/1728*box.height}});
+        await layer.click(at(100,100));
+        await layer.click(at(244,100));
+        await page.getByLabel("What this measures").selectOption("FENCE");
+        await page.getByLabel("Measurement name").fill("TEST fence");
+        await page.getByRole("button",{name:"Save to takeoff"}).click();
+        await page.getByText(/Saved 1\d\d\.\d LF of /).waitFor();
+        const manual=(await db.from("takeoff_items").select("*").eq("opportunity_id",opp.id).eq("scope_code","FENCE")).data;
+        assert.equal(manual.length,1);
+        assert.equal(manual[0].computation.method,"pdf_manual");
+        assert.equal(manual[0].needs_review,false,"a hand measurement is accepted as made");
+        assert(Math.abs(Number(manual[0].derived_quantity)-150)<3,"2 paper inches at 1\" = 75' is 150 ft: "+manual[0].derived_quantity);
+
+        // A drawing the review job measured becomes proposed lines on the next page load,
+        // and stays off the bid until accepted.
+        const square=(layer,x,y,w,h)=>({layer,kind:"area",pts:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]],length:2*(w+h),area:w*h});
+        const measured=await seed("takeoff_sources",{opportunity_id:opp.id,kind:"pdf",file_name:"TEST RFP/Civil/TEST measured plan.pdf",storage_path:opp.id+"/TEST-measured-plan.pdf",doc_review_status:"sorted",doc_category:"Civil",doc_facts:{facts:{modules:30,mw_dc:5}}});
+        const measurePath=opp.id+"/measure/"+measured.id+".json";
+        const json={version:"pdf-vector-1",status:"measured",note:"",warnings:[],pages:[{page:1,width_pt:2592,height_pt:1728,scale_ft_per_in:75,scale_text:'1" = 75\'',scales:[],layers:[],
+          shapes:[square("Base|Fence",100,100,400,300),...Array.from({length:30},(_,i)=>square("Base|Modules",120+(i%10)*4,120+Math.floor(i/10)*9,3.4,7.1))]}]};
+        assert.ifError((await db.storage.from("takeoff-files").upload(measurePath,Buffer.from(JSON.stringify(json)),{contentType:"application/json",upsert:true})).error);
+        assert.ifError((await db.from("takeoff_sources").update({measure_status:"measured",measure_path:measurePath}).eq("id",measured.id)).error);
+        await page.reload();
+        await page.getByText(/Added \d+ proposed quantit/).waitFor();
+        const proposedRows=(await db.from("takeoff_items").select("*").eq("opportunity_id",opp.id).eq("computation->>method","pdf_vector")).data;
+        const mods=proposedRows.find(r=>r.scope_code==="MODULE"),drawnFence=proposedRows.find(r=>r.scope_code==="FENCE");
+        assert(mods&&mods.needs_review&&Number(mods.derived_quantity)===30,"30 modules proposed");
+        assert(drawnFence&&!drawnFence.is_pay_item,"the hand-measured fence outranks the drawing's fence");
+        await page.goto(route(`/bd/opportunities/${opp.id}/takeoff`));
+        await page.getByText("Cross-checks between sources").waitFor();
+        await page.getByRole("button",{name:"Accept all 1"}).click();
+        await page.getByText("Proposed, not on the bid yet").waitFor({state:"detached"});
+        assert.equal((await db.from("takeoff_items").select("needs_review").eq("id",mods.id).single()).data.needs_review,false);
+        await db.from("takeoff_items").delete().eq("opportunity_id",opp.id).in("scope_code",["FENCE","MODULE"]);
+        await db.from("takeoff_sources").delete().eq("id",measured.id);
+        await page.goto(route(root+"/intake"));
+        await page.locator("summary").filter({hasText:"Upload RFP drawings and quantity documents"}).click();
       }
       await page.getByLabel("Choose RFP source").selectOption(doc.id);
       await page.getByRole("button",{name:"Prepare review",exact:true}).click();

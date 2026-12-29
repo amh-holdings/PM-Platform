@@ -5,10 +5,12 @@ import {INTAKE_CATEGORIES} from "@/lib/intake-categories";
 import {setDocumentCategory} from "./review-actions";
 import {DocumentPreview} from "./document-preview";
 import {FileText,Columns2,PanelLeftClose,PanelLeftOpen} from "lucide-react";
-type Row={id:string;name:string;kind:string;date:string;warnings:string[];group:string;note:string|null;copies:string[];supersededBy:string|null;revisionNote:string|null};
+type Row={id:string;name:string;kind:string;date:string;warnings:string[];group:string;note:string|null;copies:string[];supersededBy:string|null;revisionNote:string|null;measureStatus?:string|null;measureNote?:string|null};
+const MEASURE_LABEL:Record<string,string>={measured:"Drawing measured; adding its quantities to the takeoff.",imported:"Quantities from this drawing are in the takeoff as proposals.",no_layers:"No CAD layers in this PDF. Use Measure to take quantities by hand.",no_scale:"CAD layers found but no drawing scale. Use Measure and set the scale.",failed:"Automatic measuring failed. Use Measure to take quantities by hand."};
+const DRAWING_GROUPS=["Civil","Structural","Mechanical","Electrical","Geotechnical","Environmental & permitting","Interconnection & utility","Addenda & clarifications","Other reference"];
 const GROUPS=["Review pending","Review in progress","Needs a look",...INTAKE_CATEGORIES];
 const reviewed=(g:string)=>(INTAKE_CATEGORIES as readonly string[]).includes(g)||g==="Needs a look";
-export function SourceViewer({rows,opportunityId}:{rows:Row[];opportunityId:string}){
+export function SourceViewer({rows,opportunityId,initialMeasure=false}:{rows:Row[];opportunityId:string;initialMeasure?:boolean}){
  const router=useRouter(),[moving,startMoving]=useTransition(),[moveError,setMoveError]=useState("");
  const [selected,setSelected]=useState(""),[compare,setCompare]=useState(""),[query,setQuery]=useState(""),[filter,setFilter]=useState("All"),[collapsed,setCollapsed]=useState(false),[showOld,setShowOld]=useState(false);
  const row=rows.find(r=>r.id===selected),other=rows.find(r=>r.id===compare),pdfs=rows.filter(r=>r.kind==="pdf");
@@ -35,11 +37,12 @@ export function SourceViewer({rows,opportunityId}:{rows:Row[];opportunityId:stri
      <p className="text-xs text-muted-foreground">{row.date} / {row.kind.toUpperCase()}</p>
      {row.supersededBy&&<p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Superseded by {row.supersededBy}{row.revisionNote?`. ${row.revisionNote}`:""}</p>}
      {row.note&&<p className="mt-1 text-xs text-muted-foreground">Review: {row.note}</p>}
+     {row.measureStatus&&(row.measureStatus!=="no_layers"||DRAWING_GROUPS.includes(row.group))&&<p className="mt-1 text-xs text-muted-foreground">Takeoff: {MEASURE_LABEL[row.measureStatus]??row.measureStatus}{row.measureNote&&row.measureStatus!=="no_layers"?` ${row.measureNote}`:""}</p>}
      {row.copies.length>0&&<p className="mt-1 text-xs text-muted-foreground">Also uploaded as: {row.copies.join(", ")}</p>}
      {reviewed(row.group)&&<label className="mt-2 flex items-center gap-2 text-xs"><span>Category</span><select aria-label={"Category for "+row.name} disabled={moving} value={(INTAKE_CATEGORIES as readonly string[]).includes(row.group)?row.group:""} className="rounded-md border bg-background p-1.5 text-xs" onChange={e=>move(e.target.value)}>{!(INTAKE_CATEGORIES as readonly string[]).includes(row.group)&&<option value="">Choose category</option>}{INTAKE_CATEGORIES.map(c=><option key={c} value={c}>{c}</option>)}</select></label>}
      {moveError&&<p role="alert" className="mt-1 text-xs text-red-600">{moveError}</p>}
     </div></div>
-    <DocumentPreview opportunityId={opportunityId} file={{id:row.id,name:row.name}} compareWith={other?{id:other.id,name:other.name}:null}/>
+    <DocumentPreview opportunityId={opportunityId} file={{id:row.id,name:row.name}} compareWith={other?{id:other.id,name:other.name}:null} measure={initialMeasure}/>
     {row.warnings.length>0&&<details className="p-3 text-xs text-amber-700 dark:text-amber-300"><summary>{row.warnings.length} extraction notes</summary>{row.warnings.map((w,i)=><p key={i}>{w}</p>)}</details>}
    </>:<div className="grid min-h-[300px] place-items-center p-8 text-center"><div><FileText className="mx-auto h-8 w-8 text-muted-foreground"/><p className="mt-3 font-semibold">Select a source document</p><p className="mt-1 text-xs text-muted-foreground">PDF, Word and Excel files open here.</p></div></div>}</div>
   </div></div>;

@@ -58,10 +58,11 @@ const migrationHint = (m: string) =>
 async function takeoffQuantities(oppId: string) {
   const { data } = await bidSheetClient(createClient())
     .from("takeoff_items")
-    .select("scope_code, quantity, unit, is_pay_item, label")
+    .select("*")
     .eq("opportunity_id", oppId);
   const unitOf = new Map(CATALOG.map((l) => [l.code, l.uom]));
-  return quantitiesFromTakeoff(data ?? [], (scope) => {
+  // Lines proposed from a drawing are not on the bid until someone accepts them (0165).
+  return quantitiesFromTakeoff((data ?? []).filter((i) => i.needs_review !== true), (scope) => {
     const code = SCOPE_BY_CODE.get(scope)?.bidCode ?? null;
     return { code, unit: code ? (unitOf.get(code) ?? null) : null };
   });

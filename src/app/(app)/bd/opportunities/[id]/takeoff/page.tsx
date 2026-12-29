@@ -14,6 +14,8 @@ import { getEffectiveRole } from "@/lib/roles-server";
 import { Card, Empty } from "../../../_components/fields";
 import { TakeoffTable, type TakeoffRow } from "./takeoff-table";
 import { SizeEstimateForm } from "./size-estimate-form";
+import { crossChecks, type DocFacts } from "@/lib/takeoff-checks";
+import { formatQuantity } from "@/lib/takeoff";
 
 export const metadata = { title: "Takeoff - Business Development" };
 
@@ -73,14 +75,28 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
       bidUnit: SCOPE_BY_CODE.get(i.scope_code)?.bidUnit ?? null,
       layerName: layer?.name ?? null,
       cadLayer: layer?.cad_layer ?? null,
+      needs_review: i.needs_review === true,
     };
   });
+
+  // The same fact from every source that states it: bid record, PVsyst, drawings, size estimate.
+  const checks = crossChecks({
+    bidMwDc: opp.size_mw_dc == null ? null : Number(opp.size_mw_dc),
+    docs: (sources.data ?? [])
+      .filter((s) => !s.doc_superseded_by && s.doc_facts)
+      .map((s) => ({ file: s.file_name, facts: s.doc_facts as DocFacts })),
+    items: (items.data ?? []).map((i) => {
+      const c = (i.computation ?? {}) as { source_file?: string; method?: string };
+      return { scope_code: i.scope_code, derived_quantity: i.derived_quantity, file: c.source_file ?? null, method: c.method ?? null };
+    }),
+  });
+  const proposedCount = rows.filter((r) => r.is_pay_item && r.needs_review).length;
 
   return (
     <div className="space-y-6">
       <header><p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Quantity development</p><h1 className="mt-1 text-3xl font-semibold tracking-tight">Takeoff workspace</h1><p className="mt-1 text-sm text-muted-foreground">Verify source drawings, quantities and manual overrides before refreshing the estimate.</p></header>
     <FeasibilityContext opportunityId={opp.id}/>
-      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 text-foreground sm:grid-cols-4">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item).length},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-muted-foreground">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
+      <section className="grid grid-cols-2 gap-4 rounded-2xl border border-border bg-card p-4 text-foreground sm:grid-cols-5">{[{label:"Pay items",n:rows.filter(r=>r.is_pay_item&&!r.needs_review).length},{label:"Proposed from drawings",n:proposedCount},{label:"Mapped pay items",n:rows.filter(r=>r.is_pay_item&&r.bidCode).length},{label:"Manual overrides",n:rows.filter(r=>r.manual_override!=null).length},{label:"Source files",n:sources.data?.length??0}].map(x=><div key={x.label}><p className="text-xs uppercase tracking-wider text-muted-foreground">{x.label}</p><p className="mt-1 text-3xl font-semibold tabular-nums">{items.error||sources.error?"-":x.n}</p></div>)}</section>
 
       {notReady ? (
         <Card>
@@ -100,7 +116,37 @@ export default async function TakeoffPage({ params }: { params: { id: string } }
             />
           </div></details>
 
-          <SourceLibrary opportunityId={opp.id}/>
+          {checks.length > 0 && (
+            <Card title="Cross-checks between sources">
+              <p className="mb-2 text-xs text-muted-foreground">The same quantity from every document that states it. When they differ, one source is out of date; settle which before pricing.</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <tbody>
+                    {checks.map((c) => (
+                      <tr key={c.key} className="border-t align-top">
+                        <td className="px-3 py-2 font-medium">{c.label}</td>
+                        <td className="px-3 py-2">
+                          {c.values.map((v, i) => (
+                            <div key={i} className="text-xs">
+                              <span className="tabular-nums font-medium">{c.unit.startsWith("MW") ? `${v.value.toFixed(3)} ${c.unit}` : c.unit === "W" ? `${Math.round(v.value)} W` : formatQuantity(v.value, c.unit)}</span>{" "}
+                              <span className="text-muted-foreground">{v.source}</span>
+                            </div>
+                          ))}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <span className={"rounded px-2 py-0.5 text-xs font-medium " + (c.status === "agree" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>
+                            {c.status === "agree" ? "Agree" : `Differ by ${Math.round(c.spread * 100)}%`}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
+          <SourceLibrary opportunityId={opp.id} measure/>
           <QuantityAssembly/>
           <AssemblyLibrary opportunityId={opp.id}/>
           <Card title="Bid quantities">

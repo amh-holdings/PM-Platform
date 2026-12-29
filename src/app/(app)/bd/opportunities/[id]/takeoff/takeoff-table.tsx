@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { formatQuantity } from "@/lib/takeoff";
 import { deleteTakeoffItem, setQuantityOverride } from "./actions";
+import { acceptTakeoffItems } from "./drawing-actions";
 
 export type TakeoffRow = {
   id: string;
@@ -23,6 +24,8 @@ export type TakeoffRow = {
   bidUnit: string | null;
   layerName: string | null;
   cadLayer: string | null;
+  /** Proposed from a drawing by the review job; off the bid until accepted. */
+  needs_review?: boolean;
 };
 
 type Computation = {
@@ -34,6 +37,9 @@ type Computation = {
   source_file?: string;
   duplicates_removed?: number;
   naive_quantity?: number | null;
+  page?: number;
+  scale_text?: string;
+  tool?: string;
   issues?: Array<{ kind: string; detail: string }>;
 };
 
@@ -55,6 +61,7 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
   const visible=items.filter(i=>(i.label+" "+(i.bidCode??"")).toLowerCase().includes(query.toLowerCase())&&(!changedOnly||i.manual_override!=null||(i.previous_derived_quantity!=null&&Number(i.previous_derived_quantity)!==Number(i.derived_quantity))));
   const billable = visible.filter((i) => i.is_pay_item);
   const reference = visible.filter((i) => !i.is_pay_item);
+  const proposed = items.filter((i) => i.needs_review && i.is_pay_item);
 
   async function run(fn: (fd: FormData) => Promise<{ ok: boolean; error?: string }>, fd: FormData, item: TakeoffRow) {
     setError(null);
@@ -69,6 +76,16 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
     startTransition(() => router.refresh());
   }
 
+  async function accept(ids: string[]) {
+    setError(null);
+    const r = await acceptTakeoffItems(opportunityId, ids);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    startTransition(() => router.refresh());
+  }
+
   function source(item: TakeoffRow) {
     const comp = (item.computation ?? {}) as Computation;
     if (comp.method === "from_size") {
@@ -78,7 +95,21 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
             From size
           </span>
           {comp.formula}
-          {(comp.replaced_by_measured || comp.replaced_by) && <> &middot; replaced by the {comp.replaced_by ?? "measured"} quantity</>}
+          {(comp.replaced_by_measured || comp.replaced_by) && <>, replaced by the {comp.replaced_by ?? "measured"} quantity</>}
+        </div>
+      );
+    }
+    if (comp.method === "pdf_vector" || comp.method === "pdf_manual") {
+      const manual = comp.method === "pdf_manual";
+      return (
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          <span className={"mr-1.5 inline-block rounded px-1.5 py-0.5 font-medium " + (manual ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" : "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200")}>
+            {manual ? "Measured by hand" : "From drawing"}
+          </span>
+          {manual ? item.layerName : <>layer <span className="font-mono">{(item.cadLayer ?? item.layerName ?? "").split(/[$|]/).pop()}</span></>}
+          {comp.source_file && <>, {comp.source_file.split("/").pop()}</>}
+          {comp.page && <>, sheet {comp.page}</>}
+          {comp.replaced_by && <>, not counted: replaced by the {comp.replaced_by}</>}
         </div>
       );
     }
@@ -92,8 +123,8 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
         ) : (
           item.layerName
         )}
-        {comp.source_file && <> &middot; {comp.source_file}</>}
-        {comp.replaced_by && <> &middot; replaced by the {comp.replaced_by} quantity</>}
+        {comp.source_file && <>, {comp.source_file}</>}
+        {comp.replaced_by && <>, replaced by the {comp.replaced_by} quantity</>}
         {comp.confidence && comp.confidence !== "high" && comp.confidence !== "estimate" && (
           <span className="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             {comp.confidence} confidence
@@ -145,6 +176,11 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
           <div className="font-medium">
             {item.bidCode && <span className="mr-2 font-mono text-xs text-muted-foreground">{item.bidCode}</span>}
             {item.label}
+            {item.needs_review && (
+              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                Proposed, not on the bid yet
+              </span>
+            )}
             {item.bidUnit === "LS" && (
               <span className="ml-2 text-xs font-normal text-muted-foreground">priced LS, quantity is the basis</span>
             )}
@@ -189,6 +225,11 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
         </td>
         <td className="px-3 py-2 text-right font-medium tabular-nums">{item.quantity==null?"Missing":formatQuantity(item.quantity, item.unit)}</td>
         <td className="px-3 py-2 text-right">
+          {item.needs_review && (
+            <button type="button" onClick={() => void accept([item.id])} className="mb-1 block w-full rounded bg-primary px-2 py-1 text-xs font-medium text-primary-foreground">
+              Accept
+            </button>
+          )}
           <form
             action={(fd) => {
               if (window.confirm(`Remove ${item.label} from this bid's takeoff?`)) void run(deleteTakeoffItem, fd, item);
@@ -204,6 +245,16 @@ export function TakeoffTable({ opportunityId, items }: { opportunityId: string; 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3"><input aria-label="Search quantities" placeholder="Search scope or code" value={query} onChange={e=>setQuery(e.target.value)} className="rounded-md border bg-background px-3 py-2 text-sm"/><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={changedOnly} onChange={e=>setChangedOnly(e.target.checked)}/> Changed / overridden only</label></div>
+      {proposed.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          <span>
+            {proposed.length} quantit{proposed.length === 1 ? "y was" : "ies were"} read off the drawings and {proposed.length === 1 ? "is" : "are"} waiting for review. Check each against the sheet (Measure in the document viewer draws them over it), then accept. Until then the bid sheet does not use them.
+          </span>
+          <button type="button" onClick={() => void accept(proposed.map((i) => i.id))} className="rounded bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">
+            Accept all {proposed.length}
+          </button>
+        </div>
+      )}
       {error && (
         <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
           {error}

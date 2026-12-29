@@ -112,10 +112,11 @@ export default async function OpportunityPage({
   // Errors (e.g. 0096 not applied yet) leave the row showing its empty state.
   const takeoff = await takeoffClient(supabase)
     .from("takeoff_items")
-    .select("id")
+    .select("*")
     .eq("opportunity_id", opp.id)
     .eq("is_pay_item", true);
-  const takeoffCount = takeoff.data?.length ?? 0;
+  // Proposed drawing lines (0165) are not bid quantities until accepted.
+  const takeoffCount = (takeoff.data ?? []).filter((t) => t.needs_review !== true).length;
   // Bid sheet summary (0099). Missing table or no sheet: the row offers to start one.
   const bs = await loadBidSheet(bidSheetClient(supabase), opp.id);
   let scenarioPrices: Parameters<typeof rollup>[2] = [];

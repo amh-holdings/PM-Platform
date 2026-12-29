@@ -12,11 +12,11 @@ export default async function EstimatingPage() {
   const supabase = createClient();
   const [sheets, takeoffs] = await Promise.all([
     bidSheetClient(supabase).from("bid_sheets").select("opportunity_id"),
-    takeoffClient(supabase).from("takeoff_items").select("opportunity_id").eq("is_pay_item", true),
+    takeoffClient(supabase).from("takeoff_items").select("*").eq("is_pay_item", true),
   ]);
   const sheetIds = new Set((sheets.data ?? []).map(s => s.opportunity_id));
   const quantityCounts = new Map<string, number>();
-  for (const t of takeoffs.data ?? []) if(t.opportunity_id) quantityCounts.set(t.opportunity_id, (quantityCounts.get(t.opportunity_id) ?? 0)+1);
+  for (const t of takeoffs.data ?? []) if(t.opportunity_id&&t.needs_review!==true) quantityCounts.set(t.opportunity_id, (quantityCounts.get(t.opportunity_id) ?? 0)+1);
   const today = todayIso();
   const jobs = data.opps.filter(o => isOpenStage(o.stage)).sort((a,b)=>(a.bid_due_date ?? "9999").localeCompare(b.bid_due_date ?? "9999"));
   return <div className="space-y-6">

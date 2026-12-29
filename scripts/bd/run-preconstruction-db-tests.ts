@@ -770,6 +770,16 @@ async function main(){
   const [{doc_superseded_by:afterDelete}]=await q<{doc_superseded_by:string|null}>("select doc_superseded_by from takeoff_sources where id=$1",[olderVersion]);
   assert.equal(afterDelete,null);
   await q("delete from takeoff_sources where id=$1",[olderVersion]);
+  // PDF drawing takeoff (0165): measure status is one of the known states, and a new
+  // takeoff line is accepted unless the drawing job proposes it.
+  await q("update takeoff_sources set measure_status='measured',measure_path=$2,doc_facts='{\"facts\":{\"modules\":10880}}' where id=$1",[unrelatedDrawing,opp+"/measure/x.json"]);
+  await assert.rejects(()=>q("update takeoff_sources set measure_status='guessed' where id=$1",[unrelatedDrawing]));
+  const [{id:plainItem,needs_review:plainReview}]=await q<{id:string;needs_review:boolean}>("insert into takeoff_items(opportunity_id,label,unit,quantity) values($1,'Fence','LF',3480) returning id,needs_review",[opp]);
+  assert.equal(plainReview,false);
+  await q("update takeoff_items set needs_review=true where id=$1",[plainItem]);
+  await q("delete from takeoff_items where id=$1",[plainItem]);
+  await q("update takeoff_sources set measure_status=null,measure_path=null,doc_facts=null where id=$1",[unrelatedDrawing]);
+  console.log("PDF drawing takeoff: measure states and proposed lines checked.");
   const [{id:unrelatedLayer}]=await q<{id:string}>("insert into takeoff_layers(source_id) values($1) returning id",[unrelatedDrawing]);
   const generatedPath=rapidEngagement+"/"+id(774)+".png";
   await q("set role authenticated");await q("insert into storage.objects(bucket_id,name) values('rapid-feasibility-layouts',$1)",[generatedPath]);

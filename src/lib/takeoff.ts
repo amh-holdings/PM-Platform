@@ -96,6 +96,10 @@ export const SOURCE_RANK: Record<string, number> = {
   kmz: 4,
   shapefile: 4,
   geojson: 4,
+  // Measured by hand on a PDF sheet, then measured automatically from a PDF's CAD
+  // layers, then quantities printed on a PDF as text.
+  pdf_manual: 3.6,
+  pdf_vector: 3.5,
   pdf: 3,
   spreadsheet: 2,
   size: 1,
@@ -107,6 +111,8 @@ export const SOURCE_LABEL: Record<string, string> = {
   kmz: "KMZ",
   shapefile: "shapefile",
   geojson: "GeoJSON",
+  pdf_manual: "hand-measured PDF",
+  pdf_vector: "PDF drawing",
   pdf: "PDF",
   spreadsheet: "spreadsheet",
   size: "size estimate",

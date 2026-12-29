@@ -15,11 +15,11 @@ export async function AssemblyLibrary({opportunityId}:{opportunityId:string}){
  if(company.error||!company.data)return <Card title="Reusable quantity assemblies"><Empty>Operating company unavailable.</Empty></Card>;
  const [defs,items,history]=await Promise.all([
   db.from("bd_quantity_assemblies").select("*").eq("operating_company",company.data).order("name").order("revision",{ascending:false}).limit(500),
-  db.from("takeoff_items").select("id,label,quantity,unit,updated_at,is_pay_item").eq("opportunity_id",opportunityId).eq("is_pay_item",true).order("label"),
+  db.from("takeoff_items").select("*").eq("opportunity_id",opportunityId).eq("is_pay_item",true).order("label"),
   db.from("bd_quantity_candidates").select("*").eq("opportunity_id",opportunityId).order("reviewed_at",{ascending:false}).limit(200),
  ]);
  if(defs.error||items.error||history.error)return <Card title="Reusable quantity assemblies"><Empty>Assembly library unavailable. Verify migration 0117 and source quantity access.</Empty></Card>;
- const rows=defs.data??[],source=items.data??[],candidates=history.data??[];
+ const rows=defs.data??[],source=(items.data??[]).filter(i=>i.needs_review!==true),candidates=history.data??[];
  return <div className="space-y-4">
  <Card title="Reusable quantity assemblies">
  <p className="text-sm text-muted-foreground">{company.data} / Save source-linked formula revisions and review dependent quantities from the current takeoff. Candidate records are separate from carried quantities; a new specification requires a new revision.</p>
