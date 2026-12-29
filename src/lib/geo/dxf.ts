@@ -26,9 +26,9 @@ import { classifyLayer, type Scope } from './scopes';
  * hundredths of a percent of ground distance at site scale, below anything a bid sees.
  */
 
-type Pt = { x: number; y: number };
+export type Pt = { x: number; y: number };
 
-type Shape = {
+export type Shape = {
   layer: string;
   kind: 'line' | 'area' | 'point';
   pts: Pt[];
@@ -70,7 +70,7 @@ const UNIT_TO_FT: Record<number, { ft: number; label: string }> = {
 };
 
 // Layers that are never work: annotation, labels, title blocks, viewports, layer 0.
-const NON_WORK_LAYER = /(^0$|anno|nplt|labl|label|text|\bdim|title|tblk|border|viewport|vport|defpoints|hatch|grid|xref|^g-)/i;
+const NON_WORK_LAYER = /(^0$|anno|nplt|labl|label|text|\bdim|title|tblk|border|viewport|vport|defpoints|hatch|htch|grid|xref|^g-|north.?arrow|leader)/i;
 
 /** "C-ROAD-TEMP-P2" -> "C-ROAD-TEMP", "C-EROS-SILT-PI" -> "C-EROS-SILT". */
 export function phaseBase(layer: string): string {
@@ -227,7 +227,17 @@ function toShape(e: DxfEntity, k: number): Shape | null {
 function siteMembers(shapes: Shape[], gap: number): Set<number> {
   const n = shapes.length;
   const parent = Array.from({ length: n }, (_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  // Iterative with path compression: a module layout links thousands of shapes in one chain.
+  const find = (i: number): number => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r];
+    while (parent[i] !== r) {
+      const next = parent[i];
+      parent[i] = r;
+      i = next;
+    }
+    return r;
+  };
   const order = shapes.map((_, i) => i).sort((a, b) => shapes[a].bbox[0] - shapes[b].bbox[0]);
   // Sweep on x so only boxes that can touch are compared.
   for (let ii = 0; ii < n; ii++) {
@@ -235,7 +245,10 @@ function siteMembers(shapes: Shape[], gap: number): Set<number> {
     for (let jj = ii + 1; jj < n; jj++) {
       const b = shapes[order[jj]].bbox;
       if (b[0] > a[2] + gap) break;
-      if (b[1] <= a[3] + gap && a[1] <= b[3] + gap) parent[find(order[ii])] = find(order[jj]);
+      if (b[1] <= a[3] + gap && a[1] <= b[3] + gap) {
+        const ra = find(order[ii]), rb = find(order[jj]);
+        if (ra !== rb) parent[ra] = rb;
+      }
     }
   }
   let best = -1, bestArea = -1;
@@ -256,9 +269,37 @@ function inside(inner: [number, number, number, number], outer: [number, number,
 
 /** Outermost shapes only: a pad drawn as an outline plus an inner symbol is one pad. */
 function outermost(shapes: Shape[]): Shape[] {
-  return shapes.filter(
-    (s, i) => !shapes.some((o, j) => j !== i && o.kind === 'area' && o.area > s.area && inside(s.bbox, o.bbox)),
-  );
+  // Grid index of the areas, so a layout of 10,000 modules is not compared pair by pair.
+  // An area that could hold a shape covers that shape's first corner, so only the areas
+  // listed in that corner's cell are candidates.
+  const areas = shapes.map((s, i) => ({ s, i })).filter((x) => x.s.kind === 'area');
+  if (areas.length < 200) {
+    return shapes.filter(
+      (s, i) => !shapes.some((o, j) => j !== i && o.kind === 'area' && o.area > s.area && inside(s.bbox, o.bbox)),
+    );
+  }
+  const widths = areas.map((x) => Math.max(x.s.bbox[2] - x.s.bbox[0], x.s.bbox[3] - x.s.bbox[1])).sort((a, b) => a - b);
+  const cell = Math.max(1, widths[Math.floor(widths.length / 2)] * 4);
+  const grid = new Map<string, number[]>();
+  const big: number[] = [];
+  for (const { s, i } of areas) {
+    const [x0, y0, x1, y1] = s.bbox.map((v) => Math.floor(v / cell));
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) {
+      big.push(i);
+      continue;
+    }
+    for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
+      const key = gx + ',' + gy;
+      const list = grid.get(key);
+      if (list) list.push(i);
+      else grid.set(key, [i]);
+    }
+  }
+  return shapes.filter((s, i) => {
+    const key = Math.floor(s.bbox[0] / cell) + ',' + Math.floor(s.bbox[1] / cell);
+    const holds = (j: number) => j !== i && shapes[j].area > s.area && inside(s.bbox, shapes[j].bbox);
+    return !(grid.get(key) ?? []).some(holds) && !big.some(holds);
+  });
 }
 
 /** Centerline of a road drawn as an outline: the rectangle with this area and perimeter. */
@@ -357,7 +398,17 @@ export function parseDxfTakeoff(text: string): DxfResult {
     const s = toShape(e, k);
     if (s) shapes.push(s);
   }
+  const fromShapes = takeoffFromShapes(shapes);
+  return { rows: fromShapes.rows, warnings: [...warnings, ...fromShapes.warnings], unitsLabel };
+}
 
+/**
+ * Shapes in feet -> one row per layer: drop non-work layers, keep the site cluster,
+ * classify each layer and measure it. Shared by the DXF upload and PDF drawings
+ * (src/lib/geo/pdf-vector.ts), so a fence measures the same way from either.
+ */
+export function takeoffFromShapes(shapes: Shape[]): { rows: DxfLayerRow[]; warnings: string[] } {
+  const warnings: string[] = [];
   const work = shapes.filter((s) => !NON_WORK_LAYER.test(baseLayerName(s.layer)));
   const site = siteMembers(work, 1000);
   const setAside = work.length - site.size;
@@ -471,5 +522,5 @@ export function parseDxfTakeoff(text: string): DxfResult {
       `Set aside ${setAside} object${setAside === 1 ? '' : 's'} drawn away from the site, on ${legendOnlyLayers} layer${legendOnlyLayers === 1 ? '' : 's'} that appear only there. These are usually the layer legend or a detail, not work.`,
     );
   }
-  return { rows, warnings, unitsLabel };
+  return { rows, warnings };
 }

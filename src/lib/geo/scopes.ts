@@ -231,6 +231,18 @@ export const SCOPES: Scope[] = [
     isPayItem: true,
     accepts: ['line'],
   },
+  {
+    // One shape per module on a layout layer ("Modules"). Counted, for the E section
+    // and for checking against the PVsyst report; not a civil bid line.
+    code: 'MODULE',
+    label: 'PV modules',
+    unit: 'EA',
+    bidCode: null,
+    bidUnit: null,
+    patterns: [/(^|[-_\s|])modules?([-_\s]|$)/i, /\bpv.?mod/i, /(^|[-_\s])e-?pv-?modu?/i],
+    isPayItem: true,
+    accepts: ['area', 'point'],
+  },
   // Reference geometry. Measured and shown, never bid.
   {
     code: 'ARRAY',

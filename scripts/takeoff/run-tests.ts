@@ -15,6 +15,7 @@ async function main() {
   await import("./dxf.test");
   await import("./size.test");
   await import("./printed.test");
+  await import("./pdf-vector.test");
   process.exit((await run()) ? 0 : 1);
 }
 

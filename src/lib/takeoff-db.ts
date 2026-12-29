@@ -32,6 +32,13 @@ export type TakeoffSource = {
   doc_reviewed_at: string | null;
   doc_superseded_by: string | null;
   doc_revision_note: string | null;
+  /** Drawing line work measured by the review job (0165); shapes JSON at measure_path. */
+  measure_status: "measured" | "imported" | "no_layers" | "no_scale" | "failed" | null;
+  measure_note: string | null;
+  measure_path: string | null;
+  measured_at: string | null;
+  /** Design facts read from the document (module count, MW, inverters) and sheet scales. */
+  doc_facts: Json | null;
 };
 
 export type TakeoffLayer = {
@@ -71,6 +78,10 @@ export type TakeoffItem = {
   quantity: number | string | null;
   is_pay_item: boolean;
   computation: Json;
+  /** Proposed by the review job from a drawing; kept off the bid until accepted (0165). */
+  needs_review: boolean;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
   created_at: string;
   updated_at: string;
 };
